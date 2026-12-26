@@ -83,6 +83,9 @@ import { Chat } from './src/chat'
 import { watch, type InboxState } from './src/watch'
 import { InsufficientFunds, HighFee } from './src/cost'
 import { funded, fund, sync, type Active } from './src/transport'
+import { ConnectionGuide } from './src/ConnectionGuide'
+import { WordGuide, RecoveryGuide } from './src/WordGuide'
+import { prepareQuiz } from './src/wordCheck'
 import { BackupFields, readyWords } from './src/backup'
 
 type Page =
@@ -90,8 +93,6 @@ type Page =
   | 'welcome'
   | 'intro'
   | 'seed'
-  | 'pass'
-  | 'verify'
   | 'restore'
   | 'preview'
   | 'pin'
@@ -147,9 +148,16 @@ function Client() {
   const [initialRealm, setInitialRealm] = useState<Realm>('Testnet')
   const networkName = profile ? realm(profile) : initialRealm
   const t = (key: Key) => {
-    if (networkName !== 'Mainnet' || key === 'mainGroups') return strings[key][language]
+    if (
+      networkName !== 'Mainnet' ||
+      key === 'mainGroups' ||
+      key === 'testDetails' ||
+      key === 'alertDetails' ||
+      key === 'testFunds' ||
+      key === 'localAlerts'
+    )
+      return strings[key][language]
     if (key === 'lab' || key === 'local') return strings.privateWarning[language]
-    if (key === 'reveal') return strings.showWords[language]
     if (key === 'backupHelp') return strings.walletRestore[language]
     if (key === 'warn') return strings.mainDetail[language]
     if (key === 'vaultIntro' || key === 'vaultRead') return strings.mainLocal[language]
@@ -368,14 +376,14 @@ function Client() {
     return save
   }
   const [words, backup] = useState<Words>(initial),
-    [step, advance] = useState(0)
+    [quiz, setQuiz] = useState<string[][]>([])
   const [digits, input] = useState(''),
     [first, confirm] = useState(''),
     [error, fail] = useState<Key>(),
     [busy, working] = useState(false)
   const [created, createdNow] = useState(false)
   const [returnPage, origin] = useState<Page>('welcome')
-  const [challenge, choose] = useState([0, 1, 0])
+  const wordBack = useRef<(() => boolean) | undefined>(undefined)
   const epoch = useRef(0),
     key = useRef<Session | undefined>(undefined),
     attempts = useRef(0),
@@ -406,7 +414,7 @@ function Client() {
     backup(initial)
     preview(undefined)
     fail(undefined)
-    advance(0)
+    setQuiz([])
   }
   function lockNow() {
     gate.stop()
@@ -568,13 +576,10 @@ function Client() {
       go('home')
       return
     }
-    if (page === 'pass') {
-      go('seed')
-      return
-    }
-    if (page === 'verify') {
-      go('pass')
-      advance(0)
+    if (page === 'seed' && wordBack.current?.()) return
+    if (page === 'intro' && profile) {
+      wipe()
+      go('wallets')
       return
     }
     if (page === 'pin' && first) {
@@ -742,9 +747,29 @@ function Client() {
   ) : undefined
   function setup(restore = false) {
     job(async (active) => {
-      const data = await identify(words, privateMode && initialRealm === 'Mainnet')
+      if (networkName === 'Mainnet' && (!privateMode || (profile && openAccess))) throw Error('Locked')
+      const data = await identify(words, networkName === 'Mainnet')
       if (!active()) return
+      if (profile) {
+        showDialog(
+          t('save') + ' · ' + networkName,
+          data.account + '\n\n' + t('freeLocal'),
+          [
+            { text: t('cancel'), style: 'cancel' },
+            {
+              text: t('save'),
+              onPress: () => {
+                if (active() && latest.current && walletId(latest.current) === walletId(profile))
+                  changeWallet(networkName, data.account, data)
+              },
+            },
+          ],
+          'info'
+        )
+        return
+      }
       preview(data)
+      setQuiz([])
       backup(initial)
       go(restore ? 'preview' : 'pin')
     }, 'invalid')
@@ -1295,19 +1320,21 @@ function Client() {
             <T w={2} color={c.accent}>
               XRPL {networkName}
             </T>
+            <RecoveryGuide t={t} />
             <T>{t('backup')}</T>
-            {info('local')}
+            {networkName === 'Mainnet' && info('privateWarning')}
             <Button
               label={t('reveal')}
               disabled={busy}
               icon="go"
               onPress={() =>
                 job(async (active) => {
-                  const w = generate(await entropy()),
-                    bits = await entropy()
+                  const w = generate(await entropy())
+                  if (!active()) return
+                  const questions = await prepareQuiz(w, entropy)
                   if (active()) {
                     backup(w)
-                    choose([bits[0] % 12, 12 + (bits[1] % 12), bits[2] % 12])
+                    setQuiz(questions)
                     go('seed')
                   }
                 })
@@ -1316,76 +1343,22 @@ function Client() {
           </>
         )
       case 'seed':
-      case 'pass':
+        if (quiz.length !== 36 || !readyWords(words)) return null
         return (
-          <>
-            <T color={c.accent} w={2}>
-              {page === 'seed' ? '01 / 03' : '02 / 03'}
-            </T>
-            {title(page)}
-            {info('offline')}
-            <View
-              style={{
-                flexDirection: 'row',
-                flexWrap: 'wrap',
-                backgroundColor: c.surface,
-                padding: 8,
-                borderRadius: 12,
-              }}
-            >
-              {(page === 'seed' ? words.mnemonic : words.passphrase).split(' ').map((word, i) => (
-                <View key={i} style={{ ...row, gap: 5, width: '33.33%', paddingVertical: 9, paddingLeft: 4 }}>
-                  <T size={12} color={c.muted}>
-                    {i + 1}
-                  </T>
-                  <T size={14} w={1} style={{ flexShrink: 1 }}>
-                    {word}
-                  </T>
-                </View>
-              ))}
-            </View>
-            <Button label={t('written')} onPress={() => go(page === 'seed' ? 'pass' : 'verify')} icon="go" />
-          </>
+          <WordGuide
+            words={words}
+            quiz={quiz}
+            t={t}
+            network={networkName}
+            busy={busy}
+            backRef={wordBack}
+            cancel={() => {
+              wipe()
+              go(profile ? 'wallets' : 'welcome')
+            }}
+            finish={() => setup()}
+          />
         )
-      case 'verify': {
-        const target = step === 2 ? 'pass' : 'seed'
-        const list = (step === 2 ? words.passphrase : words.mnemonic).split(' ')
-        const correct = list[challenge[step]]
-        const choices = Array.from(new Set([correct, ...list]))
-          .slice(0, 4)
-          .sort()
-        return (
-          <>
-            <T color={c.accent} w={2}>
-              03 / 03
-            </T>
-            {title('verify')}
-            {info(target)}
-            <T size={20} w={1}>
-              {t('which')} {challenge[step] + 1}
-            </T>
-            <Rise key={step} style={{ gap: 12 }}>
-              {choices.map((w) => (
-                <Button
-                  key={w}
-                  alt
-                  label={w}
-                  disabled={busy}
-                  onPress={() => {
-                    if (w !== correct) {
-                      fail('retry')
-                      return
-                    }
-                    fail(undefined)
-                    if (step < 2) advance(step + 1)
-                    else setup()
-                  }}
-                />
-              ))}
-            </Rise>
-          </>
-        )
-      }
       case 'restore':
         return (
           <>
@@ -1518,19 +1491,21 @@ function Client() {
             </View>
             {title('about')}
             <T>{t('vision')}</T>
+            <ConnectionGuide t={t} />
             <MessageJourney t={t} />
-            {(['ownership', 'privateChat', 'publicLedger'] as const).map((k, i) => (
+            {(['privateChat', 'publicLedger'] as const).map((k, i) => (
               <Rise
                 key={k}
                 delay={80 * i}
                 style={{ ...row, backgroundColor: c.surface, borderRadius: 18, padding: 16 }}
               >
-                <Icon name={i === 0 ? 'shield' : i === 1 ? 'messages' : 'network'} color={c.accent} />
+                <Icon name={i === 0 ? 'messages' : 'network'} color={c.accent} />
                 <T style={{ flex: 1 }} size={15}>
                   {t(k)}
                 </T>
               </Rise>
             ))}
+            <RecoveryGuide t={t} />
             <Touch style={spread} label={t('network')} onPress={() => go('network')}>
               <T w={2} color={c.accent}>
                 XRPL {networkName}
@@ -1571,6 +1546,7 @@ function Client() {
                 t={t}
                 busy={busy}
                 unlocked={openAccess}
+                create={() => go('intro')}
                 run={job}
                 choose={changeWallet}
               />

@@ -2,6 +2,16 @@
 
 **Cliente experimental sin auditoría.** Testnet es la red inicial. Los laboratorios, el faucet, la gestión de grupos, los respaldos en XRPL y la creación de líneas de confianza siguen en Testnet. La compilación normal permite consultar direcciones públicas de Mainnet. La firma en Mainnet queda desactivada por defecto.
 
+## Creación y recuperación
+
+La primera identidad y **Ajustes → Red y billeteras → Crear billetera** usan el mismo recorrido. Solo se presenta la palabra actual al anotar. Repasar una frase reinicia su comprobación. Cancelar descarta el alta sin cambiar las billeteras existentes. El alta se interrumpe si XAVUO se bloquea. Nunca compartas las palabras ni hagas capturas.
+
+La semilla de 24 palabras y la passphrase de 12 se combinan mediante [BIP39](https://github.com/bitcoin/bips/blob/master/bip-0039.mediawiki). XAVUO requiere ambas y la red original para recuperar la dirección y las claves. Otra passphrase válida da lugar a una identidad distinta. El PIN o la biometría controlan el acceso local. La restauración de las claves no reconstruye por sí sola los datos que solo estaban en el teléfono.
+
+## Conexiones y privacidad
+
+Al tocar la marca, **Quiénes somos → Conexiones y privacidad** distingue el perfil cifrado en el teléfono de la información publicada en XRPL. XAVUO no opera servidores propios ni guarda una copia central de tus datos. No integra publicidad ni analítica. El panel detalla los nodos públicos, las pasarelas IPFS para NFT, el faucet opcional y las consultas de avisos locales de Testnet. Muestra los destinos y los datos que pueden ver.
+
 ## Red y billeteras
 
 En **Ajustes → Red y billeteras** selecciona una sola red y una identidad. Una red vacía permite añadir una cuenta. El cambio cierra el chat y conserva por separado los contactos, la cola, las claves, el saldo consultado, el historial y las preferencias de cada billetera. Una operación ya enviada puede validarse aunque cambies de red. Se reconcilia al volver. Las cuentas inactivas no se consultan. Los avisos de fondo solo funcionan en Testnet. La interfaz identifica la red activa aunque el identificador nativo de desarrollo siga siendo el de Testnet.
@@ -19,7 +29,7 @@ El resto de los ensayos y las instrucciones de envío de este documento correspo
 
 La pantalla de bienvenida presenta el símbolo aprobado, la marca y el acceso para crear o recuperar identidad. Toca la marca de la cabecera para abrir **Acerca de XAVUO** y consultar la red. En ajustes se puede cambiar el idioma (inglés, español o alemán), el tema, las vibraciones y el movimiento. Se respeta la reducción de movimiento del sistema.
 
-1. Crea una identidad de prueba. Se generan dos secretos independientes de 24 y 12 palabras. Confirma tres posiciones y establece un PIN local de seis dígitos.
+1. Crea una identidad de prueba. Se generan dos secretos independientes de 24 y 12 palabras. Anota y comprueba las 24 palabras de la semilla en orden. En otra hoja anota y comprueba las 12 de la passphrase. La app propone cuatro opciones para cada posición. Un error mantiene la posición hasta corregirla. Al terminar, establece un PIN local de seis dígitos.
 2. Abre el perfil para ver la dirección de transporte y la huella. La recuperación desde una instalación limpia deriva los mismos datos de identidad. Compara la huella con tu copia de confianza antes de crear el perfil.
 3. En Mensajes puedes abrir una conversación cifrada. En Grupos puedes crear un grupo o una comunidad. Notas abre las bóvedas privadas. Contactos muestra las identidades vinculadas. Los borradores y alias locales antiguos quedan fuera de la interfaz.
 4. Bloquea el cliente, reinicia y comprueba que el contenido local solo reaparezca tras autenticarte con tu PIN o la biometría que hayas activado. Si olvidas el PIN local no puedes restablecerlo desde la pantalla de bloqueo. Desinstalar puede destruir datos que solo estén en este equipo.

@@ -4,9 +4,8 @@ import { Colors, Icon, Rise, Touch } from './motion'
 import { T, row, Input, Button } from './ui'
 import { DialogContext, toneColor } from './dialog'
 import { BackupFields, readyWords } from './backup'
-import { generate, identify, type Profile, type Words } from './core'
+import { identify, type Profile } from './core'
 import { realm, walletId, wallets, privateMode, type Realm } from './realms'
-import { entropy } from './device'
 import type { Tr } from './workspace'
 import type { Key } from './i18n'
 import { Artwork, GnocchitoGallery } from './NFTChoice'
@@ -219,53 +218,29 @@ export function Wallets({
   t,
   busy,
   unlocked,
+  create,
   choose,
   run,
 }: Props & {
   unlocked: boolean
+  create: () => void
   choose: (network: Realm, account?: string, added?: Profile) => void
   run: (fn: (active: () => boolean) => Promise<void>, error: Key) => void
 }) {
   const c = useContext(Colors),
     dialog = useContext(DialogContext),
     network = realm(p)
-  const [backup, show] = useState<Words>(),
-    [step, page] = useState<'list' | 'backup' | 'verify' | 'restore'>('list')
-  const [words, type] = useState(blank),
-    [answer, enter] = useState(''),
-    [indices, set] = useState([0, 0])
+  const [step, page] = useState<'list' | 'restore'>('list')
+  const [words, type] = useState(blank)
   const list = wallets(p).filter((w) => realm(w) === network)
   function reset() {
-    show(undefined)
     page('list')
     type(blank)
-    enter('')
   }
-  function create() {
-    run(async (active) => {
-      const fresh = generate(await entropy())
-      const bytes = await entropy()
-      if (active()) {
-        set([bytes[0] % 24, bytes[1] % 12])
-        show(fresh)
-        page('backup')
-      }
-      bytes.fill(0)
-    }, 'storage')
-  }
-  async function recover() {
-    const input = backup ?? words
+  function recover() {
     Keyboard.dismiss()
-    if (
-      backup &&
-      answer.toLowerCase().trim().split(/\s+/).join(' ') !==
-        [backup.mnemonic.split(' ')[indices[0]], backup.passphrase.split(' ')[indices[1]]].join(' ')
-    ) {
-      dialog(t('verify'), t('invalid'))
-      return
-    }
     run(async (active) => {
-      const added = await identify(input, network === 'Mainnet')
+      const added = await identify(words, network === 'Mainnet')
       if (!active()) return
       if (list.some((w) => walletId(w) === walletId(added))) {
         reset()
@@ -347,46 +322,9 @@ export function Wallets({
           <T w={2} color={c.accent}>
             XRPL {network}
           </T>
-          {step === 'backup' && backup ? (
-            <>
-              <T>{t('walletOffline')}</T>
-              <T color={c.muted}>{t('seed')}</T>
-              <T w={2}>{backup.mnemonic}</T>
-              <T color={c.muted}>{t('pass')}</T>
-              <T w={2}>{backup.passphrase}</T>
-              <Button label={t('written')} onPress={() => page('verify')} />
-            </>
-          ) : (
-            <>
-              {step === 'verify' ? (
-                <>
-                  <T>{t('walletVerify')}</T>
-                  <T>
-                    {t('seed')} · #{indices[0] + 1}
-                    {'\n'}
-                    {t('pass')} · #{indices[1] + 1}
-                  </T>
-                  <Input
-                    secureTextEntry
-                    value={answer}
-                    onChangeText={enter}
-                    placeholder={t('wordPair')}
-                    accessibilityLabel={t('wordPair')}
-                  />
-                </>
-              ) : (
-                <>
-                  <T>{t('walletRestore')}</T>
-                  <BackupFields words={words} change={type} t={t} />
-                </>
-              )}
-              <Button
-                label={t('verify')}
-                disabled={busy || (backup ? !answer.trim() : !readyWords(words))}
-                onPress={recover}
-              />
-            </>
-          )}
+          <T>{t('walletRestore')}</T>
+          <BackupFields words={words} change={type} t={t} />
+          <Button label={t('verify')} disabled={busy || !readyWords(words)} onPress={recover} />
           <Button alt label={t('cancel')} disabled={busy} onPress={reset} />
         </>
       )}
