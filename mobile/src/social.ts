@@ -2,9 +2,10 @@ import { markRead } from './unread.ts'
 import { parseSpace, spacePayload } from './groups.ts'
 import { hex, utf8 } from '@scure/base'
 import type { Invitation, Letter, Peer, Persona, Profile, SocialEvent } from './core.ts'
-import { open, pair } from './envelope.ts'
+import { isValidClassicAddress } from 'ripple-address-codec'
+import { open, pair, parseCode } from './envelope.ts'
 
-import { avatars } from './avatars.ts'
+import { avatars, validIcon } from './avatars.ts'
 export { avatars }
 const clean = (x: unknown, max: number) =>
   typeof x === 'string' &&
@@ -13,19 +14,14 @@ const clean = (x: unknown, max: number) =>
   !/[\x00-\x1f\x7f-\x9f\u061c\u200b\u200e\u200f\u2028-\u202e\u2066-\u2069\ufeff]/u.test(x) &&
   utf8.encode(utf8.decode(x)) === x
 export function validPersona(v: Persona) {
-  return (
-    clean(v.name, 32) &&
-    !!v.name &&
-    clean(v.bio, 100) &&
-    Number.isInteger(v.avatar) &&
-    v.avatar >= 0 &&
-    v.avatar < avatars.length
-  )
+  return clean(v.name, 32) && !!v.name && clean(v.bio, 100) && validIcon(v.avatar)
 }
 // Only these fields can leave the vault. All variants occupy the same space.
 export function encodeEvent(event: SocialEvent) {
   let raw: string
   if (event.kind === 'space') raw = spacePayload(event)
+  else if (event.kind === 'read' && typeof event.message === 'string' && /^[0-9A-F]{64}$/.test(event.message))
+    raw = JSON.stringify(['read', event.message])
   else if (event.kind === 'request') raw = JSON.stringify(['request'])
   else if (
     event.kind === 'edit' &&
@@ -52,11 +48,45 @@ export function readLetter(p: Profile, peer: Peer, from: string, to: string, fra
       ? parseSpace(values)
       : kind === 'request'
         ? { kind }
-        : kind === 'edit'
-          ? { kind, previous: name, text: bio }
-          : { kind, value: { name, bio, avatar } }
+        : kind === 'read'
+          ? { kind, message: name }
+          : kind === 'edit'
+            ? { kind, previous: name, text: bio }
+            : { kind, value: { name, bio, avatar } }
   if (encodeEvent(event) !== text) throw Error('Event encoding')
   return { id, text: '', event }
+}
+
+// A wallet address by itself never authenticates a messaging identity.
+export function inspectContact(p: Profile, value: string, expected?: string) {
+  const raw = value.trim()
+  if (isValidClassicAddress(raw)) return { kind: 'walletQr' } as const
+  const peer = parseCode(raw)
+  const address = peer.card.account
+  if (address === p.account) return { kind: 'ownQr' } as const
+  if (expected && expected !== address) return { kind: 'otherQr' } as const
+  const existing = conversations(p).find((x) => x.address === address)
+  if (existing) {
+    if (
+      existing.peer.pin !== peer.pin ||
+      existing.peer.card.encryption !== peer.card.encryption ||
+      existing.peer.card.signing !== peer.card.signing
+    )
+      return { kind: 'changedQr', existing } as const
+    return { kind: 'existingQr', existing } as const
+  }
+  if (p.blocked?.includes(address)) return { kind: 'contactBlocked' } as const
+  link(p, peer, expected)
+  return { kind: 'newQr', peer } as const
+}
+
+export function setHidden(p: Profile, address: string, hidden: boolean): Profile {
+  if (!p.peers?.some((x) => x.card.account === address) || (hidden && p.pending?.to === address))
+    throw Error('Contact')
+  const next = new Set(p.hiddenPeers)
+  if (hidden) next.add(address)
+  else next.delete(address)
+  return { ...(hidden ? markRead(p, address) : p), hiddenPeers: [...next] }
 }
 
 export function link(p: Profile, peer: Peer, expected?: string): Profile {
@@ -133,7 +163,16 @@ export function toggleBlock(p: Profile, address: string): Profile {
     return { ...p, blocked: blocked.filter((a) => a !== address), coverage: undefined }
   if (!p.peers?.some((peer) => peer.card.account === address) || p.pending?.to === address)
     throw Error('Contact')
-  return { ...markRead(p, address), blocked: [...blocked, address] }
+  const removed = new Set(
+    p.letters
+      ?.filter((l) => l.from === address || (l.event?.kind === 'space' && l.event.owner === address))
+      .map((l) => l.hash)
+  )
+  return {
+    ...markRead(p, address),
+    groupUnread: p.groupUnread?.filter((h) => !removed.has(h)),
+    blocked: [...blocked, address],
+  }
 }
 export type ThreadEntry = Letter & { versions?: Letter[]; conflicts?: Letter[] }
 // Only an authenticated message by the same author on the same route can
@@ -143,7 +182,7 @@ export function timeline(letters: Letter[]): ThreadEntry[] {
   const roots = new Map<string, ThreadEntry>()
   for (const letter of letters) {
     const edit = letter.event
-    if (edit?.kind === 'space') continue
+    if (edit?.kind === 'space' || edit?.kind === 'read') continue
     if (edit?.kind !== 'edit') {
       const entry = { ...letter }
       messages.push(entry)
@@ -169,6 +208,49 @@ export function timeline(letters: Letter[]): ThreadEntry[] {
     Object.assign(root, revision)
   }
   return messages.sort(order)
+}
+// A read confirmation travels in reverse and refers to one specific delivery, including its revision.
+export function readIndex(p: Profile) {
+  const byHash = new Map(p.letters?.map((l) => [l.hash, l]))
+  const read = new Map<string, Letter>()
+  for (const l of p.letters ?? []) {
+    if (l.event?.kind !== 'read') continue
+    const x = byHash.get(l.event.message)
+    if (x && x.to === l.from && x.from === l.to && order(x, l) < 0 && !read.has(x.hash)) read.set(x.hash, l)
+  }
+  return read
+}
+export function canAcknowledge(p: Profile, hash: string, to: string) {
+  const x = p.letters?.find((l) => l.hash === hash)
+  if (
+    !x ||
+    x.from !== to ||
+    x.to !== p.account ||
+    p.hiddenPeers?.includes(to) ||
+    p.blocked?.includes(to) ||
+    !p.peers?.some((v) => v.card.account === to) ||
+    readIndex(p).has(hash)
+  )
+    return false
+  if (x.event?.kind === 'space') return x.event.action === 'post'
+  return timeline(p.letters ?? []).some((l) => l.hash === hash && !l.event)
+}
+export function hideKey(item: ThreadEntry) {
+  const e = item.event
+  if (e?.kind === 'space' && e.action === 'post' && e.batch)
+    return [item.from, e.owner, e.id, e.channel, e.batch].join('.')
+  return item.versions?.[0]?.hash ?? item.hash
+}
+export function hideMessage(p: Profile, item: ThreadEntry, hide: boolean): Profile {
+  const hidden = new Set(p.hiddenMessages)
+  if (hide) hidden.add(hideKey(item))
+  else hidden.delete(hideKey(item))
+  return {
+    ...p,
+    hiddenMessages: [...hidden],
+    unread: p.unread?.filter((h) => h !== item.hash),
+    groupUnread: p.groupUnread?.filter((h) => h !== item.hash),
+  }
 }
 export function canEdit(previous: string, text: string) {
   try {
@@ -213,7 +295,9 @@ export function conversations(p: Profile, query = '') {
         persona,
         state,
         last: last.get(address),
+        concealed: !!last.has(address) && !!p.hiddenMessages?.includes(hideKey(last.get(address)!)),
         published,
+        hidden: !!p.hiddenPeers?.includes(address),
         sharing: profileStatus(p, address, published),
       }
     })

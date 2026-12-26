@@ -1,4 +1,4 @@
-import { authorize } from './groups.ts'
+import { authorize, groupPeer, directory, sameSpace } from './groups.ts'
 import { base64, hex } from '@scure/base'
 import { sha512 } from '@noble/hashes/sha2.js'
 import { encode, encodeForSigning } from 'ripple-binary-codec'
@@ -15,6 +15,7 @@ import {
 } from './core.ts'
 import { seal, frameVersion, type Entropy } from './envelope.ts'
 import {
+  canAcknowledge,
   readLetter,
   encodeEvent,
   order,
@@ -87,17 +88,19 @@ function connect(endpoint: string, active: Active) {
 // Fail over only before starting the operation. Never repeat a write implicitly.
 export async function network<T>(
   active: Active,
-  task: (call: Request, seq: number, range: Range) => Promise<T>,
-  readOnly = false
+  task: (call: Request, seq: number, range: Range, endpoint: string) => Promise<T>,
+  readOnly = false,
+  pinned?: string
 ) {
   for (const endpoint of nodes) {
+    if (pinned && endpoint !== pinned) continue
     check(active)
     const socket = connect(endpoint, active)
     let verified = false
     try {
       const range: Range = await socket.call('server_info')
       verified = true
-      return await task(socket.call, range.high, range)
+      return await task(socket.call, range.high, range, endpoint)
     } catch (error) {
       if (verified && !readOnly) throw error
     } finally {
@@ -156,9 +159,12 @@ export async function prepare(
   if (
     !p.keys ||
     p.pending ||
+    p.trustJob ||
     p.vaultJob ||
     p.blocked?.includes(peer.card.account) ||
-    !p.peers?.some((x) => x.pin === peer.pin) ||
+    !(typeof text !== 'string' && text.kind === 'space'
+      ? groupPeer(p, peer.card.account, text)?.pin === peer.pin
+      : p.peers?.some((x) => x.pin === peer.pin)) ||
     !uint(sequence) ||
     !uint(seq) ||
     !uint(seq + 12) ||
@@ -174,6 +180,12 @@ export async function prepare(
     )
   )
     throw Error('Stale revision')
+  if (
+    typeof text !== 'string' &&
+    text.kind === 'read' &&
+    (!canAcknowledge(p, text.message, peer.card.account) || p.groupQueue?.length)
+  )
+    throw Error('Invalid receipt')
   if (typeof text !== 'string' && text.kind === 'profile') {
     const last = conversations(p).find((x) => x.address === peer.card.account)?.published
     if (samePersona(text.value, last)) throw Error('Profile already validated')
@@ -256,7 +268,21 @@ function inspect(p: Profile, r: any, upper: number): Letter | Invitation | undef
     to = tx.Destination
   if (p.blocked?.includes(from)) return
   if ((from !== p.account && to !== p.account) || from === to) return
-  const peer = p.peers?.find((v) => v.card.account === (from === p.account ? to : from))
+  const address = from === p.account ? to : from
+  const verified = p.peers?.find((v) => v.card.account === address)
+  // Reconstruct the member list at the time of each historical payment.
+  const context =
+    !verified && data.slice(102, 110) === '58563034'
+      ? {
+          ...p,
+          letters: p.letters?.filter(
+            (l) =>
+              l.ledger < r.ledger_index ||
+              (l.ledger === r.ledger_index && (l.index ?? 0) < (r.meta.TransactionIndex ?? 0))
+          ),
+        }
+      : p
+  const peer = verified ?? (context !== p ? groupPeer(context, address) : undefined)
   if (!peer && (to !== p.account || !receivesRequests(p) || tx.Sequence <= (p.ignored?.[from] ?? 0))) return
   try {
     const { DeliverMax, ...fields } = tx
@@ -270,6 +296,11 @@ function inspect(p: Profile, r: any, upper: number): Letter | Invitation | undef
     const origin = { from, ledger: r.ledger_index, sequence: tx.Sequence, hash: r.hash, index, date }
     const frame = hex.decode(data)
     const content = peer ? readLetter(p, peer, from, to, frame) : undefined
+    if (peer && !verified) {
+      const e = content?.event
+      if (e?.kind !== 'space' || e.action !== 'post' || groupPeer(context, address, e)?.pin !== peer.pin)
+        return
+    }
     if (!peer || content?.event?.kind === 'space') {
       // Membership references the transaction hash. Verify the transport signature as well.
       if (!peer) frameVersion(frame)
@@ -304,10 +335,22 @@ export function accept(p: Profile, r: any, upper: number) {
 export function merge(p: Profile, rows: any[], upper: number) {
   const letters = [...(p.letters ?? [])]
   const unread = new Set(p.unread)
+  const candidates = new Set(p.groupUnread)
+  let rosterChanged = false
   let pending = p.pending,
     requests = p.requests
-  for (const row of rows) {
-    const letter = inspect(p, row, upper)
+  // Process the owner's signed directory before peer-only deliveries in the same scan.
+  const paired = new Set(p.peers?.map((peer) => peer.card.account))
+  const direct = (r: any) =>
+    paired.has(r?.tx_json?.Account === p.account ? r.tx_json.Destination : r?.tx_json?.Account)
+  const sorted = [...rows].sort((a, b) => Number(direct(b)) - Number(direct(a)))
+  let context = p
+  for (const row of sorted) {
+    if (rosterChanged && !direct(row)) {
+      context = { ...p, letters: [...letters].sort(order) }
+      rosterChanged = false
+    }
+    const letter = inspect(context, row, upper)
     if (!letter) continue
     if ('frame' in letter) {
       const current = requests ?? []
@@ -317,6 +360,8 @@ export function merge(p: Profile, rows: any[], upper: number) {
       requests = [letter, ...current.filter((x) => x !== previous)].sort((a, b) => b.ledger - a.ledger)
       continue
     }
+    if (letter.event?.kind === 'space' && requests?.some((x) => x.hash === letter.hash))
+      requests = requests.filter((x) => x.hash !== letter.hash)
     if (pending?.hash === letter.hash && pending.id === letter.id) pending = undefined
     const prior = letters.findIndex(
       (x) => x.hash === letter.hash || (x.from === letter.from && x.id === letter.id)
@@ -328,13 +373,56 @@ export function merge(p: Profile, rows: any[], upper: number) {
         letters[prior] = { ...original, fee: letter.fee }
     } else {
       letters.push(letter)
+      if (letter.event?.kind === 'space') {
+        if (letter.event.action === 'roster') rosterChanged = true
+        if (
+          letter.event.action === 'post' &&
+          letter.to === p.account &&
+          p.coverage &&
+          letter.ledger > p.coverage.high
+        )
+          candidates.add(letter.hash)
+      }
       // The first scan establishes a baseline. Backfills and replay never notify.
-      if (p.coverage && letter.ledger > p.coverage.high && letter.to === p.account && !letter.event)
+      if (
+        p.coverage &&
+        letter.ledger > p.coverage.high &&
+        letter.to === p.account &&
+        !letter.event &&
+        !p.hiddenPeers?.includes(letter.from)
+      )
         unread.add(letter.hash)
     }
   }
   letters.sort(order)
-  return { ...p, pending, letters, requests, ...(unread.size ? { unread: [...unread] } : {}) }
+  const next: Profile = { ...p, pending, letters, requests, ...(unread.size ? { unread: [...unread] } : {}) }
+  if (candidates.size) {
+    const { posts, memberships } = directory(next)
+    const accepted = new Set(
+      posts
+        .filter(
+          (post) =>
+            post.author !== p.account &&
+            !p.blocked?.includes(post.author) &&
+            !p.blocked?.includes(post.owner) &&
+            memberships.some(
+              (l) => sameSpace(l.space, post) && l.member === post.member && l.status === 'active'
+            )
+        )
+        .map((post) => post.hash)
+    )
+    next.groupUnread = [...candidates].filter((h) => accepted.has(h))
+  }
+  if (next.groupQueue?.length) {
+    if (!next.pending && !directory(next).spaces.some((s) => sameSpace(s, next.groupQueue![0].event))) {
+      delete next.groupQueue
+      return next
+    }
+    const confirmed = new Set(letters.filter((l) => l.from === p.account).map((l) => l.hash))
+    next.groupQueue = next.groupQueue.filter((d) => !d.hash || !confirmed.has(d.hash))
+    if (!next.groupQueue.length) delete next.groupQueue
+  }
+  return next
 }
 
 export async function sync(

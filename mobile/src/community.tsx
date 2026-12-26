@@ -1,9 +1,12 @@
+import { useMessageMenu } from './messageMenu'
+import { groupCounts } from './unread'
+import { distribute, validPlan } from './distribution'
 import { useDelayed } from './useDelayed'
 import { DialogContext, toneColor } from './dialog'
 import React, { useContext, useState, useMemo, useRef } from 'react'
 import { View, Keyboard, NativeModules, ScrollView } from 'react-native'
 import { Colors, Icon, Touch, Rise } from './motion'
-import { T, Button, Input, row, spread } from './ui'
+import { T, UnreadBadge, Button, Input, row, spread } from './ui'
 import {
   addChannel,
   addSpace,
@@ -14,7 +17,10 @@ import {
   hasChanges,
   directory,
   grant,
-  publication,
+  listed,
+  postPlan,
+  rosterPlan,
+  type Delivery,
   respond,
   roles,
   sameSpace,
@@ -28,10 +34,10 @@ import type { Key } from './i18n'
 import type { Tr } from './workspace'
 import { send, sync, type Active, type Save } from './transport'
 import { Pulse } from './bubble'
-import { Avatar } from './avatar'
+import { Avatar, IconChoice } from './avatar'
 import { GroupThread } from './groupThread'
 import type { InboxState } from './watch'
-import { conversations, short, avatars } from './social'
+import { conversations, short } from './social'
 import { entropy } from './device'
 import { randomId } from './vault'
 
@@ -145,40 +151,6 @@ function SpaceIcon({ space, size = 46 }: { space: Space; size?: number }) {
     </View>
   )
 }
-function IconChoice({
-  t,
-  value,
-  pick,
-  busy,
-}: {
-  t: Tr
-  value?: number
-  pick: (value: number) => void
-  busy: boolean
-}) {
-  const c = useContext(Colors)
-  return (
-    <View style={{ gap: 8 }}>
-      <T w={2}>{t('gIcon')}</T>
-      <View style={{ ...row, flexWrap: 'wrap', justifyContent: 'center', gap: 4 }}>
-        {avatars.map((key, i) => (
-          <Touch
-            key={key}
-            label={t(key)}
-            selected={value === i}
-            disabled={busy}
-            onPress={() => {
-              if (i !== value) pick(i)
-            }}
-            style={{ borderWidth: 2, borderRadius: 26, borderColor: i === value ? c.accent : 'transparent' }}
-          >
-            <Avatar index={i} size={38} />
-          </Touch>
-        ))}
-      </View>
-    </View>
-  )
-}
 export function SpaceShelf({
   p,
   t,
@@ -228,6 +200,7 @@ export function SpaceShelf({
         </Rise>
       )}
       {spaces.map((s, i) => {
+        const count = [...groupCounts(p, s).values()].reduce((a, b) => a + b, 0)
         const mine = s.owner === p.account
         const links = memberships.filter((l) => sameSpace(l.space, s) && l.status !== 'closed')
         const invitation = !mine && links[0]?.status === 'invited'
@@ -259,11 +232,18 @@ export function SpaceShelf({
                     : t('gChannels') + ' · ' + s.channels.length}
                 </T>
               </View>
+              {count > 0 && <UnreadBadge count={count} />}
               <Icon name="go" color={c.accent} />
             </Touch>
           </Rise>
         )
       })}
+      {p.groupQueue?.length && !p.pending ? (
+        <T color={c.accent}>
+          {t('gLeft')} · {spaces.find((x) => sameSpace(x, p.groupQueue![0].event))?.name} ·{' '}
+          {p.groupQueue.length}
+        </T>
+      ) : null}
       {p.pending?.event?.kind === 'space' && (
         <T color={c.accent}>
           {t('pending')} · {short(p.pending.to)}
@@ -291,6 +271,7 @@ export function Community({
   t,
   busy,
   target,
+  visible,
   pull,
   configuring,
   configure,
@@ -300,6 +281,7 @@ export function Community({
   enter,
   exit,
 }: {
+  visible: (topic?: string) => void
   target: Target
   pull?: React.ReactElement
   configuring: boolean
@@ -312,6 +294,7 @@ export function Community({
 } & Base) {
   const showDialog = useContext(DialogContext)
   const c = useContext(Colors)
+  const menu = useMessageMenu(p, t, busy, run)
   const delayed = useDelayed(p.pending?.hash)
   const [icon, setIcon] = useState<number>()
   const rail = useRef<React.ElementRef<typeof ScrollView>>(null)
@@ -330,6 +313,21 @@ export function Community({
     () => directory(p),
     [p.spaces, p.letters, p.blocked, p.account]
   )
+  const { roster, outdated } = useMemo(() => {
+    const space = target === 'new' ? undefined : spaces.find((x) => sameSpace(x, target))
+    try {
+      return { roster: space?.owner === p.account ? rosterPlan(p, space) : [], outdated: false }
+    } catch {
+      return { roster: [], outdated: true }
+    }
+  }, [spaces, target, p.peers, p.blocked, p.account])
+  const mounted = useRef(false)
+  React.useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+    }
+  }, [])
   const people = useMemo(() => conversations(p).filter((x) => !p.blocked?.includes(x.address)), [p])
   const person = (a: string) => people.find((x) => x.address === a)?.name ?? short(a)
   const help = (key: Key) => (
@@ -436,7 +434,10 @@ export function Community({
   const owner = s.owner === p.account
   const links = memberships.filter((x) => sameSpace(x.space, s))
   const self = owner ? undefined : links.find((x) => x.member === p.account)
-  const canSend = !busy && !p.pending && !p.vaultJob
+  const counts = groupCounts(p, s)
+  const canSend = !busy && !p.pending && !p.vaultJob && !p.trustJob && !p.groupQueue?.length
+  const queued = p.groupQueue
+  const paused = queued?.length && !p.pending && sameSpace(queued[0].event, s) ? queued : undefined
   const selected = links.find((x) => x.member === address)
   const activeLinks = links.filter((x) => x.status === 'active' && !p.blocked?.includes(x.member))
   const currentChannel = s.channels.find((x) => x.name === channel) ?? s.channels[0]
@@ -450,10 +451,57 @@ export function Community({
       else next.delete(currentChannel.name)
       return next
     })
+  function confirmPlan(key: Key, plan: Delivery[], quick = false) {
+    const start = () => {
+      report(undefined)
+      run(async (active, save, current) => {
+        await distribute(current, plan, entropy, active, save, () => {
+          if (plan[0].event.action === 'post' && !paused) compose('')
+        })
+      }, 'gPaused')
+    }
+    if (quick) return start()
+    const e = plan[0].event
+    const detail = [
+      s!.name,
+      e.action === 'post' ? '# ' + e.channel + '\n' + e.body : t('gLimits'),
+      ...new Set(
+        plan.map(
+          ({ to, event }) =>
+            (event.action === 'remove' ? t('gRevoke') + ' · ' : '') + person(to) + ' · ' + short(to)
+        )
+      ),
+      t('gCost') + ' ' + plan.length + ' × (1 + ≤100) = ≤' + plan.length * 101 + ' drops',
+      t('gPublic'),
+    ].join('\n\n')
+    showDialog(t(key), detail, [
+      { text: t('cancel'), style: 'cancel' },
+      {
+        text: t(key),
+        onPress: start,
+        style: plan.some((d) => d.event.action === 'remove') ? 'destructive' : undefined,
+      },
+    ])
+  }
+  async function publish() {
+    if (!s || !canSend || !body.trim()) return
+    try {
+      const batch = await randomId(entropy)
+      if (!mounted.current) return
+      const plan = postPlan(p, s, currentChannel.name, body.trim(), batch)
+      confirmPlan('gSend', plan, !!p.quickSend)
+    } catch {
+      report('gError')
+    }
+  }
   function transmit(action: Key, to: string, event: GroupEvent) {
     Keyboard.dismiss()
     try {
       authorize(p, to, event)
+      if (event.action === 'remove' && selected?.status === 'active' && activeLinks.some((l) => l.roster)) {
+        const updates = rosterPlan(p, s!, to)
+        if (updates.length) return confirmPlan(action, [...updates, { to, event }])
+      }
     } catch {
       return report('gError')
     }
@@ -462,6 +510,7 @@ export function Community({
       person(to),
       to,
       'role' in event ? t(labels[event.role]) : '',
+      event.action === 'invite' || event.action === 'accept' ? t('gLimits') : '',
       'body' in event ? '# ' + event.channel + '\n' + event.body : '',
       t('warn'),
     ]
@@ -532,7 +581,50 @@ export function Community({
   const status = (
     <>
       {(busy || feedback) && info}
+      {p.trustJob && help('linePending')}
       {p.vaultJob && help('vaultPending')}
+      {queued?.length && !sameSpace(queued[0].event, s) ? help('gElsewhere') : null}
+      {self?.roster && self.roster.parts.length !== self.roster.pages && help('gUpdating')}
+      {queued?.length && sameSpace(queued[0].event, s) ? (
+        <View style={row}>
+          <T size={13} color={c.muted} style={{ flex: 1 }}>
+            {t('gLeft')} · {queued.length}
+          </T>
+          {paused && !busy && (
+            <>
+              {validPlan(p, paused) && (
+                <Touch label={t('gResume')} onPress={() => confirmPlan('gResume', paused)}>
+                  <T color={c.accent}>{t('gResume')}</T>
+                </Touch>
+              )}
+              <Touch
+                label={t('cancel')}
+                onPress={() =>
+                  showDialog(t('cancel'), t('gStop'), [
+                    { text: t('back'), style: 'cancel' },
+                    {
+                      text: t('cancel'),
+                      style: 'destructive',
+                      onPress: () =>
+                        run(async (_, save, current) => {
+                          if (!current.pending && current.groupQueue === queued)
+                            await save({ ...current, groupQueue: undefined })
+                        }, 'gError'),
+                    },
+                  ])
+                }
+              >
+                <Icon name="close" />
+              </Touch>
+            </>
+          )}
+        </View>
+      ) : null}
+      {!configuring && owner && (roster.length > 0 || outdated) && (
+        <Touch label={t('gUpdate')} onPress={openSettings}>
+          <T color={c.accent}>{t(outdated ? 'gChanges' : 'gUpdate')}</T>
+        </Touch>
+      )}
       {p.pending &&
         (configuring ||
           invited ||
@@ -646,46 +738,56 @@ export function Community({
                   {help('gRoleHelp')}
                   {owner ? (
                     <>
+                      {roster.length > 0 && (
+                        <Button
+                          label={t('gUpdate') + ' · ' + roster.length}
+                          disabled={!canSend}
+                          onPress={() => confirmPlan('gUpdate', roster)}
+                        />
+                      )}
+                      {outdated && help('gRosterNeeds')}
                       {!people.length && help('gNoContacts')}
-                      {people.map((peer) => {
-                        const a = peer.address,
-                          l = links.find((x) => x.member === a)
-                        const active = l?.status === 'active'
-                        const needs = active && hasChanges(s, l)
-                        return (
-                          <Touch
-                            key={a}
-                            label={peer.name}
-                            selected={address === a}
-                            disabled={busy}
-                            onPress={() => choosePerson(a, l)}
-                            style={{
-                              ...row,
-                              ...panel,
-                              backgroundColor: c.surface,
-                              borderWidth: 1,
-                              borderColor: address === a ? c.accent : c.surface,
-                            }}
-                          >
-                            <Icon name={active ? 'groups' : 'contacts'} color={c.accent} />
-                            <View style={{ flex: 1, gap: 4 }}>
-                              <T w={2}>{peer.name}</T>
-                              <T color={c.muted} size={13}>
-                                {short(a)}
-                              </T>
-                              <T size={13} color={c.accent}>
-                                {active
-                                  ? t(labels[l.role])
-                                  : l?.status === 'invited'
-                                    ? t('gInvited')
-                                    : t('gInvite')}
-                                {needs ? ' · ' + t('gChanges') : ''}
-                              </T>
-                            </View>
-                            <Icon name={address === a ? 'check' : 'go'} />
-                          </Touch>
-                        )
-                      })}
+                      {people
+                        .filter((peer) => !peer.hidden || links.some((l) => l.member === peer.address))
+                        .map((peer) => {
+                          const a = peer.address,
+                            l = links.find((x) => x.member === a)
+                          const active = l?.status === 'active'
+                          const needs = active && hasChanges(s, l)
+                          return (
+                            <Touch
+                              key={a}
+                              label={peer.name}
+                              selected={address === a}
+                              disabled={busy}
+                              onPress={() => choosePerson(a, l)}
+                              style={{
+                                ...row,
+                                ...panel,
+                                backgroundColor: c.surface,
+                                borderWidth: 1,
+                                borderColor: address === a ? c.accent : c.surface,
+                              }}
+                            >
+                              <Icon name={active ? 'groups' : 'contacts'} color={c.accent} />
+                              <View style={{ flex: 1, gap: 4 }}>
+                                <T w={2}>{peer.name}</T>
+                                <T color={c.muted} size={13}>
+                                  {short(a)}
+                                </T>
+                                <T size={13} color={c.accent}>
+                                  {active
+                                    ? t(labels[l.role])
+                                    : l?.status === 'invited'
+                                      ? t('gInvited')
+                                      : t('gInvite')}
+                                  {needs ? ' · ' + t('gChanges') : ''}
+                                </T>
+                              </View>
+                              <Icon name={address === a ? 'check' : 'go'} />
+                            </Touch>
+                          )
+                        })}
                       {address && people.some((x) => x.address === address) && (
                         <>
                           <T w={2}>{person(address)}</T>
@@ -715,7 +817,18 @@ export function Community({
                       )}
                     </>
                   ) : (
-                    self && action('gExit', s.owner, respond(self, 'leave'), true)
+                    self && (
+                      <>
+                        {listed(self).map(({ card, role }) => (
+                          <View key={card.account} style={row}>
+                            <Icon name="contacts" />
+                            <T style={{ flex: 1 }}>{person(card.account)}</T>
+                            <T color={c.muted}>{t(labels[role])}</T>
+                          </View>
+                        ))}
+                        {action('gExit', s.owner, respond(self, 'leave'), true)}
+                      </>
+                    )
                   )}
                 </Rise>
               ) : (
@@ -824,9 +937,12 @@ export function Community({
                   }}
                   style={{ paddingHorizontal: 12 }}
                 >
-                  <T color={selected ? c.accent : c.muted} w={selected ? 2 : 1} size={15}>
-                    # {ch.name}
-                  </T>
+                  <View style={row}>
+                    <T color={selected ? c.accent : c.muted} w={selected ? 2 : 1} size={15}>
+                      # {ch.name}
+                    </T>
+                    {!!counts.get(ch.name) && <UnreadBadge count={counts.get(ch.name)!} />}
+                  </View>
                 </Touch>
                 {selected && (
                   <Rise
@@ -847,23 +963,27 @@ export function Community({
         </ScrollView>
       </View>
       <GroupThread
+        menu={menu}
         key={currentChannel.name}
         account={p.account}
         channel={currentChannel}
         role={memberRole}
         t={t}
         person={person}
+        count={counts.get(currentChannel.name) ?? 0}
         messages={entries}
+        space={s}
         routes={routes}
         empty={empty}
         configure={openSettings}
         text={body}
         compose={compose}
         busy={busy}
-        canSend={canSend}
+        canSend={canSend && !outdated && !roster.length}
+        visible={visible}
         pull={pull}
         status={status}
-        publish={({ link, to }) => transmit('gSend', to, publication(link, currentChannel.name, body.trim()))}
+        publish={publish}
       />
     </>
   )

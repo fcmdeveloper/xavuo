@@ -1,7 +1,8 @@
-import { ChatCanvas } from './chatStyle'
-import React, { useContext, useState } from 'react'
-import { View, FlatList, Keyboard, ScrollView } from 'react-native'
-import { Colors, Touch, Icon, Rise, Reduced } from './motion'
+import { channelKey } from './unread'
+import { LatestButton, ChatCanvas } from './chatStyle'
+import React, { useContext, useEffect } from 'react'
+import { View, FlatList } from 'react-native'
+import { Colors, Touch, Icon, Reduced } from './motion'
 import { T, row } from './ui'
 import { Bubble, type Entry } from './bubble'
 import { Composer } from './composer'
@@ -13,18 +14,22 @@ import { short } from './social'
 
 type Route = { to: string; link: Link }
 type Props = {
+  menu: import('./messageMenu').MessageMenu
+  space: { owner: string; id: string }
   account: string
   channel: Channel
   role: Role | 'owner'
   t: Tr
   person: (address: string) => string
+  count: number
   messages: Entry[]
   routes: Route[]
   empty: Key
   configure: () => void
   text: string
   compose: (value: string) => void
-  publish: (route: Route) => void
+  publish: () => void
+  visible: (topic?: string) => void
   busy: boolean
   canSend: boolean
   pull?: React.ReactElement
@@ -32,11 +37,14 @@ type Props = {
 }
 
 export function GroupThread({
+  menu,
   account,
+  space,
   channel,
   role,
   t,
   person,
+  count,
   messages,
   routes,
   empty,
@@ -44,6 +52,7 @@ export function GroupThread({
   text,
   compose,
   publish,
+  visible,
   busy,
   canSend,
   pull,
@@ -51,29 +60,24 @@ export function GroupThread({
 }: Props) {
   const c = useContext(Colors)
   const reduced = useContext(Reduced)
-  const { props, end, away } = useTimeline<Entry>()
-  const [picking, pick] = useState(false)
-  const only = routes.length === 1 ? routes[0] : undefined
+  const topic = channelKey(space, channel.name)
+  const { props, end, away } = useTimeline<Entry>(topic)
+  useEffect(() => {
+    if (!topic || away) return
+    visible(topic)
+    return () => visible()
+  }, [visible, topic, away])
   const writable = canPost(role, channel.mode)
   const trimmed = text.trim()
   let fits = true
   if (trimmed && routes.length) {
     try {
-      spacePayload(publication(routes[0].link, channel.name, trimmed))
+      spacePayload(publication(routes[0].link, channel.name, trimmed, '0'.repeat(32)))
     } catch {
       fits = false
     }
   }
   const ready = canSend && fits && !!trimmed && routes.length > 0
-  function send(route: Route) {
-    if (!ready) return
-    pick(false)
-    publish(route)
-  }
-  function choose() {
-    Keyboard.dismiss()
-    pick(true)
-  }
   return (
     <>
       <ChatCanvas>
@@ -87,11 +91,12 @@ export function GroupThread({
             const own = item.to !== account
             return (
               <Bubble
+                {...menu(item)}
                 item={item}
                 account={account}
                 t={t}
                 sending={busy}
-                caption={own ? '→ ' + person(item.to) : 'from' in item ? person(item.from) : ''}
+                caption={own ? t('gYou') : 'from' in item ? person(item.from) : ''}
                 animate={index === messages.length - 1}
               />
             )
@@ -112,18 +117,8 @@ export function GroupThread({
             </View>
           }
         />
+        {away && <LatestButton count={count} t={t} jump={() => end(!reduced)} />}
       </ChatCanvas>
-      {away && (
-        <Touch
-          label={t('newMessages')}
-          onPress={() => end(!reduced)}
-          style={{ alignSelf: 'center', borderRadius: 24, backgroundColor: c.surface }}
-        >
-          <View style={{ transform: [{ rotate: '90deg' }] }}>
-            <Icon name="go" color={c.accent} />
-          </View>
-        </Touch>
-      )}
       <View
         style={{
           borderTopWidth: 1,
@@ -157,38 +152,6 @@ export function GroupThread({
                 <Icon name="go" color={c.accent} size={18} />
               </Touch>
             )}
-            {picking && routes.length > 1 && !!trimmed && (
-              <Rise style={{ maxHeight: 195 }}>
-                <View style={row}>
-                  <T w={2} style={{ flex: 1 }}>
-                    {t('gPick')}
-                  </T>
-                  <Touch label={t('cancel')} onPress={() => pick(false)}>
-                    <Icon name="close" />
-                  </Touch>
-                </View>
-                <ScrollView keyboardShouldPersistTaps="handled">
-                  {routes.map((route) => (
-                    <Touch
-                      key={route.to}
-                      disabled={!ready}
-                      label={person(route.to) + ' ' + short(route.to)}
-                      style={{ ...row, justifyContent: 'flex-start' }}
-                      onPress={() => send(route)}
-                    >
-                      <Icon name="contacts" color={c.accent} />
-                      <T w={1} limit={1} style={{ flex: 1 }}>
-                        {person(route.to)}
-                      </T>
-                      <T size={12} color={c.muted}>
-                        {short(route.to)}
-                      </T>
-                      <Icon name="go" color={c.accent} />
-                    </Touch>
-                  ))}
-                </ScrollView>
-              </Rise>
-            )}
             {!fits && (
               <T size={13} color={c.accent}>
                 {t('gTooBig')}
@@ -197,24 +160,27 @@ export function GroupThread({
             <Composer
               text={text}
               compose={compose}
-              focus={(on) => {
-                if (on) pick(false)
-              }}
               limit={360}
               placeholder={t('body') + ' · #' + channel.name}
-              label={only ? t('gSend') : t('gPick')}
+              label={t('gSend')}
               busy={busy}
               canSend={ready}
-              publish={() => (only ? send(only) : choose())}
+              focus={(on) => {
+                if (on) end(!reduced)
+              }}
+              publish={() => {
+                end(!reduced)
+                publish()
+              }}
             />
             {!!routes.length && (
               <View style={{ ...row, gap: 6, paddingHorizontal: 4 }}>
                 <Icon name="lock" color={c.muted} size={14} />
                 <T size={12} color={c.muted} style={{ flex: 1 }} limit={1}>
-                  {only ? t('gOnly') + ' ' + person(only.to) : t('gPick')}
+                  {t('gRecipients') + ' · ' + routes.length}
                 </T>
                 <T color={c.muted} size={12}>
-                  Testnet · 1 + ≤100 drops
+                  Testnet · ≤{101 * routes.length} drops
                 </T>
               </View>
             )}

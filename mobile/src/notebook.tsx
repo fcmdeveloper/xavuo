@@ -463,6 +463,7 @@ export function VersionList({
         {t('noteHistory')}
       </T>
       {conflict && <T color={c.accent}>{t('noteConflict')}</T>}
+      {p.trustJob && <T>{t('linePending')}</T>}
       {p.pending && <T>{t('chatPending')}</T>}
       {p.vaultJob && <T>{t('vaultPending')}</T>}
       {versions.map((x, i) => {
@@ -509,7 +510,7 @@ export function VersionList({
                 <T size={14}>{t('tooLarge')}</T>
               ) : (
                 <Button
-                  disabled={busy || !!p.vaultJob || !!p.pending}
+                  disabled={busy || !!p.trustJob || !!p.vaultJob || !!p.pending}
                   label={t('vaultPublish')}
                   icon="arrowUp"
                   onPress={() => publish(x)}

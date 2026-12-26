@@ -12,7 +12,7 @@ import {
   type SocialEvent,
 } from '../src/core.ts'
 import { mine, pair, parseCode, publicCode, fingerprint } from '../src/envelope.ts'
-import { conversations, link, encodeEvent, dismiss, short } from '../src/social.ts'
+import { inspectContact, setHidden, conversations, link, encodeEvent, dismiss, short } from '../src/social.ts'
 import { prepare, merge } from '../src/transport.ts'
 
 const random = async () => randomBytes(48)
@@ -335,4 +335,135 @@ test('authenticated revisions preserve earlier versions, competing edits, and of
     timeline([p.letters[0], { ...p.letters[1], from: b.account, to: a.account }])[0].text,
     'Original'
   )
+})
+
+test('scan identifies a saved profile, distinguishes wallet and own codes and never replaces conflicting keys', async () => {
+  const a = await user(),
+    b = await user(),
+    c = await user()
+  const code = publicCode(mine(b))
+  assert.equal(inspectContact(a, code).kind, 'newQr')
+  assert.equal(inspectContact(a, b.account).kind, 'walletQr')
+  assert.equal(inspectContact(a, publicCode(mine(a))).kind, 'ownQr')
+  assert.equal(inspectContact(a, code, c.account).kind, 'otherQr')
+  const p = merge(pair(a, card(b)), [(await payment(b, a, update)).row], 110)
+  const found = inspectContact(p, code)
+  assert.equal(found.kind, 'existingQr')
+  assert.equal(found.existing.name, persona.name)
+  assert.equal(inspectContact(p, publicCode({ ...mine(c), account: b.account })).kind, 'changedQr')
+  assert.deepEqual(p.peers, [card(b)])
+  assert.equal(inspectContact({ ...a, blocked: [b.account] }, code).kind, 'contactBlocked')
+  assert.throws(() => inspectContact(a, 'bad QR'))
+})
+test('hiding preserves verification and history across restart, silent new arrivals, explicit restore', async () => {
+  const a = await user(),
+    b = await user()
+  const one = await payment(b, a, 'one'),
+    two = await payment(b, a, 'two', 2)
+  const p = merge(
+    { ...pair(a, card(b)), coverage: { low: 1, high: 100, gap: false, origin: true } },
+    [one.row],
+    101
+  )
+  assert.equal(p.unread?.length, 1)
+  const session = { key: randomBytes(32), proof: 'mock' }
+  const hidden = decodeProfile(encodeProfile(setHidden(p, b.account, true), session, await random()), session)
+  const history = merge(hidden, [one.row, two.row], 102)
+  assert.equal(history.unread?.length, 0)
+  assert.equal(history.letters.length, 2)
+  const found = inspectContact(history, publicCode(mine(b)))
+  assert.equal(found.kind, 'existingQr')
+  assert.ok(found.existing.hidden)
+  const visible = setHidden(history, b.account, false)
+  assert.equal(conversations(visible)[0].hidden, false)
+  assert.deepEqual(visible.peers, p.peers)
+  assert.deepEqual(visible.letters, history.letters)
+  assert.throws(() => setHidden({ ...p, pending: { ...one.q, to: b.account } }, b.account, true))
+  assert.throws(() => setHidden(p, a.account, true))
+})
+
+test('read receipts are explicit, encrypted, tied to a delivery and never another chat bubble', async () => {
+  const { readIndex, timeline, canAcknowledge } = await import('../src/social.ts')
+  const a = await user(),
+    b = await user(),
+    c = await user()
+  const msg = await payment(a, b, 'Hello')
+  const p = merge(pair(b, card(a)), [msg.row], 102)
+  const receipt = { kind: 'read', message: msg.q.hash } as const
+  const tx = await prepare(p, card(a), receipt, random, 2, 102, '10')
+  assert.equal(tx.to, a.account)
+  assert.ok(!tx.blob.includes(msg.q.hash))
+  await assert.rejects(prepare(pair(p, card(c)), card(c), receipt, random, 3, 103, '10'))
+  const row = { ...msg.row, hash: tx.hash, tx_json: decode(tx.blob), ledger_index: 103 }
+  const after = merge({ ...p, pending: tx }, [row, row], 104)
+  assert.equal(after.pending, undefined)
+  assert.equal(canAcknowledge(after, receipt.message, a.account), false)
+  await assert.rejects(prepare(after, card(a), receipt, random, 3, 103, '10'))
+  const sender = merge(pair(a, card(b)), [row, msg.row], 104)
+  assert.equal(timeline(sender.letters).length, 1)
+  assert.equal(readIndex(sender).get(receipt.message)?.hash, tx.hash)
+  assert.equal(
+    readIndex({ ...sender, letters: [sender.letters[0], { ...sender.letters[1], from: c.account }] }).size,
+    0
+  )
+  assert.equal(
+    readIndex({ ...sender, letters: [sender.letters[0], { ...sender.letters[1], ledger: 85 }] }).size,
+    0
+  )
+  assert.throws(() => encodeEvent({ kind: 'read', message: 'invalid' }))
+})
+test('local concealment survives history replay and edits and can be undone without changing the ledger', async () => {
+  const { hideMessage, timeline, hideKey } = await import('../src/social.ts')
+  const a = await user(),
+    b = await user()
+  const msg = await payment(a, b, 'Original')
+  const p = merge(pair(a, card(b)), [msg.row], 110)
+  const hidden = hideMessage(p, p.letters[0], true)
+  const edit = await prepare(
+    hidden,
+    card(b),
+    { kind: 'edit', previous: msg.q.hash, text: 'Updated' },
+    random,
+    2,
+    110,
+    '10'
+  )
+  const q = merge(
+    hidden,
+    [msg.row, { ...msg.row, hash: edit.hash, tx_json: decode(edit.blob), ledger_index: 111 }],
+    112
+  )
+  const current = timeline(q.letters)[0]
+  assert.equal(hideKey(current), msg.q.hash)
+  assert.equal(conversations(q)[0].concealed, true)
+  const revealed = hideMessage(q, current, false)
+  assert.equal(conversations(revealed)[0].concealed, false)
+  assert.equal(revealed.letters, q.letters)
+  assert.equal(current.text, 'Updated')
+})
+test('message audit only queries the exact validated payment and checks the serialized hash', async () => {
+  const { messageActivity } = await import('../src/activity.ts')
+  const a = await user(),
+    b = await user(),
+    msg = await payment(a, b, 'Hello')
+  const letter = merge(pair(a, card(b)), [msg.row], 110).letters[0]
+  const row = { ...msg.row, meta: { ...msg.row.meta, TransactionIndex: 1 } }
+  const item = await messageActivity(
+    async (cmd, params) => {
+      assert.equal(cmd, 'tx')
+      assert.deepEqual(params, { transaction: letter.hash, binary: false })
+      return row
+    },
+    a.account,
+    letter
+  )
+  assert.equal(item.hash, letter.hash)
+  assert.equal(item.memos.length, 1)
+  for (const r of [
+    { ...row, validated: false },
+    { ...row, ledger_index: 8 },
+    { ...row, tx_json: { ...row.tx_json, Fee: '11' } },
+    { ...row, hash: 'A'.repeat(64) },
+  ])
+    await assert.rejects(messageActivity(async () => r, a.account, letter))
 })

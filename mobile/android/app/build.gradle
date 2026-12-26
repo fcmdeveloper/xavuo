@@ -34,6 +34,8 @@ android {
     compileSdk rootProject.ext.compileSdkVersion
 
     sourceSets.main.assets.srcDir '../../mls/dist'
+    sourceSets.main.assets.srcDir '../../sounds'
+    androidResources { noCompress += ['wav'] }
     sourceSets.main.java {
         srcDir '../../../experiments/native/android'
         exclude 'Probe.java'

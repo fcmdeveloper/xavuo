@@ -77,6 +77,16 @@ final class XavuoDevice: NSObject {
     return Data(out)
   }
 
+  @objc func copyAddress(_ address: String, resolver resolve: @escaping RCTPromiseResolveBlock,
+                         rejecter reject: @escaping RCTPromiseRejectBlock) {
+    guard address.range(of: "^r[1-9A-HJ-NP-Za-km-z]{24,34}$", options: .regularExpression) != nil
+    else { reject("COPY", "Invalid address", nil); return }
+    DispatchQueue.main.async {
+      UIPasteboard.general.setItems([["public.utf8-plain-text": address]], options: [.localOnly: true])
+      resolve(true)
+    }
+  }
+
   @objc func random(_ resolve: RCTPromiseResolveBlock, rejecter reject: RCTPromiseRejectBlock) {
     do { resolve(try bytes(48).base64EncodedString()) }
     catch { reject("RANDOM", "Randomness unavailable", nil) }
@@ -124,25 +134,48 @@ final class XavuoDevice: NSObject {
     }
   }
 
+  private func makeProof() throws -> String {
+    let id = UUID()
+    let key = DeviceKey(profile: id)
+    var salt = try bytes(32)
+    defer { salt.resetBytes(in: 0..<salt.count) }
+    try key.create()
+    do { return id.uuidString + "." + (try key.wrap(salt, context: context)).base64EncodedString() }
+    catch { try? key.delete(); throw error }
+  }
+
+  private func savedProof() throws -> String {
+    guard let fields = try JSONSerialization.jsonObject(with: Data(contentsOf: file())) as? [Any],
+          fields.count == 4, let proof = fields[1] as? String else { throw DeviceKey.Failure.invalid }
+    return proof
+  }
+
+  @objc func preparePin(_ expected: String, resolver resolve: RCTPromiseResolveBlock, rejecter reject: RCTPromiseRejectBlock) {
+    do {
+      guard try savedProof() == expected else { throw DeviceKey.Failure.invalid }
+      resolve(try makeProof())
+    } catch { reject("KEY", "Cannot prepare local key", nil) }
+  }
+
+  @objc func retirePin(_ id: String, resolver resolve: RCTPromiseResolveBlock, rejecter reject: RCTPromiseRejectBlock) {
+    do {
+      guard let obsolete = UUID(uuidString: id),
+            let current = UUID(uuidString: try savedProof().components(separatedBy: ".")[0]),
+            current != obsolete else { throw DeviceKey.Failure.invalid }
+      try DeviceKey(profile: obsolete).delete()
+      resolve(true)
+    } catch { reject("KEY", "Cannot retire local key", nil) }
+  }
+
   @objc func derive(_ pin: String, proof: String, resolver resolve: RCTPromiseResolveBlock, rejecter reject: RCTPromiseRejectBlock) {
     do {
       guard pin.utf8.count == 6 else { throw DeviceKey.Failure.invalid }
-      let challenge: String
-      var salt: Data
-      if proof.isEmpty {
-        guard !FileManager.default.fileExists(atPath: try file().path) else { throw DeviceKey.Failure.invalid }
-        let id = UUID()
-        let key = DeviceKey(profile: id)
-        try key.create()
-        salt = try bytes(32)
-        challenge = id.uuidString + "." + (try key.wrap(salt, context: context)).base64EncodedString()
-      } else {
-        let parts = proof.components(separatedBy: ".")
-        guard parts.count == 2, let id = UUID(uuidString: parts[0]), let box = Data(base64Encoded: parts[1])
-        else { throw DeviceKey.Failure.invalid }
-        salt = try DeviceKey(profile: id).unwrap(box, context: context)
-        challenge = proof
-      }
+      if proof.isEmpty, FileManager.default.fileExists(atPath: try file().path) { throw DeviceKey.Failure.invalid }
+      let challenge = proof.isEmpty ? try makeProof() : proof
+      let parts = challenge.components(separatedBy: ".")
+      guard parts.count == 2, let id = UUID(uuidString: parts[0]), let box = Data(base64Encoded: parts[1])
+      else { throw DeviceKey.Failure.invalid }
+      var salt = try DeviceKey(profile: id).unwrap(box, context: context)
       var key = [UInt8](repeating: 0, count: 32)
       defer { salt.resetBytes(in: 0..<salt.count); _ = key.withUnsafeMutableBytes { $0.initializeMemory(as: UInt8.self, repeating: 0) } }
       let status = salt.withUnsafeBytes {
@@ -280,30 +313,22 @@ final class XavuoDevice: NSObject {
     }
   }
 
+  private let tones = ["a-message", "message", "chat-message"]
+  @objc func hasTones(_ resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
+    resolve(tones.allSatisfy { Bundle.main.url(forResource: $0, withExtension: "wav") != nil })
+  }
   private var chime: AVAudioPlayer?
-  @objc func alertTone() {
+  @objc func alertTone(_ choice: NSNumber) {
     DispatchQueue.main.async {
-      guard UIApplication.shared.applicationState == .active else { return }
-      // A short locally generated notification tone. Ambient respects the silent switch.
-      var wave = Data("RIFF".utf8)
-      func put<T: FixedWidthInteger>(_ n: T) {
-        var value = n.littleEndian
-        withUnsafeBytes(of: &value) { wave.append(contentsOf: $0) }
-      }
-      let samples = 3200
-      put(UInt32(36 + 2 * samples))
-      wave.append(Data("WAVEfmt ".utf8))
-      put(UInt32(16)); put(UInt16(1)); put(UInt16(1)); put(UInt32(22050))
-      put(UInt32(44100)); put(UInt16(2)); put(UInt16(16))
-      wave.append(Data("data".utf8)); put(UInt32(2 * samples))
-      for i in 0..<samples {
-        let t = Double(i) / 22050
-        let envelope = sin(Double.pi * Double(i) / Double(samples))
-        put(Int16(6000 * envelope * sin(2 * Double.pi * 780 * t)))
-      }
+      self.chime?.stop()
+      let tones = self.tones
+      let index = choice.intValue - 1
+      guard UIApplication.shared.applicationState == .active, tones.indices.contains(index),
+            let url = Bundle.main.url(forResource: tones[index], withExtension: "wav") else { return }
       do {
         try AVAudioSession.sharedInstance().setCategory(.ambient)
-        self.chime = try AVAudioPlayer(data: wave)
+        self.chime = try AVAudioPlayer(contentsOf: url)
+        self.chime?.volume = 0.45
         self.chime?.play()
       } catch { self.chime = nil }
     }

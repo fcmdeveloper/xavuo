@@ -1,7 +1,12 @@
+import { TrustScreen } from './src/TrustScreen'
+import { ActivityScreen } from './src/ActivityScreen'
+import { appearance, dark, light } from './src/avatars'
 import React, { useState, useCallback, useRef, useEffect } from 'react'
 import {
   AppState,
   BackHandler,
+  Platform,
+  PanResponder,
   StatusBar,
   Linking,
   ScrollView,
@@ -16,7 +21,7 @@ import { Colors, Haptics, Reduced, Touch, Emblem, Rise, Icon, useReduced } from 
 import { themes } from './src/brand'
 import { strings, languages, type Key } from './src/i18n'
 import { DialogContext, Dialog, useDialog, toneColor } from './src/dialog'
-import { ChatStyleProvider, ChatStyles } from './src/chatStyle'
+import { ChatStyleProvider, ChatStyles, WalletColor } from './src/chatStyle'
 import { KeyboardFrame } from './src/keyboardFrame'
 import { inactivity, delays, delayFor } from './src/inactivity'
 import { UserActivity, Button, T, Input, PinDots, Mark, center, row, spread, useNetwork } from './src/ui'
@@ -25,14 +30,20 @@ import { unlockGate } from './src/autoUnlock'
 import { ContactCode } from './src/contactCode'
 import { Balance } from './src/balance'
 import { incomingInvitations } from './src/groups'
-import { markRead } from './src/unread'
+import { markRead, arrival } from './src/unread'
 import {
   allowDeviceAccess,
+  changePin,
+  verifyCurrentPin,
+  PinStorageUncertain,
+  PinBioCancelled,
+  ReusedPin,
   requireAppLock,
   readDeviceAccess,
   hasBio,
   configureBio,
   unlockBio,
+  hasTones,
   alertTone,
   badge,
   requestBadge,
@@ -66,6 +77,8 @@ type Page =
   | 'preview'
   | 'pin'
   | 'disableLock'
+  | 'currentPin'
+  | 'newPin'
   | 'locked'
   | 'success'
   | 'home'
@@ -74,6 +87,10 @@ type Page =
   | 'vault'
   | 'editor'
   | 'profile'
+  | 'trust'
+  | 'about'
+  | 'audit'
+  | 'editIdentity'
   | 'settings'
   | 'network'
   | 'fault'
@@ -98,7 +115,7 @@ function Client() {
   const system = useColorScheme(),
     small = useWindowDimensions().height < 760
   const palette = themes[mode === 2 ? (system === 'light' ? 'light' : 'dark') : mode === 1 ? 'light' : 'dark']
-  const c = { ...palette, muted: palette === themes.light ? '#53647B' : palette.muted }
+
   const [motion, mute] = useState(false),
     [haptic, vibrate] = useState(true),
     osReduced = useReduced()
@@ -107,6 +124,14 @@ function Client() {
     [idx, edit] = useState(-1)
   const [profile, setProfile] = useState<Profile>(),
     [pending, preview] = useState<Profile>()
+  const c = {
+    ...palette,
+    muted: palette === themes.light ? '#53647B' : palette.muted,
+    accent:
+      page === 'success'
+        ? palette.accent
+        : (palette === themes.light ? light : dark)[appearance(profile).wallet],
+  }
   const latest = useRef<Profile | undefined>(undefined)
   const [configuring, configureSpace] = useState(false)
   const [pulling, setPulling] = useState(false)
@@ -129,12 +154,18 @@ function Client() {
   const [reveal, setReveal] = useState(false)
   const [autoPrompt, setAutoPrompt] = useState(false)
   const reading = useRef<string | undefined>(undefined)
+  const [tonesAvailable, showTones] = useState(false)
+  useEffect(() => {
+    void hasTones().then(showTones)
+  }, [])
   const [visibleChat, viewChat] = useState<string>()
   const visible = useCallback((address?: string) => {
     reading.current = address
     viewChat(address)
   }, [])
-  const unread = profile?.unread?.length ?? 0
+  const directUnread = profile?.unread?.length ?? 0
+  const groupUnread = profile?.groupUnread?.length ?? 0
+  const unread = directUnread + groupUnread
   const offers = React.useMemo(
     () => (profile ? incomingInvitations(profile) : []),
     [profile?.account, profile?.letters, profile?.peers, profile?.blocked]
@@ -154,7 +185,8 @@ function Client() {
       (unread > last.count || offers.some((hash) => !last.offers.includes(hash))) &&
       AppState.currentState === 'active'
     if (announce) {
-      if (profile.alerts?.sound) alertTone()
+      if (profile.alerts?.sound && offers.some((hash) => !last?.offers.includes(hash)))
+        alertTone(profile.alerts.tone)
       if (haptic) tap(true)
     }
     previous.current = { account: profile.account, count: unread, offers }
@@ -171,7 +203,7 @@ function Client() {
   useEffect(() => {
     if (!profile) return
     let alive = true
-    watchActivity(profile, t('activityLabel'), offers.length)
+    watchActivity(profile, t('activityLabel'), offers.length + groupUnread)
       .then(() => {
         if (alive) setRefreshProblem(!!profile.alerts?.background && !profile.coverage?.high)
       })
@@ -202,10 +234,12 @@ function Client() {
   async function store(next: Profile, session: Session, active: Active) {
     const save = writes.current.then(async () => {
       if (!active() || key.current !== session) throw Error()
+      const tone = arrival(latest.current, next)
       if (reading.current && AppState.currentState === 'active') next = markRead(next, reading.current)
       if (!(await persist(next, session, active))) throw Error('Storage')
       if (!active() || key.current !== session) throw Error()
       adopt(next)
+      if (tone && AppState.currentState === 'active') alertTone(tone)
     })
     writes.current = save.catch(() => {})
     return save
@@ -302,7 +336,8 @@ function Client() {
     working(false)
     go('start')
     select('messages')
-    Promise.all([hasProfile(), hasBio().catch(() => false)])
+    writes.current
+      .then(() => Promise.all([hasProfile(), hasBio().catch(() => false)]))
       .then(([exists, enabled]) => {
         if (current !== epoch.current) return
         setBio(enabled)
@@ -319,6 +354,7 @@ function Client() {
     const sub = AppState.addEventListener('change', (state) => {
       setForeground(state === 'active')
       if (state === 'background') {
+        alertTone(0)
         gate.background()
         lock()
       }
@@ -365,13 +401,19 @@ function Client() {
     const timer = setTimeout(() => go('home'), reduced ? 450 : 1550)
     return () => clearTimeout(timer)
   }, [page, foreground, reveal, reduced])
+  const chatBack = useRef<(() => boolean) | undefined>(undefined)
   function back() {
     if (dialog) {
       dismiss()
       return
     }
     if (busy) return
-    if (page === 'disableLock') {
+    if ((page === 'chat' || page === 'audit') && chatBack.current?.()) return
+    if (page === 'trust' || page === 'audit' || page === 'editIdentity') {
+      go('profile')
+      return
+    }
+    if (page === 'disableLock' || page === 'currentPin' || page === 'newPin') {
       wipe()
       go('settings')
       return
@@ -386,7 +428,11 @@ function Client() {
       if (!locking.current) vaultBack.current()
       return
     }
-    if (page === 'network' || page === 'settings') {
+    if (page === 'network') {
+      go('about')
+      return
+    }
+    if (page === 'about' || page === 'settings') {
       go(returnPage)
       return
     }
@@ -427,6 +473,33 @@ function Client() {
     })
     return () => sub.remove()
   })
+  const canGoBack =
+    !busy && !shield && !dialog && !['welcome', 'locked', 'start', 'fault', 'home', 'success'].includes(page)
+  const edgePage = useRef<Page | undefined>(undefined)
+  const navigate = useRef({ back, page, canGoBack })
+  navigate.current = { back, page, canGoBack }
+  const [edge] = useState(() =>
+    PanResponder.create({
+      onStartShouldSetPanResponder: (_, g) => navigate.current.canGoBack && g.numberActiveTouches === 1,
+      onPanResponderGrant: () => {
+        edgePage.current = navigate.current.page
+      },
+      onPanResponderRelease: (_, g) => {
+        const n = navigate.current
+        if (
+          n.canGoBack &&
+          n.page === edgePage.current &&
+          g.dx > Math.abs(g.dy) * 1.6 &&
+          (g.dx >= 78 || (g.dx > 38 && g.vx > 0.45))
+        )
+          n.back()
+        edgePage.current = undefined
+      },
+      onPanResponderTerminate: () => {
+        edgePage.current = undefined
+      },
+    })
+  )
   const running = useRef<number | undefined>(undefined)
   const monitoring =
     !!profile?.keys &&
@@ -546,42 +619,102 @@ function Client() {
     const value = digits + n
     input(value)
     if (value.length !== 6) return
-    if (page === 'disableLock') {
+    if (page === 'newPin') {
+      input('')
+      if (!first) {
+        confirm(value)
+        return
+      }
+      confirm('')
+      if (first !== value) {
+        fail('mismatch')
+        return
+      }
+      const expected = key.current
+      if (!expected) return
+      job(async (active) => {
+        const live = () => active() && key.current === expected
+        const commit = writes.current.then(async () => {
+          if (!live()) return
+          const result = await changePin(
+            expected,
+            first,
+            value,
+            openAccess ? 'device' : biometric ? 'bio' : 'pin',
+            live,
+            t('biometry'),
+            t('cancel')
+          )
+          if (!live()) {
+            result.session.key.fill(0)
+            return
+          }
+          key.current = result.session
+          expected.key.fill(0)
+          adopt(result.profile)
+          wipe()
+          go('settings')
+          if (haptic) tap(true)
+          showDialog(
+            t('pinSaved'),
+            t(result.cleaned ? 'pinHint' : 'pinCleanup'),
+            [],
+            result.cleaned ? 'info' : 'warning'
+          )
+        })
+        writes.current = commit.catch(() => {})
+        try {
+          await commit
+        } catch (e) {
+          if (!active()) return
+          if (e instanceof PinStorageUncertain) {
+            lockNow()
+            return
+          }
+          fail(
+            e instanceof ReusedPin ? 'samePin' : e instanceof PinBioCancelled ? 'pinCancelled' : 'pinFailed'
+          )
+        }
+      })
+      return
+    }
+    if (page === 'disableLock' || page === 'currentPin') {
       const expected = key.current
       if (!expected) return
       job(async (active) => {
         input('')
-        const confirmed = await unlock(value).catch(() => {
+        await verifyCurrentPin(value, expected).catch(() => {
           if (active() && ++attempts.current >= 3)
             wait.current = Date.now() + Math.min(60000, 1000 * 2 ** (attempts.current - 3))
           throw Error()
         })
-        try {
-          if (!active() || key.current !== expected || confirmed.session.proof !== expected.proof) return
-          const change = allowDeviceAccess(
-            confirmed.session,
-            () => active() && key.current === expected && AppState.currentState === 'active'
-          )
-          accessChange.current = change.catch(() => {})
-          try {
-            await change
-          } catch {
-            if (active()) {
-              fail('storage')
-              setBio(await hasBio().catch(() => false))
-            }
-            return
-          }
-          if (!active()) return
-          attempts.current = 0
-          wait.current = 0
-          setBio(false)
-          setOpenAccess(true)
-          wipe()
-          go('settings')
-        } finally {
-          confirmed.session.key.fill(0)
+        if (!active() || key.current !== expected) return
+        attempts.current = 0
+        wait.current = 0
+        if (page === 'currentPin') {
+          go('newPin')
+          return
         }
+        const change = allowDeviceAccess(
+          expected,
+          () => active() && key.current === expected && AppState.currentState === 'active'
+        )
+        accessChange.current = change.catch(() => {})
+        try {
+          await change
+        } catch {
+          const enabled = await hasBio().catch(() => false)
+          if (active()) {
+            fail('storage')
+            setBio(enabled)
+          }
+          return
+        }
+        if (!active()) return
+        setBio(false)
+        setOpenAccess(true)
+        wipe()
+        go('settings')
       }, 'error')
       return
     }
@@ -637,7 +770,7 @@ function Client() {
       page === 'pin' ? 'storage' : 'error'
     )
   }
-  function settings(next: 'settings' | 'network') {
+  function settings(next: 'settings' | 'network' | 'about') {
     origin(page)
     go(next)
   }
@@ -695,7 +828,37 @@ function Client() {
       ))}
     </View>
   )
-  const password = page === 'locked' || page === 'pin' || page === 'disableLock'
+  function toneChoice(tone: number, label: string) {
+    const selected = (profile?.alerts?.sound ? (profile.alerts.tone ?? 1) : 0) === tone
+    return (
+      <Touch
+        label={label}
+        selected={selected}
+        disabled={busy}
+        onPress={() => {
+          alertTone(tone)
+          update((p) => ({ ...p, alerts: { ...p.alerts, tone, sound: tone > 0 } }))
+        }}
+        style={{
+          borderRadius: 14,
+          paddingHorizontal: 3,
+          paddingVertical: 8,
+          backgroundColor: selected ? c.accent : c.surface,
+        }}
+      >
+        <T
+          size={14}
+          w={selected ? 2 : 1}
+          color={selected ? c.onAccent : c.text}
+          style={{ textAlign: 'center' }}
+        >
+          {label}
+        </T>
+      </Touch>
+    )
+  }
+  const changingPin = page === 'currentPin' || page === 'newPin'
+  const password = changingPin || page === 'locked' || page === 'pin' || page === 'disableLock'
   const ScreenEntry = password || page === 'success' ? View : Rise
   function update(change: (p: Profile) => Profile, done?: () => void) {
     const session = key.current
@@ -1060,12 +1223,16 @@ function Client() {
           </>
         )
       case 'locked':
+      case 'currentPin':
+      case 'newPin':
       case 'disableLock':
       case 'pin':
         if (page === 'locked' && autoPrompt)
           return (
             <View style={center}>
-              <Mark width={88} />
+              <Colors.Provider value={palette}>
+                <Mark width={88} />
+              </Colors.Provider>
               <T size={22} w={2}>
                 {biometric ? t('biometry') : ''}
               </T>
@@ -1073,20 +1240,28 @@ function Client() {
           )
         return (
           <View style={center}>
-            <Mark width={88} />
+            <Colors.Provider value={palette}>
+              <Mark width={88} />
+            </Colors.Provider>
             <T size={24} w={2} style={{ textAlign: 'center' }}>
               {t(
-                page === 'disableLock'
-                  ? 'enterCurrent'
-                  : page === 'locked'
-                    ? 'unlock'
-                    : first
-                      ? 'repeat'
-                      : 'pin'
+                page === 'newPin'
+                  ? first
+                    ? 'repeatNew'
+                    : 'chooseNew'
+                  : page === 'currentPin' || page === 'disableLock'
+                    ? 'enterCurrent'
+                    : page === 'locked'
+                      ? 'unlock'
+                      : first
+                        ? 'repeat'
+                        : 'pin'
               )}
             </T>
             <T size={14} color={c.muted} style={{ marginTop: 8 }}>
-              {t('pinHint')}
+              {changingPin
+                ? (page === 'currentPin' ? 1 : first ? 3 : 2) + ' / 3  ·  ' + t('changePin')
+                : t('pinHint')}
             </T>
             {page === 'locked' && biometric && (
               <Button alt icon="shield" label={t('biometry')} onPress={authenticate} disabled={busy} />
@@ -1137,6 +1312,42 @@ function Client() {
             <Rise delay={460}>{title(created ? 'ready' : 'open')}</Rise>
           </View>
         )
+      case 'about':
+        return (
+          <>
+            <View style={{ alignItems: 'center', gap: 10 }}>
+              <Colors.Provider value={palette}>
+                <Emblem replay={t('replay')} small />
+              </Colors.Provider>
+              <T size={22} w={2}>
+                Privacy is ownership.
+              </T>
+              <T size={15} color={c.muted}>
+                Your data. Your keys. Your freedom.
+              </T>
+            </View>
+            {title('about')}
+            <T>{t('vision')}</T>
+            {(['ownership', 'privateChat', 'publicLedger'] as const).map((k, i) => (
+              <Rise
+                key={k}
+                delay={80 * i}
+                style={{ ...row, backgroundColor: c.surface, borderRadius: 18, padding: 16 }}
+              >
+                <Icon name={i === 0 ? 'shield' : i === 1 ? 'messages' : 'network'} color={c.accent} />
+                <T style={{ flex: 1 }} size={15}>
+                  {t(k)}
+                </T>
+              </Rise>
+            ))}
+            <Touch style={spread} label={t('network')} onPress={() => go('network')}>
+              <T w={2} color={c.accent}>
+                XRPL Testnet
+              </T>
+              <Icon name="go" />
+            </Touch>
+          </>
+        )
       case 'network':
         return (
           <>
@@ -1167,6 +1378,20 @@ function Client() {
                 'protection',
                 <>
                   {preference('appLock', !openAccess, changeLock, openAccess ? 'lockOffHelp' : 'lockOnHelp')}
+                  <Touch
+                    label={t('changePin')}
+                    disabled={busy}
+                    style={{ ...row, minHeight: 50 }}
+                    onPress={() => {
+                      wipe()
+                      go('currentPin')
+                    }}
+                  >
+                    <T size={15} w={1} style={{ flex: 1 }}>
+                      {t('changePin')}
+                    </T>
+                    <Icon name="go" size={18} color={c.muted} />
+                  </Touch>
                   {openAccess ? (
                     <View style={{ ...row, paddingVertical: 10 }}>
                       <Icon name="warning" color={toneColor(c, 'warning')} />
@@ -1214,13 +1439,20 @@ function Client() {
               section(
                 'notifications',
                 <>
-                  {preference('sound', !!profile.alerts?.sound, (sound) =>
-                    update(
-                      (p) => ({ ...p, alerts: { ...p.alerts, sound } }),
-                      () => {
-                        if (sound) alertTone()
-                      }
-                    )
+                  {tonesAvailable && (
+                    <View style={{ gap: 8, paddingVertical: 10 }}>
+                      <T size={15} w={1}>
+                        {t('foregroundTone')}
+                      </T>
+                      {toneChoice(0, t('silent'))}
+                      <View style={{ flexDirection: 'row', gap: 6 }}>
+                        {['Cascada', 'Latido', 'Destello'].map((name, i) => (
+                          <View key={name} style={{ flex: 1, minWidth: 0 }}>
+                            {toneChoice(i + 1, name)}
+                          </View>
+                        ))}
+                      </View>
+                    </View>
                   )}
                   {preference(
                     'badge',
@@ -1264,7 +1496,7 @@ function Client() {
                     (enabled) => {
                       if (!enabled) return update((p) => ({ ...p, quickSend: false }))
                       const session = key.current
-                      showDialog(t('quick'), t('warn'), [
+                      showDialog(t('quick'), t('quickWarn'), [
                         { text: t('cancel'), style: 'cancel' },
                         {
                           text: t('quick'),
@@ -1274,7 +1506,7 @@ function Client() {
                         },
                       ])
                     },
-                    'warn'
+                    'quickWarn'
                   )}
                   <ChatStyles t={t} busy={busy} save={(chatStyle) => update((p) => ({ ...p, chatStyle }))} />
                 </>
@@ -1294,6 +1526,13 @@ function Client() {
                   </T>
                   {picker(modes.map(t), mode, theme)}
                 </View>
+                {profile && (
+                  <WalletColor
+                    t={t}
+                    busy={busy}
+                    save={(walletColor) => update((p) => ({ ...p, walletColor }))}
+                  />
+                )}
                 {preference('haptics', haptic, vibrate)}
                 {preference('motion', reduced, mute, undefined, osReduced)}
               </>
@@ -1301,23 +1540,72 @@ function Client() {
             {profile && <Button alt label={t('lock')} disabled={busy} onPress={lockButton} icon="lock" />}
           </>
         )
-      case 'profile':
+      case 'trust': {
+        const session = key.current
+        return (
+          profile &&
+          session && (
+            <TrustScreen
+              p={profile}
+              t={t}
+              busy={busy}
+              error={error}
+              run={(fn, message) => {
+                if (key.current !== session || !latest.current) return
+                job((active) => fn(active, (next) => store(next, session, active), latest.current!), message)
+              }}
+            />
+          )
+        )
+      }
+      case 'audit':
+        return profile && <ActivityScreen account={profile.account} t={t} backRef={chatBack} />
+      case 'editIdentity':
         return (
           <>
-            {title('profile')}
-            {profile?.keys && <ContactCode p={profile} t={t} />}
+            {title('editIdentity')}
             {profile && (
               <ProfileEditor
                 p={profile}
                 busy={busy}
                 t={t}
-                save={(persona, after) => update((p) => ({ ...p, persona }), after ?? (() => go('home')))}
+                save={(persona, after) => update((p) => ({ ...p, persona }), after ?? (() => go('profile')))}
                 choose={(pin) => {
                   chooseChat({ pin, reviewProfile: true })
                   go('chat')
                 }}
               />
             )}
+          </>
+        )
+      case 'profile':
+        return (
+          <>
+            {title('profile')}
+            {profile && (
+              <Touch
+                label={t('editIdentity')}
+                style={{ ...row, paddingVertical: 8 }}
+                onPress={() => go('editIdentity')}
+              >
+                <Avatar index={profile.persona?.avatar ?? 0} size={72} />
+                <View style={{ flex: 1, gap: 5 }}>
+                  <T size={22} w={2} limit={1}>
+                    {profile.persona?.name || 'XAVUO'}
+                  </T>
+                  {!!profile.persona?.bio && (
+                    <T size={14} color={c.muted} limit={2}>
+                      {profile.persona.bio}
+                    </T>
+                  )}
+                  <T color={c.accent} w={1} size={14}>
+                    {t('editIdentity')}
+                  </T>
+                </View>
+                <Icon name="go" color={c.muted} />
+              </Touch>
+            )}
+            {profile && <ContactCode p={profile} t={t} />}
             {profile && (
               <Balance
                 key={profile.account}
@@ -1352,9 +1640,32 @@ function Client() {
                 done={setPulling}
               />
             )}
-            {profile && values(profile)}
-            {info('local')}
-            <Button label={t('lock')} icon="lock" onPress={lockNow} />
+            <Touch
+              label={t('trustLines')}
+              style={{ ...row, backgroundColor: c.surface, padding: 17, borderRadius: 18 }}
+              onPress={() => {
+                fail(undefined)
+                go('trust')
+              }}
+            >
+              <Icon name="network" color={c.accent} />
+              <T style={{ flex: 1 }} w={2}>
+                {t('trustLines')}
+              </T>
+              {profile?.trustJob && <T color={c.muted}>{t('pending')}</T>}
+              <Icon name="go" color={c.muted} />
+            </Touch>
+            <Touch
+              label={t('txActivity')}
+              style={{ ...row, backgroundColor: c.surface, padding: 17, borderRadius: 18 }}
+              onPress={() => go('audit')}
+            >
+              <Icon name="time" color={c.accent} />
+              <T style={{ flex: 1 }} w={2}>
+                {t('txActivity')}
+              </T>
+              <Icon name="go" color={c.muted} />
+            </Touch>
           </>
         )
       case 'chat': {
@@ -1363,7 +1674,9 @@ function Client() {
           profile &&
           session && (
             <Chat
+              backRef={chatBack}
               exit={back}
+              onHidden={() => go('home')}
               pull={pull}
               visible={visible}
               p={profile}
@@ -1406,6 +1719,7 @@ function Client() {
             error={error}
             inbox={inbox}
             target={space}
+            visible={visible}
             enter={enterSpace}
             busy={busy}
             exit={() => {
@@ -1583,23 +1897,40 @@ function Client() {
                         <View style={{ ...spread, paddingHorizontal: 18, paddingVertical: 6 }}>
                           {top ? (
                             <Touch
-                              label={'XRPL Testnet · ' + t('network')}
-                              onPress={() => settings('network')}
+                              label={t('about') + ' · XRPL Testnet'}
+                              disabled={busy}
+                              onPress={() => settings('about')}
+                              style={{ ...row, gap: 5 }}
                             >
-                              <View
-                                style={{
-                                  ...row,
-                                  gap: 7,
-                                  paddingHorizontal: 12,
-                                  paddingVertical: 8,
-                                  borderRadius: 30,
-                                  backgroundColor: c.surface,
+                              <Colors.Provider
+                                value={{
+                                  ...palette,
+                                  accent: palette === themes.light ? themes.dark.background : palette.accent,
                                 }}
                               >
-                                <Icon name="network" color={net.seq > 0 ? c.accent : c.muted} size={16} />
-                                <T w={2} color={net.seq > 0 ? c.accent : c.muted} size={12}>
-                                  XRPL Testnet
+                                <Mark width={48} />
+                              </Colors.Provider>
+                              <View>
+                                <T
+                                  w={2}
+                                  size={24}
+                                  color={palette === themes.light ? themes.dark.background : palette.accent}
+                                >
+                                  xavuo.
                                 </T>
+                                <View style={{ ...row, gap: 5 }}>
+                                  <View
+                                    style={{
+                                      width: 6,
+                                      height: 6,
+                                      borderRadius: 3,
+                                      backgroundColor: net.seq > 0 ? palette.accent : c.muted,
+                                    }}
+                                  />
+                                  <T color={c.muted} size={12}>
+                                    XRPL Testnet
+                                  </T>
+                                </View>
                               </View>
                             </Touch>
                           ) : (
@@ -1624,15 +1955,21 @@ function Client() {
                             </View>
                           ) : (
                             <View style={{ ...row, gap: 2 }}>
-                              <Mark width={36} />
-                              <T size={20} color={c.accent} w={2}>
+                              <Colors.Provider value={palette}>
+                                <Mark width={36} />
+                              </Colors.Provider>
+                              <T size={20} color={palette.accent} w={2}>
                                 xavuo.
                               </T>
                             </View>
                           )}
                         </View>
                       )}
-                    {page === 'chat' || page === 'vault' || page === 'circle' ? (
+                    {page === 'trust' ||
+                    page === 'audit' ||
+                    page === 'chat' ||
+                    page === 'vault' ||
+                    page === 'circle' ? (
                       <View style={{ flex: 1 }}>{screen()}</View>
                     ) : (
                       <ScrollView
@@ -1683,10 +2020,23 @@ function Client() {
                       </Rise>
                     )}
                     {page === 'home' && (
-                      <Tabs invitations={offers.length} unread={unread} tab={tab} set={select} t={t} />
+                      <Tabs
+                        groupActivity={offers.length + groupUnread}
+                        unread={directUnread}
+                        tab={tab}
+                        set={select}
+                        t={t}
+                      />
                     )}
                   </KeyboardFrame>
-                  {!!dialog && !shield && <Dialog value={dialog} dismiss={dismiss} t={t} />}
+                  {Platform.OS === 'ios' && canGoBack && (
+                    <View
+                      accessible={false}
+                      {...edge.panHandlers}
+                      style={{ position: 'absolute', left: 0, width: 20, top: 0, bottom: 0 }}
+                    />
+                  )}
+                  {!!dialog && !shield && <Dialog key={dialog.id} value={dialog} dismiss={dismiss} t={t} />}
                 </SafeAreaView>
               </UserActivity.Provider>
             </Haptics.Provider>

@@ -5,16 +5,28 @@ import { T, row } from './ui'
 import type { Tr } from './workspace'
 import { themes } from './brand'
 
-type Action = { text: string; style?: 'cancel' | 'destructive'; onPress?: () => void }
+export type Action = {
+  icon?: import('./motion').Glyph
+  text: string
+  style?: 'cancel' | 'destructive'
+  onPress?: () => void
+}
 type Tone = 'info' | 'warning' | 'danger'
-type DialogSpec = { title: string; message?: string; actions: Action[]; tone: Tone }
-type Show = (title: string, message?: string, actions?: Action[], tone?: Tone) => void
+type DialogSpec = { id: number; title: string; message?: React.ReactNode; actions: Action[]; tone: Tone }
+type Show = (title: string, message?: React.ReactNode, actions?: Action[], tone?: Tone) => void
 export const DialogContext = React.createContext<Show>(() => {})
 export function useDialog() {
+  const serial = useRef(0)
   const [dialog, set] = useState<DialogSpec>()
   const show: Show = (title, message, actions = [], tone = 'warning') => {
     Keyboard.dismiss()
-    set({ title, message, actions, tone: actions.some((a) => a.style === 'destructive') ? 'danger' : tone })
+    set({
+      id: ++serial.current,
+      title,
+      message,
+      actions,
+      tone: actions.some((a) => a.style === 'destructive') ? 'danger' : tone,
+    })
   }
   return { dialog, show, dismiss: () => set(undefined) }
 }
@@ -83,33 +95,64 @@ export function Dialog({ value, dismiss, t }: { value: DialogSpec; dismiss: () =
             {value.title}
           </T>
         </View>
-        {!!value.message && (
+        {typeof value.message === 'string' ? (
           <ScrollView style={{ flexShrink: 1 }} alwaysBounceVertical={false}>
             <T size={15}>{value.message}</T>
           </ScrollView>
+        ) : (
+          value.message
         )}
-        <View style={{ gap: 6 }}>
-          {actions
-            .slice()
-            .reverse()
-            .map((a, i) => (
+        {actions.some((a) => a.icon) ? (
+          <ScrollView style={{ flexShrink: 1 }} keyboardShouldPersistTaps="handled">
+            {actions.map((a, i) => (
               <Touch
                 key={i}
                 label={a.text}
                 onPress={() => choose(a)}
                 style={{
+                  ...row,
+                  justifyContent: a.icon ? 'flex-start' : 'center',
+                  paddingHorizontal: 8,
                   paddingVertical: 12,
-                  paddingHorizontal: 12,
-                  borderRadius: 15,
-                  backgroundColor: a.style === 'cancel' ? 'transparent' : color,
+                  borderTopWidth: i ? 1 : 0,
+                  borderColor: c.surface,
                 }}
               >
-                <T w={2} style={{ textAlign: 'center' }} color={a.style === 'cancel' ? c.muted : c.onAccent}>
+                {a.icon && <Icon name={a.icon} size={21} color={c.accent} />}
+                <T w={1} style={{ flexShrink: 1 }} color={a.icon ? c.text : c.muted}>
                   {a.text}
                 </T>
               </Touch>
             ))}
-        </View>
+          </ScrollView>
+        ) : (
+          <View style={{ gap: 6 }}>
+            {actions
+              .slice()
+              .reverse()
+              .map((a, i) => (
+                <Touch
+                  key={i}
+                  label={a.text}
+                  onPress={() => choose(a)}
+                  style={{
+                    paddingVertical: 12,
+                    paddingHorizontal: 12,
+                    borderRadius: 15,
+                    backgroundColor: a.style === 'cancel' ? 'transparent' : color,
+                  }}
+                >
+                  <T
+                    w={2}
+                    style={{ textAlign: 'center' }}
+                    color={a.style === 'cancel' ? c.muted : c.onAccent}
+                  >
+                    {a.text}
+                  </T>
+                </Touch>
+              ))}
+          </View>
+        )}
       </Rise>
     </View>
   )

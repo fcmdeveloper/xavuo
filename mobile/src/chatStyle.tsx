@@ -1,3 +1,4 @@
+import { appearance, shades, light, dark } from './avatars'
 import React, { useContext, useState } from 'react'
 import { View, StyleSheet, ScrollView } from 'react-native'
 import Svg, { Path, G } from 'react-native-svg'
@@ -7,10 +8,7 @@ import type { Profile } from './core'
 import type { Tr } from './workspace'
 
 type Style = NonNullable<Profile['chatStyle']>
-const shades = ['mint', 'ocean', 'iris', 'rose', 'honey'] as const
 const textures = ['solid', 'XRP', 'waves', 'stars', 'grid'] as const
-const light = ['#18775A', '#135DA4', '#6248AB', '#A33860', '#925113']
-const dark = ['#A3F4CE', '#91D7FF', '#C9B8FF', '#FFB3C9', '#FFD18D']
 const glyphs = [
   '',
   'M-13 -10h2l7 7q4 4 8 0l7 -7h2M-13 10h2l7 -7q4 -4 8 0l7 7h2',
@@ -21,16 +19,17 @@ const glyphs = [
 function valid(n?: number) {
   return n !== undefined && Number.isInteger(n) && n >= 0 && n < 5 ? n : 0
 }
-const StyleContext = React.createContext({ color: 0, pattern: 0, palette: dark })
+const StyleContext = React.createContext({ color: 0, pattern: 0, palette: dark, inherit: true, wallet: 0 })
 export function ChatStyleProvider({
   profile,
   dark: isDark,
   children,
 }: React.PropsWithChildren<{ profile?: Profile; dark: boolean }>) {
   const style = profile?.chatStyle
+  const { wallet, chat, inherit } = appearance(profile)
   return (
     <StyleContext.Provider
-      value={{ color: valid(style?.color), pattern: valid(style?.pattern), palette: isDark ? dark : light }}
+      value={{ color: chat, wallet, inherit, pattern: valid(style?.pattern), palette: isDark ? dark : light }}
     >
       {children}
     </StyleContext.Provider>
@@ -73,10 +72,94 @@ export function ChatCanvas({ children }: React.PropsWithChildren) {
   )
 }
 
+export function LatestButton({ count, t, jump }: { count: number; t: Tr; jump: () => void }) {
+  const c = useContext(Colors)
+  return (
+    <Rise style={{ position: 'absolute', right: 16, bottom: 14, zIndex: 2 }}>
+      <Touch
+        label={t('jumpLatest') + (count ? ' · ' + count + ' ' + t('unread') : '')}
+        onPress={jump}
+        style={{
+          backgroundColor: c.surface,
+          borderRadius: 24,
+          borderWidth: 1,
+          borderColor: c.accent + '55',
+          shadowColor: '#081526',
+          shadowOffset: { width: 0, height: 3 },
+          shadowOpacity: 0.16,
+          shadowRadius: 5,
+          elevation: 4,
+        }}
+      >
+        <View style={{ transform: [{ rotate: '90deg' }] }}>
+          <Icon name="go" color={c.accent} size={23} />
+        </View>
+        {count > 0 && (
+          <View
+            style={{
+              position: 'absolute',
+              top: -10,
+              right: -3,
+              minWidth: 22,
+              paddingHorizontal: 5,
+              height: 22,
+              borderRadius: 11,
+              alignItems: 'center',
+              justifyContent: 'center',
+              backgroundColor: c.accent,
+            }}
+          >
+            <T size={12} w={2} color={c.onAccent}>
+              {count > 99 ? '99+' : count}
+            </T>
+          </View>
+        )}
+      </Touch>
+    </Rise>
+  )
+}
+
+type PickerProps = { t: Tr; busy: boolean; save: (i: number) => void }
+function Swatches({ t, busy, color, save }: PickerProps & { color: number }) {
+  const c = useContext(Colors)
+  const { palette } = useContext(StyleContext)
+  return (
+    <View style={{ ...row, justifyContent: 'space-between', gap: 0, flexWrap: 'wrap' }}>
+      {shades.map((key, i) => (
+        <Touch key={key} label={t(key)} selected={color === i} disabled={busy} onPress={() => save(i)}>
+          <View
+            style={{
+              width: 34,
+              height: 34,
+              borderRadius: 17,
+              alignItems: 'center',
+              justifyContent: 'center',
+              backgroundColor: palette[i],
+            }}
+          >
+            {i === color && <Icon name="check" size={20} color={c.onAccent} />}
+          </View>
+        </Touch>
+      ))}
+    </View>
+  )
+}
+export function WalletColor(props: PickerProps) {
+  const { wallet } = useContext(StyleContext)
+  return (
+    <View style={{ gap: 8, paddingVertical: 8 }}>
+      <T w={1} size={15}>
+        {props.t('walletColor')} · {props.t(shades[wallet])}
+      </T>
+      <Swatches {...props} color={wallet} />
+    </View>
+  )
+}
+
 export function ChatStyles({ t, busy, save }: { t: Tr; busy: boolean; save: (s: Style) => void }) {
   const [open, show] = useState(false)
   const c = useContext(Colors)
-  const { palette, color, pattern } = useContext(StyleContext)
+  const { palette, color, pattern, inherit } = useContext(StyleContext)
   const name = (n: number) =>
     textures[n] === 'XRP' ? 'XRP' : t(textures[n] as Exclude<(typeof textures)[number], 'XRP'>)
   return (
@@ -128,30 +211,19 @@ export function ChatStyles({ t, busy, save }: { t: Tr; busy: boolean; save: (s: 
           <T size={14} w={1}>
             {t('chatColor')} · {t(shades[color])}
           </T>
-          <View style={{ ...row, justifyContent: 'space-between', gap: 0, flexWrap: 'wrap' }}>
-            {shades.map((key, i) => (
-              <Touch
-                key={key}
-                label={t(key)}
-                selected={color === i}
-                disabled={busy}
-                onPress={() => save({ pattern, color: i })}
-              >
-                <View
-                  style={{
-                    width: 34,
-                    height: 34,
-                    borderRadius: 17,
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    backgroundColor: palette[i],
-                  }}
-                >
-                  {i === color && <Icon name="check" size={20} color={c.onAccent} />}
-                </View>
-              </Touch>
-            ))}
-          </View>
+          <Swatches color={color} t={t} busy={busy} save={(i) => save({ pattern, color: i })} />
+          <Touch
+            label={t('useWallet')}
+            selected={inherit}
+            disabled={busy || inherit}
+            onPress={() => save({ pattern })}
+            style={{ ...row, justifyContent: 'center' }}
+          >
+            {inherit && <Icon name="check" color={c.accent} size={16} />}
+            <T color={inherit ? c.muted : c.accent} size={14}>
+              {t('useWallet')}
+            </T>
+          </Touch>
           <T size={14} w={1}>
             {t('wallpaper')} · {name(pattern)}
           </T>
@@ -162,7 +234,7 @@ export function ChatStyles({ t, busy, save }: { t: Tr; busy: boolean; save: (s: 
                 label={name(i)}
                 selected={pattern === i}
                 disabled={busy}
-                onPress={() => save({ color, pattern: i })}
+                onPress={() => save(inherit ? { pattern: i } : { color, pattern: i })}
                 style={{
                   width: 60,
                   height: 60,

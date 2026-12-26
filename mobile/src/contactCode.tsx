@@ -1,4 +1,5 @@
-import React, { useContext, useState, useMemo } from 'react'
+import { copyAddress } from './device'
+import React, { useContext, useState, useMemo, useEffect } from 'react'
 import { View, Share, Keyboard } from 'react-native'
 import Svg, { Path } from 'react-native-svg'
 import qrcode from 'qrcode-generator'
@@ -29,7 +30,14 @@ function QR({ code }: { code: string }) {
 }
 
 export function ContactCode({ p, t }: { p: Profile; t: Tr }) {
-  const [open, reveal] = useState(false)
+  const [panel, reveal] = useState<'contact' | 'address'>()
+  const open = panel === 'contact'
+  const [copied, setCopy] = useState<'copyAddress' | 'copiedAddress' | 'copyError'>('copyAddress')
+  useEffect(() => {
+    if (copied === 'copyAddress') return
+    const id = setTimeout(() => setCopy('copyAddress'), 2200)
+    return () => clearTimeout(id)
+  }, [copied])
   const [failed, fail] = useState(false)
   const c = useContext(Colors)
   const code = useMemo(() => {
@@ -42,25 +50,30 @@ export function ContactCode({ p, t }: { p: Profile; t: Tr }) {
   }, [open, p.account, p.pin, p.keys])
   return (
     <View style={{ backgroundColor: c.surface, borderRadius: 18, paddingHorizontal: 16, paddingVertical: 6 }}>
-      <Touch
-        label={t('myCode')}
-        selected={open}
-        style={row}
-        onPress={() => {
-          Keyboard.dismiss()
-          fail(false)
-          reveal(!open)
-        }}
-      >
-        <Icon name="qr" color={c.accent} />
-        <T w={2} style={{ flex: 1 }}>
-          {t('myCode')}
-        </T>
-        <Icon name={open ? 'close' : 'go'} color={c.accent} />
-      </Touch>
+      {p.keys && (
+        <Touch
+          label={t('myCode')}
+          selected={open}
+          style={row}
+          onPress={() => {
+            Keyboard.dismiss()
+            fail(false)
+            reveal(open ? undefined : 'contact')
+          }}
+        >
+          <Icon name="qr" color={c.accent} />
+          <T w={2} style={{ flex: 1 }}>
+            {t('myCode')}
+          </T>
+          <Icon name={open ? 'close' : 'go'} color={c.accent} />
+        </Touch>
+      )}
       {open &&
         (code ? (
           <Rise style={{ gap: 14, paddingVertical: 12 }}>
+            <T w={2} style={{ textAlign: 'center' }}>
+              {t('contactQr')}
+            </T>
             <QR code={code} />
             <T color={c.accent} size={14} w={1} style={{ textAlign: 'center' }} select>
               {p.pin.match(/.{4}/g)?.join(' ')}
@@ -88,6 +101,58 @@ export function ContactCode({ p, t }: { p: Profile; t: Tr }) {
         ) : (
           <T>{t('wrong')}</T>
         ))}
+      <View style={{ borderTopWidth: p.keys ? 1 : 0, borderTopColor: c.background, paddingVertical: 6 }}>
+        <Touch
+          label={t(copied) + ' · ' + p.account}
+          style={{ ...row, paddingVertical: 8 }}
+          onPress={() => {
+            Keyboard.dismiss()
+            copyAddress(p.account).then(
+              () => setCopy('copiedAddress'),
+              () => setCopy('copyError')
+            )
+          }}
+        >
+          <View style={{ gap: 5, flex: 1 }}>
+            <T w={2} size={14}>
+              XRPL Testnet
+            </T>
+            <T size={15}>{p.account}</T>
+            <T color={c.accent} size={13}>
+              {t(copied)}
+            </T>
+          </View>
+          <Icon name={copied === 'copiedAddress' ? 'check' : 'copy'} color={c.accent} />
+        </Touch>
+        <Touch
+          style={row}
+          label={t('addressOnly')}
+          selected={panel === 'address'}
+          onPress={() => {
+            Keyboard.dismiss()
+            reveal(panel === 'address' ? undefined : 'address')
+          }}
+        >
+          <Icon name="qr" color={c.muted} />
+          <T style={{ flex: 1 }} size={14}>
+            {t('addressOnly')}
+          </T>
+          <Icon name={panel === 'address' ? 'close' : 'go'} color={c.muted} />
+        </Touch>
+        {panel === 'address' && (
+          <Rise style={{ gap: 10, paddingBottom: 12 }}>
+            <QR code={p.account} />
+            <T size={13} color={c.muted} style={{ textAlign: 'center' }}>
+              XRPL Testnet
+            </T>
+          </Rise>
+        )}
+        {!p.keys && (
+          <T select size={13}>
+            {t('fingerprint')} · {p.pin.match(/.{4}/g)?.join(' ')}
+          </T>
+        )}
+      </View>
     </View>
   )
 }

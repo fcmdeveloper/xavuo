@@ -1,7 +1,9 @@
-import { avatars } from './avatars.ts'
-import { utf8 } from '@scure/base'
+import { validIcon } from './avatars.ts'
+import { fingerprint } from './envelope.ts'
+import { sha256 } from '@noble/hashes/sha2.js'
+import { hex, utf8 } from '@scure/base'
 import { isValidClassicAddress } from 'ripple-address-codec'
-import type { Profile, Letter, Pending, Trouble } from './core.ts'
+import type { Profile, Letter, Pending, Trouble, Peer, Card } from './core.ts'
 
 export const roles = ['admin', 'member', 'reader'] as const
 export type Role = (typeof roles)[number]
@@ -15,18 +17,23 @@ export type Space = {
   channels: Channel[]
   avatar?: number
 }
+type Member = { card: Card; role: Role }
+type Roster = { epoch: string; pages: number; parts: Member[][] }
+export type Delivery = { to: string; event: GroupEvent }
 type Base = { kind: 'space'; owner: string; id: string; prior: string }
 export type GroupEvent = Base &
   (
     | { action: 'invite' | 'change'; space: Space; role: Role }
     | { action: 'accept' | 'decline' | 'leave' | 'remove' }
-    | { action: 'post'; channel: string; body: string }
+    | { action: 'roster'; epoch: string; page: number; pages: number; members: Member[] }
+    | { action: 'post'; channel: string; body: string; batch?: string }
   )
 export type Link = {
   space: Space
   member: string
   role: Role
   status: 'invited' | 'active' | 'closed'
+  roster?: Roster
   grant: string
   revision: string
 }
@@ -57,7 +64,7 @@ function metadata(s: Space) {
   check(s.kind === 'group' || s.kind === 'community')
   check(clean(s.name, 48) && s.name && clean(s.description, 96))
   check(Array.isArray(s.channels) && s.channels.length >= 1 && s.channels.length <= 6)
-  if (s.avatar !== undefined) check(Number.isInteger(s.avatar) && s.avatar >= 0 && s.avatar < avatars.length)
+  if (s.avatar !== undefined) check(validIcon(s.avatar))
   const names = new Set<string>()
   return [
     s.kind,
@@ -91,6 +98,30 @@ export function spacePayload(e: GroupEvent) {
   } else if (e.action === 'post') {
     check(clean(e.channel, 28) && e.channel && clean(e.body, 360) && e.body)
     data.push(e.channel, e.body)
+    if (e.batch !== undefined) {
+      check(typeof e.batch === 'string' && /^[a-f0-9]{32}$/.test(e.batch))
+      data.push(e.batch)
+    }
+  } else if (e.action === 'roster') {
+    check(
+      typeof e.epoch === 'string' &&
+        /^[A-F0-9]{64}$/.test(e.epoch) &&
+        Number.isSafeInteger(e.page) &&
+        Number.isSafeInteger(e.pages) &&
+        e.page >= 0 &&
+        e.page < e.pages &&
+        e.pages <= 256 &&
+        e.members.length <= 2
+    )
+    data.push(
+      e.epoch,
+      e.page,
+      e.pages,
+      e.members.map(({ card, role }) => {
+        check(roles.includes(role) && fingerprint(card) && card.account !== e.owner)
+        return [card.account, card.signing, card.encryption, role]
+      })
+    )
   } else check(['accept', 'decline', 'leave', 'remove'].includes(e.action))
   const raw = JSON.stringify(data)
   check(utf8.decode(raw).length <= 640)
@@ -113,7 +144,19 @@ export function parseSpace(values: any[]): GroupEvent {
         channels: channels.map(([name, mode]: string[]) => ({ name, mode })),
       },
     }
-  if (action === 'post') return { ...base, channel: a, body: b }
+  if (action === 'post')
+    return { ...base, channel: a, body: b, ...(name === undefined ? {} : { batch: name }) }
+  if (action === 'roster')
+    return {
+      ...base,
+      epoch: a,
+      page: b,
+      pages: name,
+      members: description.map(([account, signing, encryption, role]: string[]) => ({
+        card: { account, signing, encryption },
+        role,
+      })),
+    }
   return base
 }
 export function addSpace(p: Profile, s: Space): Profile {
@@ -144,21 +187,108 @@ function replaceSpace(p: Profile, s: Space, next: Space) {
 export function hasChanges(s: Space, link: Link) {
   return s.channels.length !== link.space.channels.length || s.avatar !== link.space.avatar
 }
-// The owner sees the channel as one conversation. Delivery still uses one verified route per send.
+export function listed(link: Link) {
+  const r = link.roster
+  return r && r.parts.length === r.pages ? r.parts.flat() : []
+}
+export function rosterPlan(p: Profile, space: Space, exclude?: string): Delivery[] {
+  check(space.owner === p.account)
+  const links = directory(p)
+    .memberships.filter((l) => sameSpace(l.space, space) && l.status === 'active' && l.member !== exclude)
+    .sort((a, b) => (a.member < b.member ? -1 : 1))
+  const all = links.map((l) => {
+    const peer = p.peers?.find((x) => x.card.account === l.member)
+    check(
+      peer &&
+        !p.blocked?.includes(l.member) &&
+        peer.pin === fingerprint(peer.card) &&
+        l.space.channels.length === space.channels.length
+    )
+    return { card: peer.card, role: l.role }
+  })
+  if (links.length === 1 && !links[0].roster) return []
+  const epoch = hex
+    .encode(sha256(utf8.decode(JSON.stringify([space.owner, space.id, links.map((l) => l.revision), all]))))
+    .toUpperCase()
+  const plan: Delivery[] = []
+  for (const l of links) {
+    const others = all.filter((m) => m.card.account !== l.member)
+    const pages = Math.max(1, Math.ceil(others.length / 2))
+    for (let page = 0; page < pages; page++) {
+      if (l.roster?.epoch === epoch && l.roster.parts[page]) continue
+      const event: GroupEvent = {
+        kind: 'space',
+        owner: space.owner,
+        id: space.id,
+        prior: l.revision,
+        action: 'roster',
+        page,
+        pages,
+        epoch,
+        members: others.slice(page * 2, page * 2 + 2),
+      }
+      spacePayload(event)
+      plan.push({ to: l.member, event })
+    }
+  }
+  return plan
+}
 export function channelRoutes(p: Profile, space: Space, channel: string, links: Link[]) {
   const owner = space.owner === p.account
-  return links.flatMap((link) => {
+  const routes: { to: string; link: Link }[] = []
+  for (const link of links) {
     const to = owner ? link.member : space.owner
     if (
       !sameSpace(link.space, space) ||
       link.status !== 'active' ||
       (!owner && link.member !== p.account) ||
       p.blocked?.includes(to) ||
-      !p.peers?.some((peer) => peer.card.account === to) ||
-      !link.space.channels.some((ch) => ch.name === channel)
+      !p.peers?.some((x) => x.card.account === to) ||
+      !link.space.channels.some((c) => c.name === channel)
     )
-      return []
-    return [{ to, link }]
+      continue
+    if (!owner && link.roster && link.roster.parts.length !== link.roster.pages) return []
+    routes.push({ to, link })
+    if (!owner)
+      for (const { card } of listed(link)) {
+        if (p.blocked?.includes(card.account)) continue
+        routes.push({ to: card.account, link: { ...link, revision: link.roster!.epoch } })
+      }
+  }
+  return routes
+}
+// A published card is only valid in its own channel. It never pairs a direct contact.
+export function groupPeer(p: Profile, account: string, event?: GroupEvent): Peer | undefined {
+  const verified = p.peers?.find((x) => x.card.account === account)
+  if (p.blocked?.includes(account)) return
+  if (!event && verified) return verified
+  if (event && (event.action !== 'post' || account === event.owner || event.owner === p.account))
+    return verified
+  for (const l of directory(p).memberships) {
+    if (
+      l.member !== p.account ||
+      l.status !== 'active' ||
+      p.blocked?.includes(l.space.owner) ||
+      (event && (!sameSpace(l.space, event) || l.roster?.epoch !== event.prior))
+    )
+      continue
+    const m = listed(l).find((m) => m.card.account === account)
+    if (m) {
+      const pin = fingerprint(m.card)
+      if (verified && verified.pin !== pin) return
+      return { card: m.card, pin }
+    }
+  }
+}
+export function postPlan(p: Profile, s: Space, channel: string, body: string, batch: string) {
+  const { memberships } = directory(p)
+  const routes = channelRoutes(p, s, channel, memberships)
+  check(routes.length > 0)
+  if (p.account === s.owner) check(!rosterPlan(p, s).length)
+  return routes.map(({ to, link }) => {
+    const event = publication(link, channel, body, batch)
+    authorize(p, to, event)
+    return { to, event }
   })
 }
 // Only show posts accepted by the ordered permission replay, plus our own outbox.
@@ -179,7 +309,17 @@ export function channelEntries(p: Profile, space: Space, channel: string, posts:
       entries.push(entry)
     }
   }
-  return entries
+  // Every payment has its own envelope. Render one logical publication per author.
+  const logical = new Map<string, (typeof entries)[number]>()
+  for (const item of entries) {
+    const e = item.event
+    const id =
+      e?.kind === 'space' && e.action === 'post' && e.batch
+        ? ('from' in item ? item.from : p.account) + '.' + e.batch
+        : item.hash
+    logical.set(id, item)
+  }
+  return [...logical.values()]
 }
 export function grant(s: Space, role: Role, link?: Link): GroupEvent {
   return {
@@ -201,7 +341,7 @@ export function respond(link: Link, action: 'decline' | 'leave' | 'remove' | 'ac
     action,
   }
 }
-export function publication(link: Link, channel: string, body: string): GroupEvent {
+export function publication(link: Link, channel: string, body: string, batch?: string): GroupEvent {
   return {
     kind: 'space',
     action: 'post',
@@ -210,15 +350,34 @@ export function publication(link: Link, channel: string, body: string): GroupEve
     prior: link.revision,
     channel,
     body,
+    ...(batch ? { batch } : {}),
   }
 }
 const key = (e: GroupEvent, member: string) => [e.owner, e.id, member].join('.')
-type State = { distributed: Map<string, Space>; links: Map<string, Link>; posts: Post[] }
+type State = { account: string; distributed: Map<string, Space>; links: Map<string, Link>; posts: Post[] }
 // Each invitation concerns one verified route. Only the owner changes access.
 // An authenticated revocation also wins over an acceptance in the same ledger.
 function advance(state: State, e: GroupEvent, from: string, to: string, hash: string) {
   const owner = from === e.owner
-  check(from !== to && (owner || to === e.owner))
+  check(from !== to)
+  if (!owner && to !== e.owner) {
+    check(e.action === 'post' && !!e.batch)
+    const self = state.links.get(key(e, state.account))
+    check(self?.status === 'active' && self.roster?.epoch === e.prior)
+    const other = listed(self).find((m) => m.card.account === (from === state.account ? to : from))
+    const channel = self.space.channels.find((ch) => ch.name === e.channel)
+    check(other && channel && canPost(from === state.account ? self.role : other.role, channel.mode))
+    state.posts.push({
+      owner: e.owner,
+      id: e.id,
+      hash,
+      author: from,
+      member: state.account,
+      channel: e.channel,
+      body: e.body,
+    })
+    return
+  }
   const member = owner ? to : from
   const k = key(e, member),
     prev = state.links.get(k)
@@ -246,12 +405,29 @@ function advance(state: State, e: GroupEvent, from: string, to: string, hash: st
       member,
       role: e.role,
       status: e.action === 'invite' ? 'invited' : 'active',
+      ...(e.action === 'change' && prev?.roster ? { roster: { epoch: '', pages: 1, parts: [] } } : {}),
       grant: hash,
       revision: hash,
     })
     return
   }
   check(prev)
+  if (e.action === 'roster') {
+    check(owner && prev.status === 'active')
+    const parts = e.page === 0 ? [] : prev.roster?.parts
+    check(
+      parts &&
+        parts.length === e.page &&
+        (e.page === 0 || (prev.roster?.epoch === e.epoch && prev.roster.pages === e.pages))
+    )
+    const all = [...parts.flat(), ...e.members]
+    check(
+      !all.some((m) => m.card.account === member) &&
+        new Set(all.map((m) => m.card.account)).size === all.length
+    )
+    state.links.set(k, { ...prev, roster: { epoch: e.epoch, pages: e.pages, parts: [...parts, e.members] } })
+    return
+  }
   if (e.action === 'post') {
     const channel = prev.space.channels.find((c) => c.name === e.channel)
     check(prev.status === 'active' && channel && canPost(owner ? 'owner' : prev.role, channel.mode))
@@ -270,7 +446,7 @@ function advance(state: State, e: GroupEvent, from: string, to: string, hash: st
   state.links.set(k, { ...prev, status: e.action === 'accept' ? 'active' : 'closed', revision: hash })
 }
 function replay(p: Profile): State {
-  const state: State = { distributed: new Map(), links: new Map(), posts: [] }
+  const state: State = { account: p.account, distributed: new Map(), links: new Map(), posts: [] }
   const seen = new Set<string>()
   // transport.merge orders validated letters by ledger and transaction index.
   for (const x of p.letters ?? []) {
@@ -318,7 +494,7 @@ export function incomingInvitations(p: Profile) {
 }
 export function authorize(p: Profile, to: string, e: GroupEvent) {
   spacePayload(e)
-  check(!p.blocked?.includes(to) && p.peers?.some((peer) => peer.card.account === to))
+  check(!p.blocked?.includes(to) && groupPeer(p, to, e))
   if (e.action === 'invite' || e.action === 'change') {
     const own = directory(p).spaces.find((s) => sameSpace(s, e))
     check(own && JSON.stringify(metadata(own)) === JSON.stringify(metadata(e.space)))

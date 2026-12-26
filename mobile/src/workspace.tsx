@@ -16,9 +16,9 @@ export function Tabs({
   set,
   t,
   unread,
-  invitations,
+  groupActivity,
 }: {
-  invitations: number
+  groupActivity: number
   unread: number
   tab: Tab
   set: (v: Tab) => void
@@ -37,13 +37,13 @@ export function Tabs({
       }}
     >
       {tabs.map((k) => {
-        const count = k === 'groups' ? invitations : k === 'messages' ? unread : 0
+        const count = k === 'groups' ? groupActivity : k === 'messages' ? unread : 0
         const active = tab === k
         const color = active ? c.accent : c.muted
         return (
           <View key={k} style={{ flex: 1 }}>
             <Touch
-              label={count ? t(k) + ' · ' + count + ' ' + t(k === 'groups' ? 'gInvited' : 'unread') : t(k)}
+              label={count ? t(k) + ' · ' + count + ' ' + t(k === 'groups' ? 'gActivity' : 'unread') : t(k)}
               onPress={() => set(k)}
               selected={active}
               style={{ gap: 3 }}
@@ -81,7 +81,7 @@ export function List({ tab, profile, t, edit, ...actions }: Props & Actions) {
   const c = useContext(Colors),
     entries = profile[tab]
   if (tab === 'messages' || tab === 'contacts')
-    return <Inbox {...actions} contacts={tab === 'contacts'} p={profile} t={t} />
+    return <Inbox key={tab} {...actions} contacts={tab === 'contacts'} p={profile} t={t} />
   return (
     <>
       <View style={spread}>

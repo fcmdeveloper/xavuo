@@ -1,3 +1,6 @@
+import { distribute, validPlan } from '../src/distribution.ts'
+import { arrival, channelKey, groupCounts, markRead } from '../src/unread.ts'
+import { listed, groupPeer, postPlan, rosterPlan } from '../src/groups.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
@@ -256,4 +259,210 @@ test('icons preserve legacy grants, travel only with owner access updates and re
   assert.equal(directory({ ...changed.a, spaces: [] }).spaces[0].avatar, 4)
   assert.equal(directory(merge(changed.b, [updated.row, inv.row], 200)).spaces[0].avatar, 4)
   assert.equal((changed.row.tx_json.Memos as any)[0].Memo.MemoData.length, 1894)
+})
+
+async function three() {
+  const { a, b, s } = await joined()
+  const c = pair(await user(), card(a))
+  const offer = await transmit(pair(a, card(c)), c, grant(s, 'admin'), 3)
+  const accept = await transmit(offer.b, offer.a, respond(get(offer.b), 'accept'), 4)
+  const plan = rosterPlan(accept.b, s)
+  assert.equal(plan.length, 2)
+  const first = await transmit(accept.b, b, plan.find((d) => d.to === b.account)!.event, 5)
+  const second = await transmit(first.a, accept.a, plan.find((d) => d.to === c.account)!.event, 6)
+  assert.equal(rosterPlan(second.a, s).length, 0)
+  return { a: second.a, b: first.b, c: second.b, s, first, second, initial: accept.b }
+}
+test('three people exchange a channel post with independent envelopes, a single bubble and no new direct contacts', async () => {
+  const { a, b, c, s, second } = await three()
+  assert.equal(listed(get(c)).length, 1)
+  for (const p of [a, b, c]) {
+    const plan = postPlan(p, s, 'General', 'Hello', randomBytes(16).toString('hex'))
+    assert.equal(plan.length, 2)
+    assert.equal(new Set(plan.map((x) => x.to)).size, 2)
+    assert.ok(!plan.some((d) => d.to === p.account))
+  }
+  const plan = postPlan(b, s, 'General', 'Hello', 'a'.repeat(32))
+  const one = await transmit(b, a, plan[0].event, 7)
+  const two = await transmit(one.a, c, plan[1].event, 8)
+  assert.equal(directory(two.b).posts.length, 1)
+  assert.equal(two.b.peers?.length, 1)
+  assert.equal(conversations(two.b).length, 1)
+  assert.equal(channelEntries(two.a, s, 'General', directory(two.a).posts).length, 1)
+  assert.equal(validPlan(one.a, plan.slice(1)), true)
+  assert.equal(validPlan(one.a, plan), false)
+  assert.ok(!two.q.blob.includes(Buffer.from('Hello').toString('hex').toUpperCase()))
+  await assert.rejects(prepare(b, card(c), 'direct', rng, 9, 110, '10'))
+  await assert.rejects(prepare(b, card(c), { kind: 'request' }, rng, 9, 110, '10'))
+  assert.throws(() => postPlan(b, s, 'News', 'No', 'b'.repeat(32)))
+  const news = postPlan(c, s, 'News', 'OK', 'b'.repeat(32))
+  assert.equal(news.length, 2)
+  const history = { ...c, letters: c.letters!.filter((l) => l.hash !== second.q.hash) }
+  assert.equal(directory(merge(history, [two.row, second.row, two.row], 200)).posts.length, 1)
+  assert.equal(groupPeer({ ...b, blocked: [a.account] }, c.account), undefined)
+})
+test('channel counters exclude our own messages, direct reads, unauthorized posts and duplicates', async () => {
+  const { a, b, s } = await joined()
+  const baseline = { ...b, coverage: { low: 1, high: 103, origin: true, gap: false } }
+  const m = await transmit(a, baseline, publication(get(a), 'General', 'First'), 3)
+  const n = await transmit(m.a, m.b, publication(get(m.a), 'News', 'Second'), 4)
+  const p = merge(n.b, [m.row, n.row], 200)
+  assert.deepEqual(p.groupUnread, [m.q.hash, n.q.hash])
+  assert.equal(p.unread, undefined)
+  assert.equal(n.a.groupUnread, undefined)
+  assert.deepEqual(
+    groupCounts(p, s),
+    new Map([
+      ['General', 1],
+      ['News', 1],
+    ])
+  )
+  assert.equal(markRead(p, a.account), p)
+  const read = markRead(p, channelKey(s, 'General'))
+  assert.deepEqual(merge(read, [m.row], 200).groupUnread, [n.q.hash])
+  assert.deepEqual(markRead(read, channelKey(s, 'News')).groupUnread, [])
+  assert.equal(merge(b, [m.row], 200).groupUnread, undefined)
+  assert.equal(merge({ ...baseline, letters: [] }, [m.row], 200).groupUnread?.length, 0)
+  const removed = await transmit(n.a, p, respond(get(n.a), 'remove'), 6)
+  assert.deepEqual(removed.b.groupUnread, [])
+})
+test('updated membership stops routing to a removed member and rejects prior roster copies', async () => {
+  const { a, b, c, s } = await three()
+  const stale = postPlan(c, s, 'General', 'old', 'b'.repeat(32))
+  const update = rosterPlan(a, s, c.account)
+  assert.equal(update.length, 1)
+  const patched = await transmit(a, b, update[0].event, 7)
+  assert.equal(groupPeer(patched.b, c.account), undefined)
+  const remaining = postPlan(patched.b, s, 'General', 'new', 'c'.repeat(32))
+  assert.deepEqual(
+    remaining.map((d) => d.to),
+    [a.account]
+  )
+  const late = await transmit(c, patched.b, stale.find((d) => d.to === b.account)!.event, 8)
+  assert.equal(directory(late.b).posts.length, 0)
+})
+test('foreground batch waits for validation, persists the remainder and resumes only unsent copies', async () => {
+  const { a, b, c, s } = await three()
+  const plan = postPlan(a, s, 'General', 'Queued', 'd'.repeat(32))
+  const sent: string[] = []
+  let profile = a,
+    live = true,
+    row: any
+  const save = async (next: Profile) => {
+    profile = next
+  }
+  const io = {
+    pause: async () => {},
+    sync: async (p: Profile) => ({
+      profile: p.pending ? merge(p, [row], 200) : p,
+      outcome: 'synced' as const,
+      more: false,
+      pages: 1,
+    }),
+    send: async (p: Profile, peer: any, event: any, _rng: any, _active: any, store: any) => {
+      const delivery = await transmit(p, peer.card.account === b.account ? b : c, event, 8 + sent.length)
+      row = delivery.row
+      sent.push(peer.card.account)
+      const next = { ...p, pending: delivery.q }
+      await store(next)
+      return next
+    },
+  }
+  await distribute(
+    a,
+    plan,
+    rng,
+    () => live,
+    save,
+    () => {
+      live = false
+    },
+    io
+  )
+  assert.equal(sent.length, 1)
+  assert.ok(profile.pending)
+  assert.equal(profile.groupQueue?.length, 2)
+  const session = { key: randomBytes(32), proof: 'test' }
+  const recovered = decodeProfile(encodeProfile(profile, session, await rng()), session)
+  const ready = merge(recovered, [row], 200)
+  assert.equal(ready.groupQueue?.length, 1)
+  await distribute(
+    ready,
+    ready.groupQueue!,
+    rng,
+    () => true,
+    save,
+    () => {},
+    io
+  )
+  assert.deepEqual(sent, [b.account, c.account])
+  assert.equal(merge(profile, [row], 200).groupQueue, undefined)
+  sent.length = 0
+  await distribute(
+    a,
+    plan,
+    rng,
+    () => true,
+    save,
+    () => {},
+    io
+  )
+  assert.deepEqual(sent, [b.account, c.account])
+})
+test('avatar color and symbol survive signed group and personal sharing', async () => {
+  const { a, b, s } = await joined()
+  const p = setSpaceIcon(a, s, 43)
+  const result = await transmit(p, b, grant(p.spaces![0], 'member', get(a)), 3)
+  assert.equal(get(result.b).space.avatar, 43)
+  assert.equal(
+    encodeEvent({ kind: 'profile', value: { name: 'Test', avatar: 43, bio: '' } }).trim(),
+    JSON.stringify(['profile', 'Test', '', 43])
+  )
+  for (const index of [6, 16, 46, 50, -1]) assert.throws(() => setSpaceIcon(a, s, index))
+})
+
+test('visible channel plays selected tone once before its badge clears', async () => {
+  const { a, b, s } = await joined()
+  const initial = {
+    ...b,
+    alerts: { tone: 3, sound: true },
+    coverage: { low: 1, high: 103, origin: true, gap: false },
+  }
+  const { b: incoming, row } = await transmit(a, initial, publication(get(a), 'General', 'Sound'), 4)
+  assert.equal(arrival(initial, incoming), 3)
+  const read = markRead(incoming, channelKey(s, 'General'))
+  assert.deepEqual(read.groupUnread, [])
+  assert.equal(arrival(read, merge(read, [row], 200)), 0)
+  assert.equal(arrival(initial, { ...incoming, alerts: { sound: false } }), 0)
+  assert.equal(arrival(undefined, incoming), 0)
+})
+
+test('same-ledger demotion and in-flight post replay by transaction index, regardless of arrival order', async () => {
+  const { a, b, c, s } = await three()
+  const demote = await transmit(a, b, grant(s, 'reader', get(b)), 7)
+  const plan = postPlan(b, s, 'General', 'In flight', '7'.repeat(32))
+  const post = await transmit(b, a, plan.find((x) => x.to === a.account)!.event, 8)
+  const sameLedger = (index: number) => ({
+    ...post.row,
+    ledger_index: demote.row.ledger_index,
+    meta: { ...post.row.meta, TransactionIndex: index },
+  })
+  for (const [index, accepted] of [
+    [6, 1],
+    [8, 0],
+  ] as const) {
+    const before = merge(a, [sameLedger(index), demote.row, sameLedger(index)], 200)
+    const after = merge(merge(a, [demote.row], 200), [sameLedger(index)], 200)
+    assert.deepEqual(directory(before), directory(after))
+    assert.equal(directory(after).posts.length, accepted)
+    const session = { key: randomBytes(32), proof: 'mock' }
+    const restored = decodeProfile(encodeProfile(after, session, await rng()), session)
+    assert.deepEqual(directory(restored), directory(after))
+  }
+  assert.equal(channelRoutes(demote.b, s, 'General', directory(demote.b).memberships).length, 0)
+  assert.equal(validPlan(demote.b, plan), false)
+  const next = rosterPlan(demote.a, s).find((x) => x.to === c.account)!
+  const updated = await transmit(demote.a, c, next.event, 9)
+  const stale = await transmit(b, updated.b, plan.find((x) => x.to === c.account)!.event, 10)
+  assert.equal(directory(stale.b).posts.length, 0)
 })

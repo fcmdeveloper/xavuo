@@ -15,6 +15,7 @@ export type Persona = { name: string; bio: string; avatar: number }
 export type SocialEvent =
   | import('./groups.ts').GroupEvent
   | { kind: 'request' }
+  | { kind: 'read'; message: string }
   | { kind: 'profile'; value: Persona }
   | { kind: 'edit'; previous: string; text: string }
 export type Invitation = Pick<Letter, 'from' | 'hash' | 'sequence' | 'ledger' | 'index' | 'date'> & {
@@ -54,15 +55,19 @@ export type Trouble = {
   state: 'failed' | 'expired'
 }
 export type Profile = {
-  chatStyle?: { color: number; pattern: number }
+  walletColor?: number
+  chatStyle?: { color?: number; pattern: number }
   idleMinutes?: import('./inactivity.ts').Delay
   spaces?: import('./groups.ts').Space[]
   vaults?: import('./vault.ts').Vault[]
+  trustJob?: import('./trust.ts').TrustJob
   vaultJob?: { blob: string; hash: string; last: number; sequence: number; record: string; vault: string }
   persona?: Persona
   listening?: boolean
   requests?: Invitation[]
   ignored?: Record<string, number>
+  hiddenMessages?: string[]
+  hiddenPeers?: string[]
   blocked?: string[]
   coverage?: Coverage
   trouble?: Trouble
@@ -70,7 +75,9 @@ export type Profile = {
   peers?: Peer[]
   letters?: Letter[]
   unread?: string[]
-  alerts?: { sound?: boolean; badge?: boolean; background?: boolean }
+  groupUnread?: string[]
+  groupQueue?: (import('./groups.ts').Delivery & { hash?: string })[]
+  alerts?: { tone?: number; sound?: boolean; badge?: boolean; background?: boolean }
   quickSend?: boolean
   pending?: Pending
   account: string

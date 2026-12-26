@@ -41,6 +41,7 @@ const paths = {
   time: 'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 7v5l3 2',
   info: 'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M12 11v6M12 7v.3',
   warning: 'M10 4Q12 .8 14 4L22 18Q23 21 20 21H4Q1 21 2 18ZM12 9v5M12 17v.3',
+  copy: 'M9 9h12v12H9zM15 6V3H3v12h3',
   qr: 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h3v3h-3zM21 14v3m-4 4h4M6.5 6.5h.1m10.9 0h.1m-11.1 11h.1',
   menu: 'M12 5v.4M12 11.8v.4M12 18.6v.4',
   more: 'M5 12h.2M12 12h.2M19 12h.2',

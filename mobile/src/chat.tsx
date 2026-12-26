@@ -1,4 +1,7 @@
-import { ChatCanvas } from './chatStyle'
+import { useMessageMenu } from './messageMenu'
+import { hideKey } from './social'
+import { unreadCounts } from './unread'
+import { LatestButton, ChatCanvas } from './chatStyle'
 import { useDelayed } from './useDelayed'
 import { DialogContext, toneColor } from './dialog'
 import { Composer } from './composer'
@@ -21,6 +24,8 @@ import {
   link,
   short,
   conversations,
+  inspectContact,
+  setHidden,
   toggleBlock,
   searchHistory,
   timeline,
@@ -31,7 +36,7 @@ import type { Tr } from './workspace'
 import { Colors, Rise, Icon, Touch, Reduced } from './motion'
 import { Button, Input, T, row, spread } from './ui'
 import { entropy } from './device'
-import { activate, maxBytes, parseCode } from './envelope'
+import { activate, maxBytes } from './envelope'
 import { send, sync, type Active, type Save } from './transport'
 import type { Key } from './i18n'
 
@@ -43,6 +48,8 @@ import type { InboxState } from './watch'
 
 type Task = (active: Active, save: Save, current: Profile) => Promise<void>
 type Props = {
+  backRef: React.RefObject<(() => boolean) | undefined>
+  onHidden: () => void
   exit: () => void
   pull?: React.ReactElement
   destination: Destination
@@ -66,7 +73,20 @@ const blank = { mnemonic: '', passphrase: '' }
 const contactMessages = (p: Profile, account: string) =>
   (p.letters ?? []).filter((x) => x.from === account || x.to === account)
 const sheet = { padding: 20, gap: 16, flexGrow: 1 }
-export function Chat({ exit, pull, visible, p, t, busy, run, inbox, error, destination }: Props) {
+export function Chat({
+  onHidden,
+  backRef,
+  exit,
+  pull,
+  visible,
+  p,
+  t,
+  busy,
+  run,
+  inbox,
+  error,
+  destination,
+}: Props) {
   const showDialog = useContext(DialogContext)
   const c = useContext(Colors),
     reduce = useContext(Reduced)
@@ -88,10 +108,15 @@ export function Chat({ exit, pull, visible, p, t, busy, run, inbox, error, desti
   const address = peer?.card.account
   const [expected, expect] = useState(destination.expected)
   const contact = useMemo(() => conversations(p).find((x) => x.address === address), [p, address])
-  const { props: stream, away, end } = useTimeline<Entry>()
   const [search, find] = useState<string>()
   const [typing, focus] = useState(false)
   const [revision, inspectRevision] = useState<ThreadEntry>()
+  const {
+    props: stream,
+    away,
+    end,
+  } = useTimeline<Entry>([address, page, search === undefined, !!revision].join('/'))
+  const count = useMemo(() => (away && address ? (unreadCounts(p).get(address) ?? 0) : 0), [p, address, away])
   const [replacement, revise] = useState('')
   useEffect(() => {
     if (page === 'chat' && address && !away && search === undefined && !revision) {
@@ -99,23 +124,26 @@ export function Chat({ exit, pull, visible, p, t, busy, run, inbox, error, desti
       return () => visible()
     }
   }, [page, address, away, search, revision, visible])
+  const menu = useMessageMenu(p, t, busy, run)
   const history = useMemo(() => {
     const saved = timeline(contactMessages(p, address))
-    if (search !== undefined) return searchHistory(saved, search)
+    if (search !== undefined)
+      return searchHistory(
+        saved.filter((x) => !p.hiddenMessages?.includes(hideKey(x))),
+        search
+      )
     const entries: Entry[] = saved
     if (p.trouble && p.trouble.event?.kind !== 'space' && p.trouble.to === address) entries.push(p.trouble)
     if (p.pending && p.pending.event?.kind !== 'space' && p.pending.to === address) entries.push(p.pending)
     return entries
-  }, [p.letters, p.pending, p.trouble, address, search])
+  }, [p.letters, p.hiddenMessages, p.pending, p.trouble, address, search])
   const keyOf = (x: Entry) => x.hash
-  const [unseen, notify] = useState(false)
   const last = history.at(-1)?.hash
   const before = useRef(last)
   const arriving = last !== before.current ? last : undefined
   useEffect(() => {
-    if (last !== before.current && away && history.at(-1)?.to === p.account) notify(true)
     before.current = last
-  }, [history, away, last, p.account])
+  }, [last])
   const size = useMemo(() => {
     try {
       return utf8.decode(text).length
@@ -146,21 +174,39 @@ export function Chat({ exit, pull, visible, p, t, busy, run, inbox, error, desti
       ) : null}
     </View>
   )
+  function previousPage() {
+    setPage('chat')
+    inspectRevision(undefined)
+    revise('')
+    change(blank)
+    say(undefined)
+    review(undefined)
+    write('')
+    setReport(undefined)
+    setProgress(undefined)
+  }
+  useEffect(() => {
+    backRef.current = () => {
+      if (!peer || (page === 'link' && !selected)) return false
+      if (page !== 'chat' || revision) {
+        previousPage()
+        return true
+      }
+      if (search !== undefined) {
+        find(undefined)
+        return true
+      }
+      return false
+    }
+    return () => {
+      backRef.current = undefined
+    }
+  })
   const back = (
     <Touch
       disabled={busy}
       label={t('back')}
-      onPress={() => {
-        setPage('chat')
-        inspectRevision(undefined)
-        revise('')
-        change(blank)
-        say(undefined)
-        review(undefined)
-        write('')
-        setReport(undefined)
-        setProgress(undefined)
-      }}
+      onPress={previousPage}
       style={{ ...row, alignSelf: 'flex-start' }}
     >
       <Icon name="back" color={c.accent} />
@@ -185,12 +231,47 @@ export function Chat({ exit, pull, visible, p, t, busy, run, inbox, error, desti
   }
   function inspect(useCamera: boolean) {
     review(undefined)
-    run(async (active) => {
+    run(async (active, _, current) => {
       const value = useCamera ? await scan() : code
       if (!active() || !value) return
-      const contact = parseCode(value)
-      link(p, contact, expected)
-      review(contact)
+      const result = inspectContact(current, value, expected)
+      if (result.kind === 'newQr') return review(result.peer)
+      if (result.kind !== 'existingQr' && result.kind !== 'changedQr') {
+        showDialog(t(result.kind), undefined, [], result.kind === 'ownQr' ? 'info' : 'warning')
+        return
+      }
+      const x = result.existing
+      const details = x.name + '\n' + x.address
+      if (result.kind === 'changedQr') {
+        showDialog(t('changedQr'), details + '\n\n' + t('changedQrHelp'), [], 'danger')
+        return
+      }
+      const openSaved = () => {
+        if (!active()) return
+        expect(undefined)
+        select(x.peer.pin)
+        previousPage()
+        compose('')
+      }
+      showDialog(
+        t(x.hidden ? 'hiddenPeer' : 'existingQr'),
+        details + (x.sharing === 'contactBlocked' ? '\n\n' + t('contactBlocked') : ''),
+        [
+          { text: t('cancel'), style: 'cancel' },
+          {
+            text: t(x.hidden ? 'unhideContact' : 'openSaved'),
+            onPress: () => {
+              if (!x.hidden) return openSaved()
+              run(async (live, save, latest) => {
+                if (!latest.peers?.some((v) => v.pin === x.peer.pin)) throw Error()
+                await save(setHidden(latest, x.address, false))
+                if (live()) openSaved()
+              }, 'storage')
+            },
+          },
+        ],
+        'info'
+      )
     }, 'wrong')
   }
   function refresh(mode: 'latest' | 'older' | 'rebuild', retry = false): Task {
@@ -239,6 +320,7 @@ export function Chat({ exit, pull, visible, p, t, busy, run, inbox, error, desti
         )}
         {candidate ? (
           <Rise style={panel}>
+            {label('newQr')}
             {hint('address')}
             <T select>{candidate.card.account}</T>
             {hint('fingerprint')}
@@ -368,13 +450,19 @@ export function Chat({ exit, pull, visible, p, t, busy, run, inbox, error, desti
         }
       },
       (event.kind === 'profile'
-        ? event.value.name + ' · ' + t(avatarNames[event.value.avatar]) + '\n' + event.value.bio + '\n\n'
+        ? event.value.name + ' · ' + t(avatarNames[event.value.avatar % 10]) + '\n' + event.value.bio + '\n\n'
         : '') + address
     )
   }
   const blocked = contact?.sharing === 'contactBlocked'
   const canShare =
-    !!p.persona && !busy && !p.pending && !p.vaultJob && !blocked && contact?.sharing !== 'profileCurrent'
+    !!p.persona &&
+    !busy &&
+    !p.pending &&
+    !p.vaultJob &&
+    !p.trustJob &&
+    !blocked &&
+    contact?.sharing !== 'profileCurrent'
   const reviewProfile = () => {
     focus(false)
     say(undefined)
@@ -457,7 +545,9 @@ export function Chat({ exit, pull, visible, p, t, busy, run, inbox, error, desti
             <Button
               icon="check"
               label={t('editMessage')}
-              disabled={busy || !!p.pending || !!p.vaultJob || !fits || replacement === revision.text}
+              disabled={
+                busy || !!p.pending || !!p.trustJob || !!p.vaultJob || !fits || replacement === revision.text
+              }
               onPress={() =>
                 confirm(
                   'editMessage',
@@ -509,7 +599,7 @@ export function Chat({ exit, pull, visible, p, t, busy, run, inbox, error, desti
       label={t('invite')}
       alt
       icon="contacts"
-      disabled={busy || !!p.pending || !!p.vaultJob || blocked}
+      disabled={busy || !!p.pending || !!p.trustJob || !!p.vaultJob || blocked}
       onPress={() => share({ kind: 'request' })}
     />
   )
@@ -565,6 +655,29 @@ export function Chat({ exit, pull, visible, p, t, busy, run, inbox, error, desti
             find('')
             setPage('chat')
           }}
+        />
+        <Button
+          alt
+          label={t('hideContact')}
+          disabled={busy || p.pending?.to === address}
+          onPress={() =>
+            showDialog(
+              t('hideContact'),
+              (contact?.name ?? short(address)) + '\n\n' + t('hideHelp'),
+              [
+                { text: t('cancel'), style: 'cancel' },
+                {
+                  text: t('hideContact'),
+                  onPress: () =>
+                    run(async (active, save, current) => {
+                      await save(setHidden(current, address, true))
+                      if (active()) onHidden()
+                    }, 'storage'),
+                },
+              ],
+              'info'
+            )
+          }
         />
         <Button
           alt
@@ -639,16 +752,17 @@ export function Chat({ exit, pull, visible, p, t, busy, run, inbox, error, desti
       </ScrollView>
     )
   const goLatest = () => {
-    notify(false)
     end(!reduce)
   }
   const pending = p.pending
   const trouble = p.trouble?.to === address ? p.trouble : undefined
   const live = inbox === 'live' || inbox === 'catchingUp'
-  const canSend = !p.vaultJob && !blocked && !busy && !pending && !!text.trim() && size <= maxBytes
+  const canSend =
+    !p.vaultJob && !p.trustJob && !blocked && !busy && !pending && !!text.trim() && size <= maxBytes
   function publish() {
     if (!canSend) return
     const deliver: Task = async (active, save, current) => {
+      goLatest()
       dispatch(true)
       try {
         await send(current, peer, text, entropy, active, async (next) => {
@@ -680,22 +794,22 @@ export function Chat({ exit, pull, visible, p, t, busy, run, inbox, error, desti
         }}
       >
         {close}
-        <View style={{ flex: 1 }}>
+        <View style={{ flex: 1, minWidth: 0 }}>
           <Touch
-            label={t('details')}
+            label={(contact?.name ?? short(address)) + ' · ' + t('details')}
             disabled={busy}
             onPress={() => {
               say(undefined)
               focus(false)
               setPage('details')
             }}
-            style={{ ...row, justifyContent: 'flex-start' }}
+            style={{ ...row, width: '100%', justifyContent: 'flex-start' }}
           >
             <Rise key={avatar}>
               <Avatar index={avatar} size={46} />
             </Rise>
-            <View style={{ flex: 1, gap: 3 }}>
-              <T size={16} w={2} limit={1}>
+            <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
+              <T size={17} w={2} limit={1}>
                 {contact?.name ?? short(address)}
               </T>
               <View style={{ ...row, gap: 4 }}>
@@ -737,7 +851,6 @@ export function Chat({ exit, pull, visible, p, t, busy, run, inbox, error, desti
             onPress={() => {
               Keyboard.dismiss()
               find(undefined)
-              notify(false)
               end()
             }}
           >
@@ -767,13 +880,9 @@ export function Chat({ exit, pull, visible, p, t, busy, run, inbox, error, desti
           data={history}
           keyExtractor={keyOf}
           refreshControl={pull}
-          onScroll={(event) => {
-            stream.onScroll(event)
-            const { contentSize, layoutMeasurement, contentOffset } = event.nativeEvent
-            if (contentSize.height - layoutMeasurement.height - contentOffset.y <= 90) notify(false)
-          }}
           renderItem={({ item, index }) => (
             <Bubble
+              {...menu(item)}
               item={item}
               inspect={(entry) => {
                 if (!busy) {
@@ -822,18 +931,8 @@ export function Chat({ exit, pull, visible, p, t, busy, run, inbox, error, desti
             )
           }
         />
+        {search === undefined && away && <LatestButton t={t} count={count} jump={goLatest} />}
       </ChatCanvas>
-      {search === undefined && away && unseen && (
-        <Touch
-          label={t('newMessages')}
-          onPress={goLatest}
-          style={{ alignSelf: 'center', backgroundColor: c.surface, paddingHorizontal: 20, borderRadius: 26 }}
-        >
-          <T color={c.accent} w={2}>
-            {t('newMessages')}
-          </T>
-        </Touch>
-      )}
       <View
         style={{
           paddingHorizontal: 16,
@@ -848,6 +947,7 @@ export function Chat({ exit, pull, visible, p, t, busy, run, inbox, error, desti
             {t(error ?? (sending ? 'encrypting' : 'wait'))}
           </T>
         )}
+        {p.trustJob && hint('linePending')}
         {p.vaultJob && hint('vaultPending')}
         {search !== undefined ? null : blocked ? (
           <T color={c.muted}>{t('contactBlocked')}</T>
@@ -866,7 +966,10 @@ export function Chat({ exit, pull, visible, p, t, busy, run, inbox, error, desti
             <Composer
               text={text}
               compose={compose}
-              focus={focus}
+              focus={(on) => {
+                focus(on)
+                if (on) goLatest()
+              }}
               limit={maxBytes}
               placeholder={t('body')}
               label={t('publish')}

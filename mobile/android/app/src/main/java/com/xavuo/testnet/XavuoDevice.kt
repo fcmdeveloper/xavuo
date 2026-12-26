@@ -2,7 +2,8 @@ package com.xavuo.testnet.keyprobe
 
 import android.hardware.biometrics.BiometricPrompt
 import android.media.AudioManager
-import android.media.ToneGenerator
+import android.media.MediaPlayer
+import android.media.AudioAttributes
 import android.os.Build
 import android.os.CancellationSignal
 import android.security.keystore.KeyGenParameterSpec
@@ -140,6 +141,13 @@ class XavuoDevice(private val app: ReactApplicationContext) : ReactContextBaseJa
     try { p.resolve(task()) } catch (_: Exception) { p.reject("DEVICE", "Local storage unavailable") }
   }
 
+  @ReactMethod fun copyAddress(address: String, p: Promise) = runSafe(p) {
+    require(address.matches(Regex("r[1-9A-HJ-NP-Za-km-z]{24,34}")))
+    val clipboard = checkNotNull(app.getSystemService(android.content.ClipboardManager::class.java))
+    clipboard.setPrimaryClip(android.content.ClipData.newPlainText("XRPL Testnet", address))
+    true
+  }
+
   @ReactMethod fun random(p: Promise) = runSafe(p) { encode(ByteArray(48).also(rng::nextBytes)) }
   @ReactMethod fun preferences(value: String, p: Promise) = runSafe(p) {
     val store = app.getSharedPreferences("preferences", 0)
@@ -175,23 +183,37 @@ class XavuoDevice(private val app: ReactApplicationContext) : ReactContextBaseJa
     }, "XavuoVault").start()
   }
 
+  private fun makeProof(): String {
+    val id = UUID.randomUUID()
+    val device = DeviceKey(id)
+    val salt = ByteArray(32).also(rng::nextBytes)
+    device.create()
+    try { return id.toString() + "." + encode(device.wrap(salt, aad)) }
+    catch (e: Exception) { device.delete(); throw e }
+    finally { salt.fill(0) }
+  }
+
+  private fun savedProof() = org.json.JSONArray(String(file.readFully(), Charsets.UTF_8)).getString(1)
+
+  @ReactMethod fun preparePin(expected: String, p: Promise) = runSafe(p) {
+    check(savedProof() == expected)
+    makeProof()
+  }
+
+  @ReactMethod fun retirePin(id: String, p: Promise) = runSafe(p) {
+    val obsolete = UUID.fromString(id)
+    check(UUID.fromString(savedProof().substringBefore('.')) != obsolete)
+    DeviceKey(obsolete).delete()
+    true
+  }
+
   @ReactMethod fun derive(pin: String, proof: String, p: Promise) = runSafe(p) {
     require(pin.matches(Regex("[0-9]{6}")))
-    val salt: ByteArray
-    val challenge: String
-    if (proof.isEmpty()) {
-      check(!file.baseFile.exists())
-      val id = UUID.randomUUID()
-      val device = DeviceKey(id)
-      device.create()
-      salt = ByteArray(32).also(rng::nextBytes)
-      challenge = id.toString() + "." + encode(device.wrap(salt, aad))
-    } else {
-      val parts = proof.split('.')
-      require(parts.size == 2)
-      salt = DeviceKey(UUID.fromString(parts[0])).unwrap(Base64.decode(parts[1], Base64.NO_WRAP), aad)
-      challenge = proof
-    }
+    if (proof.isEmpty()) check(!file.baseFile.exists())
+    val challenge = if (proof.isEmpty()) makeProof() else proof
+    val parts = challenge.split('.')
+    require(parts.size == 2)
+    val salt = DeviceKey(UUID.fromString(parts[0])).unwrap(Base64.decode(parts[1], Base64.NO_WRAP), aad)
     val spec = PBEKeySpec(pin.toCharArray(), salt, 600000, 256)
     try {
       val key = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded
@@ -338,12 +360,35 @@ class XavuoDevice(private val app: ReactApplicationContext) : ReactContextBaseJa
       runSafe(p) { TestnetAlerts.preview(app,label,sound); true }
     }
   }
-  @ReactMethod fun alertTone() {
-    runCatching {
-      if (app.getSystemService(AudioManager::class.java).ringerMode != AudioManager.RINGER_MODE_NORMAL) return
-      val tone = ToneGenerator(AudioManager.STREAM_NOTIFICATION, 38)
-      android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ tone.release() }, 350)
-      tone.startTone(ToneGenerator.TONE_PROP_BEEP, 120)
+  private val tones = listOf("a-message.wav", "message.wav", "chat-message.wav")
+  @ReactMethod fun hasTones(p: Promise) {
+    p.resolve(runCatching { tones.all { file -> app.assets.openFd(file).use { it.length > 0 } } }.getOrDefault(false))
+  }
+  private var chime: MediaPlayer? = null
+  @ReactMethod fun alertTone(choice: Int) {
+    app.runOnUiQueueThread {
+      chime?.release()
+      chime = null
+      val file = tones.getOrNull(choice - 1)
+      if (file != null && app.currentActivity?.hasWindowFocus() == true &&
+          app.getSystemService(AudioManager::class.java).ringerMode == AudioManager.RINGER_MODE_NORMAL) {
+        val player = MediaPlayer()
+        fun finish() {
+          if (chime === player) chime = null
+          player.release()
+        }
+        try {
+          chime = player
+          player.setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
+          app.assets.openFd(file).use { player.setDataSource(it.fileDescriptor, it.startOffset, it.length) }
+          player.setVolume(0.45f, 0.45f)
+          player.setOnCompletionListener { finish() }
+          player.setOnErrorListener { _, _, _ -> finish(); true }
+          player.setOnPreparedListener { if (chime === it && app.currentActivity?.hasWindowFocus() == true) it.start() else finish() }
+          player.prepareAsync()
+        } catch (_: Exception) { finish() }
+      }
     }
   }
 

@@ -1,3 +1,5 @@
+import { shades, dark, light } from './avatars'
+import { themes } from './brand'
 import React, { useContext, useEffect, useRef, useState } from 'react'
 import { Animated, View, Keyboard } from 'react-native'
 import Svg, { Circle, Path, Ellipse, G } from 'react-native-svg'
@@ -9,8 +11,9 @@ import { avatars, validPersona, conversations, short } from './social'
 
 export function Avatar({ index, size = 52 }: { index: number; size?: number }) {
   const c = useContext(Colors)
-  const ink = c.accent,
+  const ink = (c.background === themes.dark.background ? dark : light)[Math.floor(index / 10)] ?? c.accent,
     bg = c.surface
+  index %= 10
   return (
     <Svg width={size} height={size} viewBox="0 0 64 64">
       <Circle cx="32" cy="32" r="31" fill={bg} />
@@ -104,6 +107,74 @@ export function Avatar({ index, size = 52 }: { index: number; size?: number }) {
     </Svg>
   )
 }
+export function IconChoice({
+  t,
+  value,
+  profile = false,
+  pick,
+  busy,
+}: {
+  t: Tr
+  profile?: boolean
+  value?: number
+  pick: (value: number) => void
+  busy: boolean
+}) {
+  const c = useContext(Colors)
+  const tint = Math.floor((value ?? 0) / 10)
+  const palette = c.background === themes.dark.background ? dark : light
+  return (
+    <View style={{ gap: 8 }}>
+      {!profile && <T w={2}>{t('gIcon')}</T>}
+      <View style={{ ...row, flexWrap: 'wrap', justifyContent: 'center', gap: 4 }}>
+        {avatars.map((key, i) => (
+          <Touch
+            key={key}
+            label={t(key)}
+            selected={value === i + 10 * tint}
+            disabled={busy}
+            onPress={() => {
+              if (i + 10 * tint !== value) pick(i + 10 * tint)
+            }}
+            style={{
+              borderWidth: 2,
+              borderRadius: 26,
+              borderColor: i + tint * 10 === value ? palette[tint] : 'transparent',
+            }}
+          >
+            <Avatar index={i + 10 * tint} size={38} />
+          </Touch>
+        ))}
+      </View>
+      <View style={{ ...row, justifyContent: 'center', gap: 6, flexWrap: 'wrap' }}>
+        {shades.map((key, i) => (
+          <Touch
+            key={key}
+            label={t(key)}
+            selected={i === tint}
+            disabled={busy}
+            onPress={() => {
+              if (i !== tint || value === undefined) pick(((value ?? 0) % 10) + 10 * i)
+            }}
+          >
+            <View
+              style={{
+                width: 30,
+                height: 30,
+                borderRadius: 15,
+                backgroundColor: palette[i],
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
+            >
+              {i === tint && <Icon name="check" color={c.onAccent} size={18} />}
+            </View>
+          </Touch>
+        ))}
+      </View>
+    </View>
+  )
+}
 export function ProfileEditor({
   p,
   t,
@@ -147,31 +218,33 @@ export function ProfileEditor({
         <T color={c.muted} size={14}>
           {t('chooseHelp')}
         </T>
-        {conversations(p).map(({ peer, address, name, persona, sharing }) => (
-          <Touch
-            key={peer.pin}
-            label={name + ' · ' + t(sharing)}
-            disabled={busy || sharing === 'contactBlocked'}
-            onPress={() => choose(peer.pin)}
-            style={{ ...row, padding: 12, borderRadius: 16, backgroundColor: c.surface }}
-          >
-            <Avatar index={persona?.avatar ?? parseInt(peer.pin.slice(0, 2), 16) % 6} size={42} />
-            <View style={{ flex: 1, gap: 3 }}>
-              <T w={2} limit={1}>
-                {name}
-              </T>
-              {name !== short(address) && (
-                <T color={c.muted} size={12}>
-                  {short(address)}
+        {conversations(p)
+          .filter((x) => !x.hidden)
+          .map(({ peer, address, name, persona, sharing }) => (
+            <Touch
+              key={peer.pin}
+              label={name + ' · ' + t(sharing)}
+              disabled={busy || sharing === 'contactBlocked'}
+              onPress={() => choose(peer.pin)}
+              style={{ ...row, padding: 12, borderRadius: 16, backgroundColor: c.surface }}
+            >
+              <Avatar index={persona?.avatar ?? parseInt(peer.pin.slice(0, 2), 16) % 6} size={42} />
+              <View style={{ flex: 1, gap: 3 }}>
+                <T w={2} limit={1}>
+                  {name}
                 </T>
-              )}
-              <T size={13} color={c.accent}>
-                {t(sharing)}
-              </T>
-            </View>
-            <Icon name="go" color={c.accent} />
-          </Touch>
-        ))}
+                {name !== short(address) && (
+                  <T color={c.muted} size={12}>
+                    {short(address)}
+                  </T>
+                )}
+                <T size={13} color={c.accent}>
+                  {t(sharing)}
+                </T>
+              </View>
+              <Icon name="go" color={c.accent} />
+            </Touch>
+          ))}
         <Button alt label={t('back')} onPress={() => show(false)} />
       </Rise>
     )
@@ -188,23 +261,7 @@ export function ProfileEditor({
         >
           <Avatar index={avatar} size={100} />
         </Animated.View>
-        <View style={{ ...row, justifyContent: 'center', flexWrap: 'wrap', gap: 4 }}>
-          {avatars.map((key, i) => (
-            <Touch
-              key={key}
-              label={t(key)}
-              selected={i === avatar}
-              onPress={() => pick(i)}
-              style={{
-                borderWidth: 2,
-                borderRadius: 28,
-                borderColor: i === avatar ? c.accent : 'transparent',
-              }}
-            >
-              <Avatar index={i} size={38} />
-            </Touch>
-          ))}
-        </View>
+        <IconChoice profile t={t} value={avatar} pick={pick} busy={busy} />
       </View>
       <Input
         accessibilityLabel={t('displayName')}
@@ -220,9 +277,6 @@ export function ProfileEditor({
         onChangeText={setBio}
         maxLength={100}
       />
-      <T color={c.muted} size={14}>
-        {t('profileHelp')}
-      </T>
       {!!p.peers?.length && (
         <Button
           label={t('saveChoose')}
@@ -237,7 +291,7 @@ export function ProfileEditor({
       <Button
         alt={!!p.peers?.length}
         icon="check"
-        label={t('save')}
+        label={t('saveProfile')}
         disabled={busy || !validPersona(value)}
         onPress={() => save(value)}
       />

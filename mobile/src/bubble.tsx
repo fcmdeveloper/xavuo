@@ -50,6 +50,9 @@ export function Pulse({ active }: { active: boolean }) {
 export type Entry = ThreadEntry | Pending | Trouble
 export function Bubble({
   item,
+  read,
+  concealed,
+  menu,
   caption,
   account,
   t,
@@ -58,6 +61,9 @@ export function Bubble({
   animate,
 }: {
   item: Entry
+  read: boolean
+  concealed: boolean
+  menu?: (inspect?: (item: ThreadEntry) => void) => void
   caption?: string
   account: string
   t: Tr
@@ -112,7 +118,9 @@ export function Bubble({
     ? [time.getHours(), time.getMinutes()].map((n) => String(n).padStart(2, '0')).join(':') + ' · '
     : ''
   const label = valid
-    ? hhmm + t('valid') + (caption ? '' : ' #' + item.ledger)
+    ? hhmm +
+      t(read && !caption ? (own ? 'readByPeer' : 'readSent') : 'valid') +
+      (caption ? '' : ' #' + item.ledger)
     : trouble
       ? t(item.state)
       : t(sending ? 'sending' : 'pending')
@@ -137,78 +145,103 @@ export function Bubble({
         ],
       }}
     >
-      {caption && (
-        <T color={fg} w={2} size={13} limit={1}>
-          {caption}
-        </T>
-      )}
-      {item.event?.kind === 'space' && item.event.action === 'post' && (
-        <T select color={fg}>
-          {item.event.body}
-        </T>
-      )}
-      {item.event?.kind === 'request' && (
-        <T color={fg} w={2}>
-          {t('requestEvent')}
-        </T>
-      )}
-      {item.event?.kind === 'profile' && (
-        <View style={row}>
-          <Avatar index={item.event.value.avatar} size={42} />
-          <View style={{ flexShrink: 1 }}>
-            <T color={fg} size={12}>
-              {t('profileEvent')}
+      <Pressable
+        disabled={!menu}
+        accessibilityHint={menu ? t('messageActions') : undefined}
+        accessibilityActions={menu ? [{ name: 'longpress', label: t('messageActions') }] : undefined}
+        onAccessibilityAction={(e) => {
+          if (e.nativeEvent.actionName === 'longpress') menu?.(inspect)
+        }}
+        onLongPress={() => menu?.(inspect)}
+        delayLongPress={350}
+        hitSlop={9}
+        style={{ gap: 6 }}
+      >
+        {caption && (
+          <T color={fg} w={2} size={13} limit={1}>
+            {caption}
+          </T>
+        )}
+        {concealed ? (
+          <View style={row}>
+            <Icon name="archive" color={fg} size={17} />
+            <T size={14} color={fg}>
+              {t('messageHidden')}
             </T>
-            <T color={fg} w={2}>
-              {item.event.value.name}
-            </T>
-            {!!item.event.value.bio && (
-              <T color={fg} size={13}>
-                {item.event.value.bio}
+          </View>
+        ) : (
+          <>
+            {item.event?.kind === 'space' && item.event.action === 'post' && (
+              <T select={!menu} color={fg}>
+                {item.event.body}
               </T>
             )}
-          </View>
-        </View>
-      )}
-      {item.event?.kind === 'edit' && (
-        <T color={fg}>
-          {t('edited')} · {item.event.text}
-        </T>
-      )}
-      {!!item.text && (
-        <T select color={fg}>
-          {item.text}
-        </T>
-      )}
-      <View style={{ ...row, gap: 5, alignSelf: own ? 'flex-end' : 'flex-start' }}>
-        {valid && inspect && !item.event && (own || item.versions || item.conflicts) && (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={t(own ? 'editMessage' : 'revisions')}
-            hitSlop={10}
-            onPress={() => inspect(item)}
-            style={{ ...row, gap: 4 }}
-          >
-            {item.conflicts ? (
-              <T size={12} w={2} color={fg}>
-                !
+            {item.event?.kind === 'request' && (
+              <T color={fg} w={2}>
+                {t('requestEvent')}
               </T>
-            ) : null}
-            {item.versions ? (
-              <T size={12} w={2} color={fg}>
-                {t('edited')}
+            )}
+            {item.event?.kind === 'profile' && (
+              <View style={row}>
+                <Avatar index={item.event.value.avatar} size={42} />
+                <View style={{ flexShrink: 1 }}>
+                  <T color={fg} size={12}>
+                    {t('profileEvent')}
+                  </T>
+                  <T color={fg} w={2}>
+                    {item.event.value.name}
+                  </T>
+                  {!!item.event.value.bio && (
+                    <T color={fg} size={13}>
+                      {item.event.value.bio}
+                    </T>
+                  )}
+                </View>
+              </View>
+            )}
+            {item.event?.kind === 'edit' && (
+              <T color={fg}>
+                {t('edited')} · {item.event.text}
               </T>
-            ) : null}
-            <Icon name="more" color={fg} size={18} />
-          </Pressable>
+            )}
+            {!!item.text && (
+              <T select={!menu} color={fg}>
+                {item.text}
+              </T>
+            )}
+            {item.event?.kind === 'read' && <T color={fg}>{t(trouble ? 'readFailed' : 'readPending')}</T>}
+          </>
         )}
-        <Animated.View style={{ transform: [{ scale: stamp }] }}>
-          <Icon name={valid ? 'check' : trouble ? 'close' : 'time'} size={15} color={fg} />
-        </Animated.View>
-        <T size={12} color={fg} w={1} style={{ flexShrink: 1 }}>
-          {label}
-        </T>
-      </View>
+        <View style={{ ...row, gap: 5, alignSelf: own ? 'flex-end' : 'flex-start' }}>
+          {!concealed && valid && inspect && !item.event && (own || item.versions || item.conflicts) && (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={t(own ? 'editMessage' : 'revisions')}
+              hitSlop={10}
+              onPress={() => inspect(item)}
+              style={{ ...row, gap: 4 }}
+            >
+              {item.conflicts ? (
+                <T size={12} w={2} color={fg}>
+                  !
+                </T>
+              ) : null}
+              {item.versions ? (
+                <T size={12} w={2} color={fg}>
+                  {t('edited')}
+                </T>
+              ) : null}
+              <Icon name="more" color={fg} size={18} />
+            </Pressable>
+          )}
+          <Animated.View style={{ transform: [{ scale: stamp }] }}>
+            <Icon name={valid ? 'check' : trouble ? 'close' : 'time'} size={15} color={fg} />
+          </Animated.View>
+          <T size={12} color={fg} w={1} style={{ flexShrink: 1 }}>
+            {label}
+          </T>
+        </View>
+      </Pressable>
     </Animated.View>
   )
 }

@@ -41,7 +41,7 @@ export async function prepareNote(
 ) {
   const v = p.vaults?.find((x) => x.id === vault)
   const current = v?.records.find((r) => ref(r) === record)
-  if (!p.keys || p.pending || p.vaultJob || !v || !current || current.hash || !positive(ledger))
+  if (!p.keys || p.pending || p.trustJob || p.vaultJob || !v || !current || current.hash || !positive(ledger))
     throw Error('Queue')
   const frame = await pack(p, v, [current], entropy)
   const seed = base64.decode(p.keys.transport)
