@@ -5,6 +5,49 @@ import UIKit
 
 class SceneDelegate: RCTDefaultReactNativeFactoryDelegate, UIWindowSceneDelegate {
   private let shield = UIView()
+  private let statusLabel = UILabel()
+  private var promptID: UUID?
+
+  // Keep the switcher snapshot opaque. No profile, address or network is
+  // passed to this view. Only a localized system authentication reason.
+  private func configureShield() {
+    shield.backgroundColor = UIColor(red: 16/255, green: 24/255, blue: 32/255, alpha: 1)
+    shield.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+    shield.accessibilityViewIsModal = true
+    let mark = UIImageView(image: UIImage(named: "XavuoMark"))
+    mark.contentMode = .scaleAspectFit
+    mark.translatesAutoresizingMaskIntoConstraints = false
+    shield.addSubview(mark)
+    statusLabel.textColor = .white
+    statusLabel.numberOfLines = 0
+    statusLabel.textAlignment = .center
+    let font = UIFont(name: "Inter-SemiBold", size: 20) ?? .systemFont(ofSize: 20, weight: .semibold)
+    statusLabel.font = UIFontMetrics(forTextStyle: .body).scaledFont(for: font)
+    statusLabel.adjustsFontForContentSizeCategory = true
+    statusLabel.translatesAutoresizingMaskIntoConstraints = false
+    shield.addSubview(statusLabel)
+    NSLayoutConstraint.activate([
+      mark.widthAnchor.constraint(equalToConstant: 88),
+      mark.heightAnchor.constraint(equalTo: mark.widthAnchor),
+      mark.centerXAnchor.constraint(equalTo: shield.centerXAnchor),
+      mark.centerYAnchor.constraint(equalTo: shield.centerYAnchor),
+      statusLabel.topAnchor.constraint(equalTo: mark.bottomAnchor, constant: 8),
+      statusLabel.leadingAnchor.constraint(equalTo: shield.leadingAnchor, constant: 24),
+      statusLabel.trailingAnchor.constraint(equalTo: shield.trailingAnchor, constant: -24)
+    ])
+  }
+
+  func showPrompt(_ id: UUID, reason: String) {
+    guard window?.windowScene?.activationState != .background else { return }
+    promptID = id
+    statusLabel.text = reason
+  }
+
+  func clearPrompt(_ id: UUID? = nil) {
+    guard id == nil || promptID == id else { return }
+    promptID = nil
+    statusLabel.text = nil
+  }
   private let cover = UIView()
   private let explanation = UILabel()
   private let resume = UIButton(type: .system)
@@ -86,18 +129,18 @@ class SceneDelegate: RCTDefaultReactNativeFactoryDelegate, UIWindowSceneDelegate
   func sceneWillResignActive(_ scene: UIScene) {
     guard let window else { return }
     shield.frame = window.bounds
-    shield.backgroundColor = UIColor(red: 16/255, green: 24/255, blue: 32/255, alpha: 1)
-    shield.autoresizingMask = [.flexibleWidth, .flexibleHeight]
     window.addSubview(shield)
   }
 
   func sceneDidEnterBackground(_ scene: UIScene) {
+    clearPrompt()
     TestnetAlerts.shared.finishSync()
   }
   func sceneDidBecomeActive(_ scene: UIScene) {
     TestnetAlerts.shared.stopSync()
     updateCover()
     shield.removeFromSuperview()
+    clearPrompt()
   }
 
   var window: UIWindow?
@@ -115,6 +158,7 @@ class SceneDelegate: RCTDefaultReactNativeFactoryDelegate, UIWindowSceneDelegate
     dependencyProvider = RCTAppDependencyProvider()
     reactNativeFactory = RCTReactNativeFactory(delegate: self)
     window = UIWindow(windowScene: windowScene)
+    configureShield()
     if let window { observeCapture(window) }
 
     #if DEBUG

@@ -30,3 +30,18 @@ export function unlockTiming(method: EntryMethod, ios: boolean, reduced: boolean
   const visible = quick ? (reduced ? 150 : 600) : reduced ? 450 : 1550
   return { quick, lead, visible, caption: quick ? 80 : 460 }
 }
+
+// Keep the same static mark from cold launch through the inactive Face ID
+// scene. Only the active, authenticated success view may start the animation.
+export function unlockSurface(
+  page: string,
+  prompt: boolean,
+  biometric: boolean,
+  quick: boolean,
+  visible: boolean
+) {
+  if (page === 'start') return 'mark'
+  if (page === 'locked' && prompt) return biometric ? 'unlocking' : 'mark'
+  if (page === 'success' && quick && !visible) return 'unlocking'
+  return 'content'
+}

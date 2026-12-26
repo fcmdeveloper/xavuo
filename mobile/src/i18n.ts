@@ -1047,6 +1047,7 @@ export const strings = {
   ],
   retry: ['Try again', 'Reintentar', 'Erneut versuchen'],
   wait: ['One moment…', 'Un momento…', 'Einen Moment…'],
+  unlocking: ['Unlocking…', 'Desbloqueando…', 'Wird entsperrt…'],
   unlock: ['Unlock XAVUO', 'Desbloquear XAVUO', 'XAVUO entsperren'],
   pin: ['Choose a 6-digit PIN', 'Elige un PIN de 6 dígitos', '6-stellige PIN wählen'],
   repeat: ['Confirm your PIN', 'Confirma tu PIN', 'PIN bestätigen'],

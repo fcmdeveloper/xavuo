@@ -396,8 +396,22 @@ final class XavuoDevice: NSObject {
       reject("BIOMETRY", "Biometry unavailable", nil)
       return
     }
+    let prompt = UUID()
+    DispatchQueue.main.async {
+      let scene = UIApplication.shared.connectedScenes.compactMap { $0.delegate as? SceneDelegate }.first
+      scene?.showPrompt(prompt, reason: title)
+    }
     auth.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, localizedReason: title) { success, _ in
-      defer { auth.invalidate() }
+      defer {
+        auth.invalidate()
+        DispatchQueue.main.async {
+          // Keep the label in place until the inactive scene returns.
+          for case let scene as UIWindowScene in UIApplication.shared.connectedScenes
+            where scene.activationState == .foregroundActive {
+            (scene.delegate as? SceneDelegate)?.clearPrompt(prompt)
+          }
+        }
+      }
       guard success else { reject("BIOMETRY", "Authentication cancelled", nil); return }
       var query = self.bioQuery(id)
       query[kSecUseAuthenticationContext as String] = auth

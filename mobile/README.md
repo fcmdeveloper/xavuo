@@ -264,6 +264,24 @@ Los 17 Payments llevaron Memos XV04 de 947 bytes. Cada uno transfirió 1 drop y 
 
 La regresión local se ejecuta desde la raíz con `node --experimental-strip-types --test mobile/test/community.test.ts` y no usa la red. El ejecutable separado `mobile/lab/community-testnet.mjs` requiere aceptación explícita de un nuevo presupuesto por ejecución, usa el faucet y publica datos sintéticos cifrados. Nunca se ejecuta desde la aplicación ni con `npm test`. Los resultados obtenidos en Node no acreditan el uso de cámaras, la interfaz de los teléfonos ni una auditoría independiente.
 
+### Acceso a comunidades por NFT en Testnet
+
+El ensayo usó dos perfiles nuevos y desechables de XAVUO. El propietario conservó un NFT y entregó el segundo al invitado. Ambos NFT correspondían al mismo emisor y Taxon 6. El cliente bloqueó la invitación inicial sin el token. Una vez aceptada la oferta dirigida, los dos perfiles pudieron descifrar la publicación del grupo.
+
+| Operación | Ledgers validados |
+| --- | --- |
+| Emisión de los dos NFT | 819491, 819493 |
+| Oferta dirigida y aceptación por el invitado | 819496, 819498 |
+| Invitación cifrada, aceptación y publicación | 819501, 819503, 819505 |
+| Devolución al propietario mediante oferta y aceptación | 819507, 819509 |
+| Retirada explícita del acceso | 819512 |
+
+Tras la devolución, el cliente volvió a consultar la titularidad en un ledger validado y bloqueó la preparación de mensajes en ambos sentidos. También denegó el permiso de reenvío para el estado previo de la cola, sin retransmitir el mensaje. El texto anterior seguía en el historial antes de retirar el acceso. Perder el NFT no equivale a una expulsión automática ni revoca claves ya distribuidas.
+
+Se validaron diez operaciones con 100 drops de comisión en total. Cuatro Payments de transporte movieron 1 drop cada uno. Las dos ofertas de NFT fueron de 0 XRP. La prueba usa las funciones móviles de preparación, recepción y autorización desde Node. No valida la interfaz ni una rotación MLS.
+
+La regresión local se ejecuta con `node --experimental-strip-types --test mobile/test/nftGate.test.ts`. El ejecutable separado `mobile/lab/nft-gate-testnet.mjs` exige la opción explícita `--testnet-2-accounts-10-operations`, un presupuesto nuevo y autorización para cada ensayo. Realiza un solo intento por operación y consulta por hash si la respuesta es incierta. No se ejecuta en la app ni con la suite local.
+
 ### Ensayo con dos dispositivos en Testnet
 
 En la versión `02e280f` se comprobó en iPhone y Android que el nombre y la red quedan alineados con el isotipo y que **Copiar mensaje** permite pegar el texto en el editor. La comprobación de los recibos automáticos entre teléfonos sigue pendiente.
@@ -494,6 +512,10 @@ Configura ANDROID_HOME y JAVA_HOME. Se usaron Android SDK 36, Build Tools 36.0.0
 cd android
 ./gradlew app:assembleRelease -PreactNativeArchitectures=arm64-v8a
 ```
+
+## Desbloqueo en iPhone
+
+Durante la validación biométrica, la cubierta de privacidad mantiene el isotipo fijo y muestra el estado en el idioma de la aplicación. Al volver al primer plano tras una validación correcta se reproduce la animación de éxito. Al cancelar debe aparecer el PIN. Al pasar a segundo plano, la cubierta conserva solo el isotipo. En el iPhone físico se confirmó la visualización del isotipo y el estado durante Face ID, seguidos de la animación de desbloqueo. La prueba automatizada de cancelación cubre el estado de la interfaz.
 
 ## Límites de seguridad
 

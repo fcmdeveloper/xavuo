@@ -56,7 +56,7 @@ import {
   type Session,
   type Words,
 } from './src/core'
-import { unlockGate, unlockTiming, type EntryMethod } from './src/autoUnlock'
+import { unlockGate, unlockTiming, unlockSurface, type EntryMethod } from './src/autoUnlock'
 import { ContactCode } from './src/contactCode'
 import { Balance } from './src/balance'
 import { incomingInvitations } from './src/groups'
@@ -1365,7 +1365,9 @@ function Client({ restart }: { restart: () => void }) {
   function authenticate() {
     gate.stop()
     job(async (active) => {
-      const opened = await unlockBio(t('biometry'), t('cancel')).catch((error) => {
+      if (Platform.OS === 'ios') setAutoPrompt(true)
+      const reason = t(Platform.OS === 'ios' ? 'unlocking' : 'biometry')
+      const opened = await unlockBio(reason, t('cancel')).catch((error) => {
         if (active()) setAutoPrompt(false)
         throw error
       })
@@ -2655,6 +2657,24 @@ function Client({ restart }: { restart: () => void }) {
           )
         )
     }
+  }
+  const surface = unlockSurface(page, autoPrompt, biometric, timing.quick, foreground && reveal)
+  if (Platform.OS === 'ios' && surface !== 'content') {
+    return (
+      <Colors.Provider value={themes.dark}>
+        <View style={{ flex: 1, backgroundColor: themes.dark.background, justifyContent: 'center', alignItems: 'center' }}>
+          <StatusBar barStyle="light-content" />
+          <Mark width={88} />
+          {surface === 'unlocking' && (
+            <View style={{ position: 'absolute', top: '50%', marginTop: 52, left: 24, right: 24 }}>
+              <T size={20} w={2} color={themes.dark.text} style={{ textAlign: 'center' }}>
+                {t('unlocking')}
+              </T>
+            </View>
+          )}
+        </View>
+      </Colors.Provider>
+    )
   }
   return (
     <DialogContext.Provider value={showDialog}>
