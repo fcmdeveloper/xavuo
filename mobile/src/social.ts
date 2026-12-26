@@ -19,11 +19,20 @@ export function validPersona(v: Persona) {
     v.avatar < avatars.length
   )
 }
-// Only these fields can leave the vault. Both variants occupy the same space.
+// Only these fields can leave the vault. All variants occupy the same space.
 export function encodeEvent(event: SocialEvent) {
   let raw: string
   if (event.kind === 'request') raw = JSON.stringify(['request'])
-  else if (event.kind === 'profile' && validPersona(event.value)) {
+  else if (
+    event.kind === 'edit' &&
+    typeof event.previous === 'string' &&
+    /^[0-9A-F]{64}$/.test(event.previous) &&
+    typeof event.text === 'string' &&
+    event.text.trim() &&
+    utf8.encode(utf8.decode(event.text)) === event.text
+  ) {
+    raw = JSON.stringify(['edit', event.previous, event.text])
+  } else if (event.kind === 'profile' && validPersona(event.value)) {
     const { name, bio, avatar } = event.value
     raw = JSON.stringify(['profile', name, bio, avatar])
   } else throw Error('Event')
@@ -33,7 +42,12 @@ export function readLetter(p: Profile, peer: Peer, from: string, to: string, fra
   const { id, text, structured } = open(p, peer, from, to, frame)
   if (!structured) return { id, text }
   const [kind, name, bio, avatar] = JSON.parse(text)
-  const event: SocialEvent = kind === 'request' ? { kind } : { kind, value: { name, bio, avatar } }
+  const event: SocialEvent =
+    kind === 'request'
+      ? { kind }
+      : kind === 'edit'
+        ? { kind, previous: name, text: bio }
+        : { kind, value: { name, bio, avatar } }
   if (encodeEvent(event) !== text) throw Error('Event encoding')
   return { id, text: '', event }
 }
@@ -88,24 +102,123 @@ export function setAlias(p: Profile, account: string, title: string): Profile {
   if (alias) contacts.unshift({ title: alias, body: account })
   return { ...p, contacts }
 }
+export function samePersona(a: Persona | undefined, b: Persona | undefined) {
+  return !!a && !!b && a.name === b.name && a.bio === b.bio && a.avatar === b.avatar
+}
+
+// Public ledger validation is not a receipt from the other device.
+export function profileStatus(
+  p: Profile,
+  address: string,
+  published?: Persona
+):
+  | 'contactBlocked'
+  | 'showProfile'
+  | 'profilePending'
+  | 'profileCurrent'
+  | 'profileFailed'
+  | 'profileChanged'
+  | 'profilePrivate' {
+  if (p.blocked?.includes(address)) return 'contactBlocked'
+  if (!p.persona) return 'showProfile'
+  if (p.pending?.to === address && p.pending.event?.kind === 'profile') return 'profilePending'
+  if (samePersona(p.persona, published)) return 'profileCurrent'
+  if (
+    p.trouble?.to === address &&
+    p.trouble.event?.kind === 'profile' &&
+    samePersona(p.persona, p.trouble.event.value)
+  )
+    return 'profileFailed'
+  return published ? 'profileChanged' : 'profilePrivate'
+}
+
+export function toggleBlock(p: Profile, address: string): Profile {
+  const blocked = p.blocked ?? []
+  if (blocked.includes(address))
+    return { ...p, blocked: blocked.filter((a) => a !== address), coverage: undefined }
+  if (!p.peers?.some((peer) => peer.card.account === address) || p.pending?.to === address)
+    throw Error('Contact')
+  return { ...p, blocked: [...blocked, address] }
+}
+export type ThreadEntry = Letter & { versions?: Letter[]; conflicts?: Letter[] }
+// Only an authenticated message by the same author on the same route can
+// supersede a known revision. Preserve competing branches for inspection.
+export function timeline(letters: Letter[]): ThreadEntry[] {
+  const messages: ThreadEntry[] = []
+  const roots = new Map<string, ThreadEntry>()
+  for (const letter of letters) {
+    const edit = letter.event
+    if (edit?.kind !== 'edit') {
+      const entry = { ...letter }
+      messages.push(entry)
+      if (!edit) roots.set(letter.hash, entry)
+      continue
+    }
+    const root = roots.get(edit.previous)
+    if (
+      !root ||
+      root.from !== letter.from ||
+      root.to !== letter.to ||
+      order(root.versions?.[0] ?? root, letter) >= 0
+    )
+      continue
+    const revision = { ...letter, event: undefined, text: edit.text }
+    roots.set(letter.hash, root)
+    if (root.hash !== edit.previous) {
+      ;(root.conflicts ??= []).push(revision)
+      continue
+    }
+    if (!root.versions) root.versions = [{ ...root }]
+    root.versions.push(revision)
+    Object.assign(root, revision)
+  }
+  return messages.sort(order)
+}
+export function canEdit(previous: string, text: string) {
+  try {
+    encodeEvent({ kind: 'edit', previous, text })
+    return true
+  } catch {
+    return false
+  }
+}
+export function searchHistory(letters: ThreadEntry[], query: string) {
+  const term = query.trim().toLowerCase()
+  if (!term) return letters
+  return letters.filter((letter) => letter.text.toLowerCase().includes(term))
+}
 export function conversations(p: Profile, query = '') {
   const last = new Map<string, Letter>(),
-    profiles = new Map<string, Persona>()
-  for (const x of p.letters ?? []) {
+    profiles = new Map<string, Persona>(),
+    sent = new Map<string, Persona>()
+  for (const x of timeline(p.letters ?? [])) {
     const incoming = x.to === p.account
     const address = incoming ? x.from : x.to
     last.set(address, x)
-    if (incoming && x.event?.kind === 'profile') profiles.set(address, x.event.value)
+    if (x.event?.kind === 'profile') (incoming ? profiles : sent).set(address, x.event.value)
   }
   const q = query.trim().toLowerCase()
   return (p.peers ?? [])
     .map((peer) => {
       const address = peer.card.account,
         persona = profiles.get(address)
-      const name = aliasFor(p, address) || persona?.name || short(address)
+      const alias = aliasFor(p, address)
+      const name = alias || persona?.name || short(address)
+      const sharedName = alias && alias !== persona?.name ? persona?.name : undefined
+      const published = sent.get(address)
       const state: 'failed' | 'expired' | 'pending' | undefined =
         p.pending?.to === address ? 'pending' : p.trouble?.to === address ? p.trouble.state : undefined
-      return { peer, address, name, persona, state, last: last.get(address) }
+      return {
+        peer,
+        address,
+        name,
+        sharedName,
+        persona,
+        state,
+        last: last.get(address),
+        published,
+        sharing: profileStatus(p, address, published),
+      }
     })
     .filter((x) => [x.address, x.name, x.persona?.name].some((s) => s?.toLowerCase().includes(q)))
     .sort(

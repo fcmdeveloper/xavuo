@@ -12,7 +12,10 @@ export type Item = { title: string; body: string }
 export type Card = { account: string; signing: string; encryption: string }
 export type Peer = { card: Card; pin: string }
 export type Persona = { name: string; bio: string; avatar: number }
-export type SocialEvent = { kind: 'request' } | { kind: 'profile'; value: Persona }
+export type SocialEvent =
+  | { kind: 'request' }
+  | { kind: 'profile'; value: Persona }
+  | { kind: 'edit'; previous: string; text: string }
 export type Invitation = Pick<Letter, 'from' | 'hash' | 'sequence' | 'ledger' | 'index' | 'date'> & {
   frame: string
 }

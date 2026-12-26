@@ -1,5 +1,51 @@
 export const languages = ['English', 'Español', 'Deutsch']
 export const strings = {
+  revisions: ['Message versions', 'Versiones del mensaje', 'Nachrichtenversionen'],
+  editMessage: ['Edit message', 'Editar mensaje', 'Nachricht bearbeiten'],
+  edited: ['Edited', 'Editado', 'Bearbeitet'],
+  editHelp: [
+    'An edit is a new encrypted send. Previous versions remain in Testnet history.',
+    'Editar genera otro envío cifrado. Las versiones anteriores permanecen en el historial de Testnet.',
+    'Eine Änderung ist eine neue verschlüsselte Sendung. Frühere Versionen bleiben im Testnet-Verlauf.',
+  ],
+  conflict: ['Conflicting version', 'Versión en conflicto', 'Abweichende Version'],
+  shorten: [
+    'Shorten this edit to fit one Memo.',
+    'Acorta la edición para que quepa en un Memo.',
+    'Änderung für ein Memo kürzen.',
+  ],
+  saveChoose: ['Save and choose a contact', 'Guardar y elegir contacto', 'Speichern und Kontakt wählen'],
+  chooseHelp: [
+    'Saved locally. Choose a chat to review your profile before sending.',
+    'Guardado en este dispositivo. Elige un chat para revisar el perfil antes de enviarlo.',
+    'Lokal gespeichert. Wähle einen Chat und prüfe dein Profil vor dem Versand.',
+  ],
+  profileCurrent: ['Current profile validated', 'Perfil actual validado', 'Aktuelles Profil validiert'],
+  profilePending: [
+    'Profile awaiting validation',
+    'Perfil pendiente de validación',
+    'Profil wartet auf Validierung',
+  ],
+  profileFailed: ['Profile send failed', 'Falló el envío del perfil', 'Profilversand fehlgeschlagen'],
+  profileChanged: [
+    'Unshared profile changes',
+    'Cambios de perfil sin compartir',
+    'Profiländerungen noch nicht geteilt',
+  ],
+  profilePrivate: [
+    'Not shared in this chat',
+    'Sin compartir en este chat',
+    'In diesem Chat noch nicht geteilt',
+  ],
+  profileHistory: ['Last profile sent', 'Último perfil enviado', 'Zuletzt gesendetes Profil'],
+  searchChat: ['Search saved messages', 'Buscar en mensajes guardados', 'Gespeicherte Nachrichten suchen'],
+  contactBlocked: ['Contact blocked', 'Contacto bloqueado', 'Kontakt blockiert'],
+  blockHelp: [
+    'Keep saved messages and stop new messages in this chat on this device. Unblocking may restore missed messages from Testnet.',
+    'Conservarás el historial local. Se detendrán los envíos y la recepción en este chat. Al desbloquear, se podrán recuperar mensajes de Testnet.',
+    'Der Verlauf bleibt erhalten. Senden und Empfang werden lokal gestoppt. Nach der Freigabe können Nachrichten aus dem Testnet zurückkehren.',
+  ],
+  recipientChat: ['Recipient', 'Destinatario', 'Empfänger'],
   chats: ['Chats', 'Chats', 'Chats'],
   pauseRequests: ['Pause new requests', 'Pausar nuevas solicitudes', 'Neue Anfragen pausieren'],
   orbit: ['Orbit', 'Órbita', 'Umlaufbahn'],
@@ -11,9 +57,9 @@ export const strings = {
   displayName: ['Display name', 'Nombre visible', 'Anzeigename'],
   bio: ['About you (optional)', 'Descripción opcional', 'Beschreibung (optional)'],
   profileHelp: [
-    'Use fictional data. Your profile stays here until you share it in a chat.',
-    'Usa datos ficticios. Tu perfil se queda aquí hasta que lo compartas en un chat.',
-    'Fiktive Daten verwenden. Dein Profil bleibt hier, bis du es im Chat teilst.',
+    'Use fictional data. Saving locally leaves existing chats unchanged. Confirm each update separately.',
+    'Usa datos ficticios. Guardar localmente no actualiza los chats. Confirma cada envío por separado.',
+    'Testdaten verwenden. Lokales Speichern aktualisiert keine Chats. Jede Änderung einzeln bestätigen.',
   ],
   shareProfile: ['Share profile', 'Compartir perfil', 'Profil teilen'],
   shareHelp: [

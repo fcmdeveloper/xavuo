@@ -19,6 +19,22 @@ Actualiza ambos clientes para probar los eventos de contacto. El chat de texto c
 - **Mi identidad** permite guardar un nombre de hasta 32 unidades UTF-16, una descripción opcional de hasta 100 y uno de seis avatares vectoriales. El perfil permanece local al guardar. En **Detalles del chat → Compartir perfil**, revisa los datos y la dirección antes de confirmar cada publicación cifrada. Cada contacto ve la versión más reciente que le enviaste. Las anteriores permanecen en el historial disponible. Los nombres y avatares no acreditan identidad.
 - **Editar alias privado** cambia el nombre que ves en este dispositivo. Vacía el campo para quitarlo. En **Contactos → Alias privados** también puedes guardar una dirección sin verificarla. Los alias nunca se incluyen en la tarjeta ni en el envío del perfil.
 
+### Actualizar un perfil en los chats
+
+**Guardar localmente** conserva la versión en el dispositivo. Para actualizar un chat, usa **Guardar y elegir contacto**, elige un destinatario y comprueba el perfil, la dirección y el coste antes de confirmar **Compartir perfil**. También puedes tocar **Cambios de perfil sin compartir** en el chat. Puedes cancelar sin perder el cambio local.
+
+- El indicador se calcula por contacto comparando nombre, avatar y descripción con la última publicación saliente validada que aparece en el historial disponible. La misma ficha ya validada no se vuelve a enviar. La validación acredita la publicación en Testnet. La recepción depende de la sincronización del otro dispositivo.
+- La cabecera muestra al interlocutor. Si tiene un alias local diferente, también se muestra el nombre recibido. Las tarjetas de la conversación conservan el nombre, la descripción y el avatar del momento de cada envío.
+- En **Detalles del chat → Bloquear**, el filtro local detiene la recepción y el envío a ese contacto y conserva el historial. Una transacción pendiente con el contacto debe resolverse primero. Al desbloquear, la app vuelve a consultar el historial. El bloqueo no impide que una cuenta publique transacciones.
+
+### Búsqueda y versiones de mensajes
+
+En **Detalles del chat → Buscar en mensajes guardados** puedes buscar sin red en el texto vigente de los mensajes locales del chat. Carga páginas anteriores para ampliar la cobertura. El botón de cierre devuelve la conversación y el borrador.
+
+En un texto propio validado, toca **…** junto a la hora para editarlo. Cada edición confirmada genera un nuevo evento cifrado XV04 y un Payment de transporte en Testnet con los mismos límites de coste que el texto. El campo avisa cuando el texto y la referencia no caben en un Memo. Los clientes antiguos pueden omitir las ediciones. Tras actualizar, vuelve a consultar el historial en ambos dispositivos.
+
+La edición enlaza el hash de la versión anterior dentro del contenido cifrado. Solo se aplica si coinciden el autor y el destinatario y está disponible la versión referenciada. Se conserva el historial accesible desde **Editado**. Si dos ediciones parten de la misma versión, se muestra la primera validada en orden de ledger y se identifica la otra como conflicto. Las ediciones conservan los textos originales en el historial disponible de Testnet.
+
 ### Primera solicitud entre dos identidades distintas
 
 1. Activa las cuentas de prueba según las instrucciones siguientes. En el segundo teléfono, abre **Mensajes → Solicitudes → Recibir solicitudes** si todavía no hay contactos verificados. Con contactos, la recepción se activa por defecto. Puedes pausarla sin interrumpir los chats existentes. Al reanudar, se vuelve a consultar el historial.
@@ -30,9 +46,13 @@ Cada solicitud o perfil usa un Payment de 1 drop con comisión máxima de 100 dr
 
 En un ensayo con el código móvil ejecutado en Node y dos cuentas efímeras de Testnet se validaron una solicitud y un perfil ficticio de respuesta. Cada Memo ocupó 947 bytes y cada comisión fue de 10 drops. La solicitud quedó aislada antes de verificar la tarjeta. Ambas cuentas recuperaron los dos eventos sin usar la caché de mensajes.
 
+### Teclado de Android
+
+El contenedor nativo adapta el alto de React a los márgenes del teclado en pantalla completa. En un emulador Android de 1080 × 2400, con datos ficticios, el teclado comenzaba en la coordenada vertical 1517. El borde inferior del campo de texto quedó en 1431 y el botón en 1430, con una y con tres líneas. Al cerrar el teclado ambos volvieron a su posición inicial.
+
 ### Comprobaciones de la fase 4
 
-La versión `c4ee1f6` se instaló sobre la anterior y arrancó en iOS y Android físicos. El APK instalado coincidió con el de desarrollo por SHA-256. La firma y el identificador de la compilación para iOS se verificaron antes de instalarla.
+Con la versión `c4ee1f6`, la prueba manual en iOS y Android confirmó el intercambio inicial de perfiles y avatares, la privacidad del alias y la persistencia tras reabrir. El APK instalado coincidió con el de desarrollo por SHA-256. La firma y el identificador de la compilación para iOS se verificaron antes de instalarla.
 
 Para repetir la prueba entre teléfonos que ya tienen un chat verificado, conserva ambas instalaciones y usa datos ficticios.
 

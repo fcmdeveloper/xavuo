@@ -399,14 +399,14 @@ function Client() {
     </View>
   )
   const password = page === 'locked' || page === 'pin'
-  function update(change: (p: Profile) => Profile, done = false) {
+  function update(change: (p: Profile) => Profile, done?: () => void) {
     const session = key.current
     if (!session || !latest.current) return
     job(async (active) => {
       await store(change(latest.current!), session, active)
       if (active()) {
         if (haptic) tap(true)
-        if (done) go('home')
+        done?.()
       }
     })
   }
@@ -672,7 +672,11 @@ function Client() {
                 p={profile}
                 busy={busy}
                 t={t}
-                save={(persona) => update((p) => ({ ...p, persona }), true)}
+                save={(persona, after) => update((p) => ({ ...p, persona }), after ?? (() => go('home')))}
+                choose={(pin) => {
+                  chooseChat({ pin, reviewProfile: true })
+                  go('chat')
+                }}
               />
             )}
             {profile && values(profile)}

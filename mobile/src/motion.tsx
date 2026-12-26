@@ -31,9 +31,10 @@ export function useReduced() {
 }
 
 const paths = {
-  arrowUp:'M12 20V4M5 11l7-7 7 7',
-  time:'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 7v5l3 2',
-  more:'M5 12h.2M12 12h.2M19 12h.2',
+  search: 'M18 10a8 8 0 1 1-16 0 8 8 0 1 1 16 0ZM16 16l6 6',
+  arrowUp: 'M12 20V4M5 11l7-7 7 7',
+  time: 'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 7v5l3 2',
+  more: 'M5 12h.2M12 12h.2M19 12h.2',
   back: 'M14 5l-7 7 7 7',
   go: 'M4 12h16m-7-7 7 7-7 7',
   recover: 'M3 11a9 9 0 1 1 2 7M3 5v6h6M12 7v5l3 2',
@@ -43,8 +44,7 @@ const paths = {
   messages: 'M21 11.5a9 9 0 0 1-9 9q-2 0-4-1L3 21l1.5-5A9 9 0 1 1 21 11.5ZM8 10h8m-8 4h5',
   notes: 'M6 3h12a2 2 0 0 1 2 2v10l-6 6H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Zm8 18v-6h6M8 8h8m-8 4h4',
   contacts: 'M12 12a4.5 4.5 0 1 0 0-9 4.5 4.5 0 1 0 0 9ZM4 21a8 6 0 0 1 16 0',
-  groups:
-    'M9 12a4 4 0 1 0 0-8 4 4 0 1 0 0 8ZM2 20a7 5 0 0 1 14 0M16.5 4a4 4 0 0 1 0 8M18 15.5q4 1 4 4.5',
+  groups: 'M9 12a4 4 0 1 0 0-8 4 4 0 1 0 0 8ZM2 20a7 5 0 0 1 14 0M16.5 4a4 4 0 0 1 0 8M18 15.5q4 1 4 4.5',
   plus: 'M5 12h14M12 5v14',
   check: 'M4 12l5 5L20 6',
   settings:
@@ -87,8 +87,7 @@ export function Touch({
     haptics = useContext(Haptics)
   const s = useRef(new Animated.Value(1)).current
   function press(v: number) {
-    if (!reduced)
-      Animated.spring(s, { toValue: v, useNativeDriver: true, speed: 42, bounciness: 5 }).start()
+    if (!reduced) Animated.spring(s, { toValue: v, useNativeDriver: true, speed: 42, bounciness: 5 }).start()
   }
   return (
     <Pressable
@@ -289,9 +288,7 @@ export function Emblem({
               letterSpacing: -2,
               color: c.text,
               opacity: word,
-              transform: [
-                { translateY: word.interpolate({ inputRange: [0, 1], outputRange: [18, 0] }) },
-              ],
+              transform: [{ translateY: word.interpolate({ inputRange: [0, 1], outputRange: [18, 0] }) }],
             }}
           >
             xavuo
@@ -302,9 +299,7 @@ export function Emblem({
               fontSize: small ? 40 : 52,
               color: c.accent,
               opacity: dot,
-              transform: [
-                { translateY: dot.interpolate({ inputRange: [0, 1], outputRange: [-30, 0] }) },
-              ],
+              transform: [{ translateY: dot.interpolate({ inputRange: [0, 1], outputRange: [-30, 0] }) }],
             }}
           >
             .

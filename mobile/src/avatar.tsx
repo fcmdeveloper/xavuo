@@ -1,11 +1,11 @@
 import React, { useContext, useEffect, useRef, useState } from 'react'
-import { Animated, View } from 'react-native'
+import { Animated, View, Keyboard } from 'react-native'
 import Svg, { Circle, Path, Ellipse, G } from 'react-native-svg'
-import { Colors, Reduced, Touch } from './motion'
+import { Colors, Reduced, Touch, Rise, Icon } from './motion'
 import { Button, Input, T, row } from './ui'
 import type { Tr } from './workspace'
 import type { Persona, Profile } from './core'
-import { avatars, validPersona } from './social'
+import { avatars, validPersona, conversations, short } from './social'
 
 export function Avatar({ index, size = 52 }: { index: number; size?: number }) {
   const c = useContext(Colors)
@@ -108,11 +108,13 @@ export function ProfileEditor({
   p,
   t,
   save,
+  choose,
   busy,
 }: {
   p: Profile
   t: Tr
-  save: (value: Persona) => void
+  save: (value: Persona, after?: () => void) => void
+  choose: (pin: string) => void
   busy: boolean
 }) {
   const c = useContext(Colors),
@@ -121,6 +123,7 @@ export function ProfileEditor({
     [bio, setBio] = useState(p.persona?.bio ?? ''),
     [avatar, pick] = useState(p.persona?.avatar ?? 0)
   const value = { name: name.trim(), bio: bio.trim(), avatar }
+  const [choosing, show] = useState(false)
   const appear = useRef(new Animated.Value(1)).current
   useEffect(() => {
     if (reduced) {
@@ -132,6 +135,46 @@ export function ProfileEditor({
     a.start()
     return () => a.stop()
   }, [appear, avatar, reduced])
+  if (choosing)
+    return (
+      <Rise style={{ gap: 14 }}>
+        <View style={row}>
+          <Avatar index={avatar} />
+          <T w={2} style={{ flex: 1 }}>
+            {value.name}
+          </T>
+        </View>
+        <T color={c.muted} size={14}>
+          {t('chooseHelp')}
+        </T>
+        {conversations(p).map(({ peer, address, name, persona, sharing }) => (
+          <Touch
+            key={peer.pin}
+            label={name + ' · ' + t(sharing)}
+            disabled={busy || sharing === 'contactBlocked'}
+            onPress={() => choose(peer.pin)}
+            style={{ ...row, padding: 12, borderRadius: 16, backgroundColor: c.surface }}
+          >
+            <Avatar index={persona?.avatar ?? parseInt(peer.pin.slice(0, 2), 16) % 6} size={42} />
+            <View style={{ flex: 1, gap: 3 }}>
+              <T w={2} limit={1}>
+                {name}
+              </T>
+              {name !== short(address) && (
+                <T color={c.muted} size={12}>
+                  {short(address)}
+                </T>
+              )}
+              <T size={13} color={c.accent}>
+                {t(sharing)}
+              </T>
+            </View>
+            <Icon name="go" color={c.accent} />
+          </Touch>
+        ))}
+        <Button alt label={t('back')} onPress={() => show(false)} />
+      </Rise>
+    )
   return (
     <>
       <View style={{ alignItems: 'center', gap: 12 }}>
@@ -180,7 +223,19 @@ export function ProfileEditor({
       <T color={c.muted} size={14}>
         {t('profileHelp')}
       </T>
+      {!!p.peers?.length && (
+        <Button
+          label={t('saveChoose')}
+          disabled={busy || !validPersona(value)}
+          icon="go"
+          onPress={() => {
+            Keyboard.dismiss()
+            save(value, () => show(true))
+          }}
+        />
+      )}
       <Button
+        alt={!!p.peers?.length}
         icon="check"
         label={t('save')}
         disabled={busy || !validPersona(value)}

@@ -162,7 +162,10 @@ test('a full encrypted inbox survives restart, keeps trusted chats and refills a
   const full = merge(known, [...rows, chat, ...rows], 110)
   assert.equal(full.requests?.length, 32)
   assert.equal(new Set(full.requests?.map((x) => x.from)).size, 32)
-  assert.deepEqual(full.letters.map((x) => x.text), ['trusted'])
+  assert.deepEqual(
+    full.letters.map((x) => x.text),
+    ['trusted']
+  )
   const session = { key: randomBytes(32), proof: 'p'.repeat(128) }
   const encrypted = encodeProfile(full, session, await random())
   const bytes = Buffer.byteLength(encrypted)
@@ -234,9 +237,100 @@ test('profile sends enforce Testnet limits, survive an offline restart and recon
   }
   const completed = merge(restored, [row, row], 101)
   assert.equal(completed.pending, undefined)
-  assert.deepEqual(completed.letters.map((letter) => letter.event), [update])
+  assert.deepEqual(
+    completed.letters.map((letter) => letter.event),
+    [update]
+  )
   const recipient = merge(pair(receiver, card(sender)), [row, row], 101)
   assert.equal(conversations(recipient)[0].name, persona.name)
   assert.equal(conversations(recipient, 'Private label').length, 0)
   assert.equal(conversations(completed)[0].name, 'Private label')
+})
+
+test('local profile differences are tracked per recipient and do not override a private alias', async () => {
+  const a = await user(),
+    b = await user(),
+    c = await user()
+  const local = { ...pair(pair(a, card(b)), card(c)), persona }
+  const original = await payment(a, b, update)
+  const before = merge(local, [original.row], 110)
+  const status = (p: Profile, address = b.account) => conversations(p, address)[0].sharing
+  assert.equal(status(before), 'profileCurrent')
+  assert.equal(status(before, c.account), 'profilePrivate')
+  for (const change of [{ name: 'Revised' }, { avatar: 1 }, { bio: 'New' }]) {
+    const next = { ...before, persona: { ...persona, ...change } }
+    assert.equal(status(next), 'profileChanged')
+    const q = await prepare(next, card(b), { kind: 'profile', value: next.persona }, random, 2, 100, '10')
+    assert.equal(status({ ...next, pending: q }), 'profilePending')
+    assert.equal(status({ ...next, trouble: { ...q, state: 'expired' } }), 'profileFailed')
+    const sent = { ...original.row, hash: q.hash, tx_json: decode(q.blob), ledger_index: 103 }
+    const complete = merge({ ...next, pending: q }, [sent, original.row], 110)
+    assert.equal(status(complete), 'profileCurrent')
+    await assert.rejects(
+      prepare(complete, card(b), { kind: 'profile', value: next.persona }, random, 3, 103, '10'),
+      /already validated/
+    )
+    assert.equal(status(complete, c.account), 'profilePrivate')
+    const received = merge(setAlias(pair(b, card(a)), a.account, 'Private'), [sent, original.row, sent], 110)
+    const thread = conversations(received)[0]
+    assert.equal(thread.name, 'Private')
+    assert.equal(thread.sharedName, next.persona.name)
+    assert.deepEqual(thread.persona, next.persona)
+  }
+})
+
+test('verified block stops incoming and outgoing writes without losing local history', async () => {
+  const { toggleBlock } = await import('../src/social.ts')
+  const a = await user(),
+    b = await user()
+  const previous = await payment(a, b, 'before')
+  const later = await payment(a, b, 'after', 2)
+  const linked = merge(pair(b, card(a)), [previous.row], 110)
+  const blocked = toggleBlock(linked, a.account)
+  assert.deepEqual(merge(blocked, [later.row], 110).letters, linked.letters)
+  await assert.rejects(prepare(blocked, card(a), update, random, 5, 100, '10'))
+  const restored = toggleBlock(
+    { ...blocked, coverage: { low: 100, high: 110, origin: true, gap: false } },
+    a.account
+  )
+  assert.equal(restored.coverage, undefined)
+  assert.equal(merge(restored, [previous.row, later.row], 110).letters.length, 2)
+})
+
+test('authenticated revisions preserve earlier versions, competing edits, and offline search', async () => {
+  const { timeline, searchHistory, canEdit } = await import('../src/social.ts')
+  const a = await user(),
+    b = await user()
+  const original = await payment(a, b, 'Original')
+  const sender = merge(pair(a, card(b)), [original.row], 110)
+  const edit = { kind: 'edit', previous: original.q.hash, text: 'Changed 🌙' } as const
+  const change = await prepare(sender, card(b), edit, random, 2, 100, '10')
+  const alt = await prepare(sender, card(b), { ...edit, text: 'Concurrent' }, random, 3, 100, '10')
+  const row = (tx: typeof change) => ({
+    ...original.row,
+    hash: tx.hash,
+    tx_json: decode(tx.blob),
+    ledger_index: 100 + tx.sequence,
+  })
+  const updated = merge(sender, [row(change)], 110)
+  await assert.rejects(prepare(updated, card(b), edit, random, 4, 100, '10'))
+  await assert.rejects(prepare(pair(b, card(a)), card(a), edit, random, 4, 100, '10'))
+  assert.equal(canEdit(edit.previous, '💬'.repeat(200)), false)
+  const receiver = pair(b, card(a))
+  const later = merge(receiver, [row(alt), row(change)], 110)
+  assert.equal(timeline(later.letters).length, 0)
+  const p = merge(later, [original.row, row(change)], 110)
+  const view = timeline(p.letters)
+  assert.equal(view.length, 1)
+  assert.equal(view[0].text, edit.text)
+  assert.equal(view[0].versions?.[0].text, 'Original')
+  assert.equal(view[0].conflicts?.[0].text, 'Concurrent')
+  assert.equal(p.letters[0].text, 'Original')
+  assert.equal(searchHistory(view, 'cHaNgEd').length, 1)
+  assert.equal(searchHistory(view, 'original').length, 0)
+  assert.equal(conversations(p)[0].last?.text, edit.text)
+  assert.equal(
+    timeline([p.letters[0], { ...p.letters[1], from: b.account, to: a.account }])[0].text,
+    'Original'
+  )
 })

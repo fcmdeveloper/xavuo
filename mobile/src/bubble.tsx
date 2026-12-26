@@ -1,9 +1,11 @@
 import React, { useContext, useEffect, useRef } from 'react'
-import { Animated, View, Easing } from 'react-native'
+import { Animated, View, Easing, Pressable } from 'react-native'
 import { Colors, Reduced, Icon } from './motion'
+import { Avatar } from './avatar'
 import { T, row } from './ui'
 import type { Tr } from './workspace'
-import type { Letter, Pending, Trouble } from './core'
+import type { ThreadEntry } from './social'
+import type { Pending, Trouble } from './core'
 
 export function Pulse({ active }: { active: boolean }) {
   const c = useContext(Colors),
@@ -44,18 +46,20 @@ export function Pulse({ active }: { active: boolean }) {
   )
 }
 
-export type Entry = Letter | Pending | Trouble
+export type Entry = ThreadEntry | Pending | Trouble
 export function Bubble({
   item,
   account,
   t,
   sending,
+  inspect,
   animate,
 }: {
   item: Entry
   account: string
   t: Tr
   sending: boolean
+  inspect: (entry: ThreadEntry) => void
   animate: boolean
 }) {
   const c = useContext(Colors),
@@ -130,11 +134,32 @@ export function Bubble({
         ],
       }}
     >
-      {item.event && (
+      {item.event?.kind === 'request' && (
         <T color={fg} w={2}>
-          {item.event.kind === 'request'
-            ? t('requestEvent')
-            : t('profileEvent') + ' · ' + item.event.value.name}
+          {t('requestEvent')}
+        </T>
+      )}
+      {item.event?.kind === 'profile' && (
+        <View style={row}>
+          <Avatar index={item.event.value.avatar} size={42} />
+          <View style={{ flexShrink: 1 }}>
+            <T color={fg} size={12}>
+              {t('profileEvent')}
+            </T>
+            <T color={fg} w={2}>
+              {item.event.value.name}
+            </T>
+            {!!item.event.value.bio && (
+              <T color={fg} size={13}>
+                {item.event.value.bio}
+              </T>
+            )}
+          </View>
+        </View>
+      )}
+      {item.event?.kind === 'edit' && (
+        <T color={fg}>
+          {t('edited')} · {item.event.text}
         </T>
       )}
       {!!item.text && (
@@ -143,6 +168,27 @@ export function Bubble({
         </T>
       )}
       <View style={{ ...row, gap: 5, alignSelf: own ? 'flex-end' : 'flex-start' }}>
+        {valid && !item.event && (own || item.versions || item.conflicts) && (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={t(own ? 'editMessage' : 'revisions')}
+            hitSlop={10}
+            onPress={() => inspect(item)}
+            style={{ ...row, gap: 4 }}
+          >
+            {item.conflicts ? (
+              <T size={12} w={2} color={fg}>
+                !
+              </T>
+            ) : null}
+            {item.versions ? (
+              <T size={12} w={2} color={fg}>
+                {t('edited')}
+              </T>
+            ) : null}
+            <Icon name="more" color={fg} size={18} />
+          </Pressable>
+        )}
         <Animated.View style={{ transform: [{ scale: stamp }] }}>
           <Icon name={valid ? 'check' : trouble ? 'close' : 'time'} size={15} color={fg} />
         </Animated.View>

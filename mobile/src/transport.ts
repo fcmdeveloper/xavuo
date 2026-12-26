@@ -13,7 +13,15 @@ import {
   type SocialEvent,
 } from './core.ts'
 import { seal, frameVersion, type Entropy } from './envelope.ts'
-import { readLetter, encodeEvent, order, receivesRequests } from './social.ts'
+import {
+  readLetter,
+  encodeEvent,
+  order,
+  receivesRequests,
+  timeline,
+  samePersona,
+  conversations,
+} from './social.ts'
 import { history, type Range } from './history.ts'
 
 export type Active = () => boolean
@@ -146,6 +154,7 @@ export async function prepare(
   if (
     !p.keys ||
     p.pending ||
+    p.blocked?.includes(peer.card.account) ||
     !p.peers?.some((x) => x.pin === peer.pin) ||
     !uint(sequence) ||
     !uint(seq) ||
@@ -154,6 +163,18 @@ export async function prepare(
     !/^(?:[1-9][0-9]?|100)$/.test(fee)
   )
     throw Error('Limits')
+  if (
+    typeof text !== 'string' &&
+    text.kind === 'edit' &&
+    !timeline(p.letters ?? []).some(
+      (x) => x.from === p.account && x.to === peer.card.account && !x.event && x.hash === text.previous
+    )
+  )
+    throw Error('Stale revision')
+  if (typeof text !== 'string' && text.kind === 'profile') {
+    const last = conversations(p).find((x) => x.address === peer.card.account)?.published
+    if (samePersona(text.value, last)) throw Error('Profile already validated')
+  }
   const content = typeof text === 'string' ? { text } : { event: text }
   const { frame, id } =
     typeof text === 'string'
@@ -229,16 +250,10 @@ function inspect(p: Profile, r: any, upper: number): Letter | Invitation | undef
     return
   const from = tx.Account,
     to = tx.Destination
+  if (p.blocked?.includes(from)) return
   if ((from !== p.account && to !== p.account) || from === to) return
   const peer = p.peers?.find((v) => v.card.account === (from === p.account ? to : from))
-  if (
-    !peer &&
-    (to !== p.account ||
-      !receivesRequests(p) ||
-      p.blocked?.includes(from) ||
-      tx.Sequence <= (p.ignored?.[from] ?? 0))
-  )
-    return
+  if (!peer && (to !== p.account || !receivesRequests(p) || tx.Sequence <= (p.ignored?.[from] ?? 0))) return
   try {
     const { DeliverMax, ...fields } = tx
     if (hash(encode({ ...fields, Amount: DeliverMax ?? tx.Amount })) !== r.hash) return

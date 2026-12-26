@@ -1,5 +1,8 @@
 package com.xavuo.testnet
 
+import android.view.View
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import com.facebook.react.ReactActivity
 import com.facebook.react.ReactActivityDelegate
 import com.facebook.react.defaults.DefaultNewArchitectureEntryPoint.fabricEnabled
@@ -10,6 +13,18 @@ class MainActivity : ReactActivity() {
   override fun onCreate(savedInstanceState: android.os.Bundle?) {
     window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
     super.onCreate(savedInstanceState)
+
+    // Edge-to-edge keeps the window full height. Inset the React host so
+    // the list and composer resize together. SafeAreaView handles system bars.
+    val content = findViewById<View>(android.R.id.content)
+    ViewCompat.setOnApplyWindowInsetsListener(content) { view, insets ->
+      val keyboard = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
+      if (view.paddingBottom != keyboard) {
+        view.setPadding(view.paddingLeft, view.paddingTop, view.paddingRight, keyboard)
+      }
+      insets
+    }
+    ViewCompat.requestApplyInsets(content)
   }
 
   /**

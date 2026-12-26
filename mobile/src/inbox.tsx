@@ -7,9 +7,9 @@ import { Avatar } from './avatar'
 import { Colors, Touch, Rise, Icon } from './motion'
 import { Button, T, Input, row, spread } from './ui'
 import { Pulse } from './bubble'
-import { conversations, dismiss, short, receivesRequests } from './social'
+import { conversations, dismiss, short, receivesRequests, toggleBlock } from './social'
 
-export type Destination = { pin?: string; expected?: string }
+export type Destination = { pin?: string; expected?: string; reviewProfile?: boolean }
 export type Actions = {
   chat: (target: Destination) => void
   busy: boolean
@@ -181,12 +181,7 @@ export function Inbox({
               <Touch
                 label={t('unblock')}
                 disabled={busy}
-                onPress={() =>
-                  update((current) => ({
-                    ...current,
-                    blocked: current.blocked?.filter((x) => x !== address),
-                  }))
-                }
+                onPress={() => update((current) => toggleBlock(current, address))}
               >
                 <T color={c.accent}>{t('unblock')}</T>
               </Touch>
@@ -217,8 +212,15 @@ export function Inbox({
           />
           {!threads.length && <T color={c.muted}>{t('noMatches')}</T>}
           <View>
-            {threads.map(({ address, peer, name, state, persona, last }, i) => {
-              const note = contacts ? short(address) : state ? t(state) : preview(last, t)
+            {threads.map(({ address, peer, name, sharedName, state, persona, last, sharing }, i) => {
+              const note =
+                sharing === 'contactBlocked'
+                  ? t('contactBlocked')
+                  : contacts
+                    ? short(address)
+                    : state
+                      ? t(state)
+                      : preview(last, t)
               return (
                 <Rise key={peer.pin} delay={Math.min(i, 5) * 45}>
                   <Touch
@@ -227,11 +229,14 @@ export function Inbox({
                     onPress={() => chat({ pin: peer.pin })}
                     style={{ ...row, paddingVertical: 14, borderBottomWidth: 1, borderColor: c.surface }}
                   >
-                    <Avatar index={persona?.avatar ?? parseInt(peer.pin.slice(0, 2), 16) % 6} />
+                    <Rise key={persona?.avatar ?? 'default'}>
+                      <Avatar index={persona?.avatar ?? parseInt(peer.pin.slice(0, 2), 16) % 6} />
+                    </Rise>
                     <View style={{ flex: 1, gap: 5 }}>
                       <View style={{ ...spread, gap: 6 }}>
                         <T w={2} size={17} limit={1} style={{ flex: 1 }}>
                           {name}
+                          {sharedName ? ' · ' + sharedName : ''}
                         </T>
                         {contacts ? (
                           <Icon name="shield" size={17} color={c.accent} />
@@ -254,6 +259,11 @@ export function Inbox({
                           {note}
                         </T>
                       </View>
+                      {sharing === 'profileChanged' && (
+                        <T color={c.accent} size={12}>
+                          {t('profileChanged')}
+                        </T>
+                      )}
                     </View>
                   </Touch>
                 </Rise>
