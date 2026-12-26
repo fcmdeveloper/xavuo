@@ -1,3 +1,4 @@
+import { financialKey } from './core.ts'
 import { plan, sameReview, receipt, canPay, PaymentError, type Intent, type Review } from './payments.ts'
 import { selected, privateMode, requireWallet, endpoints, verifiedHeight, approveSpend } from './realms.ts'
 import { snapshot, quoteFee, InsufficientFunds } from './cost.ts'
@@ -770,7 +771,7 @@ export async function submitPayment(
     requireWallet(p)
     check(active)
     if (!sameReview(expected, fresh) || Date.now() > limit) throw new PaymentError('payChanged')
-    const transport = base64.decode(p.keys!.transport)
+    const transport = base64.decode(financialKey(p)!)
     const last = fresh.ledger + 12
     let blob: string
     try {

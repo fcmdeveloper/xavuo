@@ -1,3 +1,4 @@
+import { financialKey } from './core.ts'
 import React, { useContext, useEffect, useState, useRef } from 'react'
 import { View, ScrollView, Keyboard, RefreshControl } from 'react-native'
 import { DialogContext, toneColor } from './dialog'
@@ -44,7 +45,7 @@ export function TrustScreen({
     [limit, amount] = useState('')
   const [notice, report] = useState<Key>()
   const pending = p.trustJob
-  const locked = !p.keys || !!p.pending || !!p.groupQueue?.length || !!p.vaultJob
+  const locked = !financialKey(p) || !!p.pending || !!p.groupQueue?.length || !!p.vaultJob
   const blocked = busy || locked || !!pending || reading || !lines || failed
   const checks = useRef(0)
   const mounted = useRef(false)

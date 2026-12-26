@@ -1,3 +1,4 @@
+import { financialKey } from './core.ts'
 import { isValidClassicAddress } from 'ripple-address-codec'
 import { encode } from 'ripple-binary-codec'
 import type { Profile } from './core.ts'
@@ -141,7 +142,7 @@ export async function gifts(call: Request, owner: string, ledger: number, to?: s
   return [...found.values()]
 }
 export function canPay(p: Profile) {
-  need(p.keys && address(p.account))
+  need(financialKey(p) && address(p.account))
   need(
     !p.paymentJob && !p.publicJob && !p.pending && !p.trustJob && !p.vaultJob && !p.groupQueue?.length,
     'movePending'

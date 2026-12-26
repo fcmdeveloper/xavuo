@@ -1,5 +1,49 @@
 export const languages = ['English', 'Español', 'Deutsch']
 export const strings = {
+  fundsRole: ['24 words · Funds', '24 palabras · Fondos', '24 Wörter · Guthaben'],
+  chatRole: [
+    '24 + 12 · Messages and vaults',
+    '24 + 12 · Mensajes y bóvedas',
+    '24 + 12 · Nachrichten und Tresore',
+  ],
+  fullWallet: ['New wallet · 24 + 12', 'Billetera nueva · 24 + 12', 'Neue Wallet · 24 + 12'],
+  legacyWallet: ['Original wallet · 24 + 12', 'Billetera anterior · 24 + 12', 'Bisherige Wallet · 24 + 12'],
+  fundsOnly: ['Funds only · 24 words', 'Solo fondos · 24 palabras', 'Nur Guthaben · 24 Wörter'],
+  legacyHint: [
+    'Created before the split. Both phrases are required even for funds.',
+    'Creada antes de la separación. Necesitas ambas frases incluso para recuperar los fondos.',
+    'Vor der Trennung erstellt. Auch für das Guthaben brauchst du beide Wortfolgen.',
+  ],
+  fundsHint: [
+    'New wallets only. Recover the address and manage assets without chat keys.',
+    'Solo para billeteras nuevas. Recupera la dirección y gestiona activos sin las claves de chat.',
+    'Nur für neue Wallets. Adresse und Guthaben ohne Chat-Schlüssel wiederherstellen.',
+  ],
+  splitHint: [
+    'The 24 words control funds. Add the 12 words to recover messaging keys too.',
+    'Las 24 palabras controlan los fondos. Añade las 12 para recuperar también las claves de mensajería.',
+    'Die 24 Wörter geben Zugriff auf das Guthaben. Mit 12 weiteren Wörtern erhältst du auch die Chat-Schlüssel.',
+  ],
+  fundsActive: [
+    'You can receive and send assets. To enable chats and vaults, enter the same 24 words and the original 12 words.',
+    'Puedes recibir y enviar activos. Para activar chats y bóvedas, introduce las mismas 24 palabras y las 12 originales.',
+    'Du kannst Guthaben senden und empfangen. Für Chats und Tresore gib dieselben 24 und die ursprünglichen 12 Wörter ein.',
+  ],
+  changeMethod: [
+    'Change recovery method',
+    'Cambiar método de recuperación',
+    'Wiederherstellungsmethode ändern',
+  ],
+  checkFundsAddress: [
+    'Compare this address with your original. For an older wallet, go back and use both phrases. Do not deposit if the address differs.',
+    'Compara esta dirección con la original. Si tu billetera es anterior, vuelve y usa las dos frases. Si la dirección es distinta, no deposites fondos.',
+    'Vergleiche die Adresse mit dem Original. Für ältere Wallets gehe zurück und verwende beide Wortfolgen. Bei Abweichungen nichts einzahlen.',
+  ],
+  chatMatch: [
+    'Check your original chat fingerprint. A different valid passphrase keeps the address but cannot open previous messages.',
+    'Verifica la huella original de mensajería. Otra passphrase válida mantiene la dirección, pero no permite abrir los mensajes anteriores.',
+    'Prüfe den ursprünglichen Chat-Fingerabdruck. Eine andere gültige Passphrase behält die Adresse bei, kann aber frühere Nachrichten nicht öffnen.',
+  ],
   walletSettings: ['Wallet settings', 'Configuración de la billetera', 'Wallet-Einstellungen'],
   disableRead: [
     'Turn off automatic receipts',
@@ -94,9 +138,9 @@ export const strings = {
     'Alle Wallets in Testnet und Mainnet, Schlüssel, Chats, Notizen und Einstellungen auf diesem Gerät werden gelöscht. Konten und Guthaben bleiben auf XRPL. Exportierte Dateien bleiben erhalten.',
   ],
   resetHelp: [
-    'Your PIN cannot be recovered. Try biometrics first if enabled. Before resetting, make sure you have the 24 + 12 words for every wallet or an encrypted backup with keys and its password. Otherwise you may lose access permanently. Words alone cannot restore local data.',
-    'El PIN no se puede recuperar. Si activaste la biometría, inténtalo primero. Antes de borrar, asegúrate de tener las 24 + 12 palabras de cada billetera o una copia con claves y su contraseña. Sin ellas podrías perder el acceso para siempre. Las frases solas no recuperan los datos locales.',
-    'Die PIN kann nicht wiederhergestellt werden. Versuche zuerst Biometrie, falls aktiviert. Du brauchst die 24 + 12 Wörter jeder Wallet oder eine Kopie mit Schlüsseln und Passwort. Sonst droht dauerhafter Zugriffsverlust. Die Wörter allein stellen lokale Daten nicht wieder her.',
+    'The PIN cannot be recovered. Try biometrics first. Before erasing, keep both phrases for each wallet or an encrypted backup with keys and password. The 24 words alone recover only funds in new wallets. Local data needs a backup.',
+    'El PIN no se recupera. Prueba la biometría. Antes de borrar guarda ambas frases de cada billetera o una copia cifrada con claves y contraseña. Las 24 palabras por sí solas recuperan únicamente los fondos de billeteras nuevas. Los datos locales requieren una copia.',
+    'Die PIN lässt sich nicht wiederherstellen. Versuche Biometrie. Sichere vor dem Löschen beide Wortfolgen je Wallet oder eine verschlüsselte Kopie mit Schlüsseln und Passwort. Die 24 Wörter allein retten nur Guthaben neuer Wallets. Lokale Daten benötigen eine Sicherung.',
   ],
   resetType: [
     'Type RESET and verify with your phone’s screen lock.',
@@ -123,9 +167,9 @@ export const strings = {
     'Schlüssel, Chats, Kontakte, Gruppen, Notizen und Tresore dieser Wallet werden vom Gerät entfernt. XRPL-Konto, Guthaben, NFTs und vorhandene Sicherungen bleiben erhalten.',
   ],
   removeRecovery: [
-    'To recover access, keep the 24 and 12 words or an encrypted backup with private keys and its password. The words alone cannot restore local data.',
-    'Para recuperar el acceso necesitas las 24 y las 12 palabras, o una copia cifrada con claves privadas y su contraseña. Las palabras por sí solas no recuperan los datos locales.',
-    'Für den Zugang brauchst du die 24 und 12 Wörter oder eine Sicherung mit privaten Schlüsseln und Passwort. Die Wörter allein stellen lokale Daten nicht wieder her.',
+    'Keep both phrases for full access, or a backup with keys and its password. Only new wallets can recover funds with 24 words alone. Local data needs a backup.',
+    'Guarda ambas frases para el acceso completo o una copia con claves y su contraseña. Solo las billeteras nuevas recuperan fondos con 24 palabras. Los datos locales requieren una copia.',
+    'Bewahre beide Wortfolgen oder eine Sicherung mit Schlüsseln und Passwort auf. Nur neue Wallets können Guthaben allein mit 24 Wörtern wiederherstellen. Lokale Daten benötigen eine Sicherung.',
   ],
   removeAssets: [
     'This wallet still holds assets.',
@@ -301,9 +345,9 @@ export const strings = {
     'Wer die Sicherung öffnet, kann Guthaben ausgeben. Das alte Gerät behält Zugriff.',
   ],
   moveWords: [
-    'You will need the 24 and 12 words for each new wallet.',
-    'Necesitarás las 24 y las 12 palabras de cada billetera nueva.',
-    'Für jede neue Wallet sind die 24 und 12 Wörter nötig.',
+    'Enter 24 words for funds-only backups. Full and older profiles require both phrases.',
+    'Las copias de solo fondos requieren 24 palabras. Los perfiles completos y anteriores requieren las dos frases.',
+    'Für reine Guthabensicherungen brauchst du 24 Wörter. Vollständige und ältere Profile erfordern beide Wortfolgen.',
   ],
   movePassword: [
     'Unique password · 16+ characters',
@@ -422,9 +466,9 @@ export const strings = {
   vaultUnlock: ['Unlock vault', 'Abrir bóveda', 'Tresor öffnen'],
   vaultProtected: ['Extra password', 'Contraseña adicional', 'Zusätzliches Passwort'],
   vaultHelp: [
-    'At least 12 characters if used. Recovery needs this password as well as both test phrases. Keep it offline.',
-    'Si la usas, escribe al menos 12 caracteres. Para recuperar la bóveda necesitarás esta contraseña además de las dos frases de prueba. Guárdala fuera de línea.',
-    'Mindestens 12 Zeichen. Zur Wiederherstellung brauchst du dieses Passwort und beide Testphrasen. Offline aufbewahren.',
+    'Use at least 12 characters. Recovery needs both phrases and this extra password if set. Keep it offline.',
+    'Usa al menos 12 caracteres. Para recuperar la bóveda necesitas ambas frases y esta contraseña si la activas. Guárdala sin conexión.',
+    'Mindestens 12 Zeichen. Zur Wiederherstellung brauchst du beide Wortfolgen und, falls eingerichtet, dieses Passwort. Offline aufbewahren.',
   ],
   vaultIntro: [
     'Encrypted autosave on this device. You choose which versions to back up to Testnet. Use test data only.',
@@ -442,9 +486,9 @@ export const strings = {
     'Bisherige lokale Notizen in den neuen Tresor verschieben',
   ],
   vaultKeys: [
-    'Enable messaging with your test phrases first to restore the identity keys.',
-    'Activa la mensajería con tus frases de prueba para recuperar las claves de identidad.',
-    'Aktiviere zuerst Nachrichten mit deinen Testphrasen, um die Schlüssel wiederherzustellen.',
+    'Enable messaging with the original 24 + 12 words to recover your vault keys.',
+    'Activa la mensajería con las 24 + 12 palabras originales para recuperar las claves de tus bóvedas.',
+    'Aktiviere Nachrichten mit den ursprünglichen 24 + 12 Wörtern, um deine Tresorschlüssel wiederherzustellen.',
   ],
   vaultExport: ['Export encrypted copy', 'Exportar copia cifrada', 'Verschlüsselt exportieren'],
   vaultImport: ['Import encrypted copy', 'Importar copia cifrada', 'Verschlüsselt importieren'],
@@ -747,9 +791,9 @@ export const strings = {
   newMessages: ['New messages', 'Mensajes nuevos', 'Neue Nachrichten'],
   checkBackup: ['Check recovery', 'Comprobar recuperación', 'Wiederherstellung prüfen'],
   backupHelp: [
-    'Rebuild this chat in memory with both test phrases and the verified public contact. Your saved profile stays intact.',
-    'Reconstruye este chat en memoria con tus dos frases de prueba y el contacto público verificado. Tu perfil guardado se conserva.',
-    'Chat mit beiden Testwortfolgen und dem geprüften öffentlichen Kontakt im Speicher rekonstruieren. Das gespeicherte Profil bleibt erhalten.',
+    'Check chat recovery with both phrases and the verified contact card. This does not replace your profile.',
+    'Comprueba la recuperación del chat con las dos frases y la tarjeta verificada del contacto. Se conserva tu perfil.',
+    'Prüfe den Chat mit beiden Wortfolgen und der verifizierten Kontaktkarte. Dein Profil bleibt erhalten.',
   ],
   recovered: ['Messages recovered', 'Mensajes recuperados', 'Wiederhergestellte Nachrichten'],
   missing: [
@@ -770,9 +814,9 @@ export const strings = {
   direct: ['Encrypted chat', 'Chat cifrado', 'Verschlüsselter Chat'],
   enable: ['Enable messaging', 'Activar mensajería', 'Nachrichten aktivieren'],
   old: [
-    'Enter the two original test phrases to enable this profile. Your local data will be preserved.',
-    'Introduce las dos frases de prueba originales para activar este perfil. Tus datos locales se conservarán.',
-    'Gib die beiden ursprünglichen Testwortfolgen ein. Deine lokalen Daten bleiben erhalten.',
+    'This older wallet needs the original 24 + 12 words to recover funds and messages. Your local data will be preserved.',
+    'Esta billetera anterior requiere las 24 + 12 palabras originales para recuperar fondos y mensajes. Se conservan tus datos locales.',
+    'Diese ältere Wallet braucht die ursprünglichen 24 + 12 Wörter für Guthaben und Nachrichten. Lokale Daten bleiben erhalten.',
   ],
   copyAddress: ['Copy address', 'Copiar dirección', 'Adresse kopieren'],
   copiedAddress: ['Address copied', 'Dirección copiada', 'Adresse kopiert'],
@@ -881,33 +925,25 @@ export const strings = {
   back: ['Back', 'Atrás', 'Zurück'],
   next: ['Continue', 'Continuar', 'Weiter'],
   local: [
-    'Only use test words. Messaging and Testnet transport keys are saved encrypted on this device. Keep both phrases for recovery.',
-    'Usa solo palabras de prueba. Las claves de mensajería y transporte Testnet se guardan cifradas en este dispositivo. Conserva ambas frases para recuperar tu identidad.',
-    'Nur Testwörter verwenden. Nachrichten- und Testnet-Transportschlüssel werden lokal verschlüsselt gespeichert. Beide Wortfolgen für die Wiederherstellung aufbewahren.',
+    'Keep both phrases for full access. Only new wallets can recover funds with 24 words alone.',
+    'Guarda ambas frases para el acceso completo. Solo las billeteras nuevas recuperan fondos con las 24 palabras solas.',
+    'Bewahre beide Wortfolgen für den vollständigen Zugriff auf. Nur bei neuen Wallets reichen 24 Wörter für das Guthaben.',
   ],
   intro: ['Back up your wallet', 'Respalda tu billetera', 'Wallet sichern'],
   backup: [
-    'Write both phrases on separate sheets and keep them offline. Anyone with both can access your wallet.',
-    'Anota cada frase en una hoja distinta y guárdalas sin conexión. Quien tenga ambas podrá acceder a tu billetera.',
-    'Notiere die beiden Wortfolgen getrennt und bewahre sie offline auf. Wer beide kennt, hat Zugriff auf deine Wallet.',
+    'Write each phrase on a separate sheet and store both offline. Never share either phrase.',
+    'Anota cada frase en una hoja separada. Guárdalas sin conexión y no compartas ninguna.',
+    'Schreibe die Wortfolgen auf getrennte Blätter. Bewahre sie offline auf und gib sie niemals weiter.',
   ],
   seed: ['Seed phrase · 24 words', 'Frase semilla · 24 palabras', 'Seed-Phrase · 24 Wörter'],
   pass: ['Passphrase · 12 words', 'Passphrase · 12 palabras', 'Passphrase · 12 Wörter'],
   recoveryTitle: ['Why two phrases?', '¿Para qué sirven las dos frases?', 'Warum zwei Wortfolgen?'],
-  seedRole: [
-    'These 24 words are the starting point for your wallet keys. Keep them in order. They are only part of your backup.',
-    'Estas 24 palabras son la base para generar tus claves. El orden importa. Por sí solas no bastan para recuperar tu billetera de XAVUO.',
-    'Diese 24 Wörter bilden die Grundlage deiner Schlüssel. Ihre Reihenfolge ist wichtig. Allein reichen sie zur Wiederherstellung nicht aus.',
-  ],
-  passRole: [
-    'XAVUO combines these 12 additional words with the seed phrase. Another valid passphrase gives you a different wallet.',
-    'XAVUO combina estas 12 palabras adicionales con la semilla. Si usas otra passphrase válida, obtendrás una billetera diferente.',
-    'XAVUO kombiniert diese 12 zusätzlichen Wörter mit der Seed-Phrase. Eine andere gültige Passphrase ergibt eine andere Wallet.',
-  ],
+  seedRole: ["For new wallets, the 24-word seed phrase restores your original address on the same network. Anyone with it can spend your funds.", "En las billeteras nuevas, la frase semilla de 24 palabras recupera tu dirección en la red original. Quien la tenga puede mover tus fondos.", "Bei neuen Wallets stellt die Seed-Phrase mit 24 Wörtern die Adresse im ursprünglichen Netzwerk wieder her. Wer sie kennt, kann dein Guthaben ausgeben."],
+  passRole: ["Add the original 12-word passphrase to the 24 words to recover chat and vault keys. The 12 alone cannot open messages. For new wallets, a different passphrase changes the chat fingerprint but keeps the address.", "Añade la passphrase original de 12 palabras a las 24 para recuperar las claves de chats y bóvedas. Las 12 solas no descifran mensajes. En billeteras nuevas, otra passphrase cambia la huella de chat y conserva la dirección.", "Gib zu den 24 Wörtern die ursprüngliche Passphrase mit 12 Wörtern ein, um Chat- und Tresorschlüssel wiederherzustellen. Die 12 allein reichen nicht. Bei neuen Wallets ändert eine andere Passphrase den Chat-Fingerabdruck, die Adresse bleibt gleich."],
   bothRoles: [
-    'Both phrases and the original network restore your address, signing and chat keys. Local-only content requires a separate backup.',
-    'Para recuperar tu dirección y las claves de firma y de chat, necesitas ambas frases en la misma red. El contenido guardado solo en el teléfono requiere una copia aparte.',
-    'Beide Wortfolgen und das ursprüngliche Netzwerk stellen Adresse, Signatur- und Chat-Schlüssel wieder her. Lokale Inhalte benötigen eine eigene Sicherung.',
+    'Older wallets still need both phrases for funds and chats. Back up local data and MLS history separately.',
+    'Las billeteras anteriores siguen necesitando ambas frases para fondos y chats. Respalda por separado los datos locales y el historial MLS.',
+    'Ältere Wallets benötigen weiterhin beide Wortfolgen für Guthaben und Chats. Sichere lokale Daten und den MLS-Verlauf separat.',
   ],
   pinRole: [
     'Your PIN unlocks the app on this device. It cannot replace either phrase. Never share them.',
@@ -1005,9 +1041,9 @@ export const strings = {
   written: ['I wrote them down', 'Ya las anoté', 'Ich habe sie notiert'],
   verify: ['Check your backup', 'Verifica el respaldo', 'Sicherung prüfen'],
   invalid: [
-    'Check both recovery phrases and try again.',
-    'Revisa ambas frases e inténtalo otra vez.',
-    'Prüfe beide Wortfolgen und versuche es erneut.',
+    'Check the recovery words and selected wallet type.',
+    'Revisa las palabras y el tipo de billetera seleccionado.',
+    'Prüfe die Wörter und den gewählten Wallet-Typ.',
   ],
   retry: ['Try again', 'Reintentar', 'Erneut versuchen'],
   wait: ['One moment…', 'Un momento…', 'Einen Moment…'],
@@ -1593,9 +1629,9 @@ export const strings = {
   helloExample: ['Hello!', '¡Hola!', 'Hallo!'],
   journeyMore: ['What stays private?', '¿Qué queda en privado?', 'Was bleibt privat?'],
   journeyKeys: [
-    'This is a direct message example. Private keys stay in your encrypted profile on this phone. Protect your phone and both backup phrases. A recipient can copy a message. Hiding it does not erase the record. XRPL nodes can see your IP. Mainnet spends real XRP.',
-    'Ejemplo de chat directo. Las claves privadas se guardan en tu perfil cifrado en el teléfono. Protege el equipo y ambas frases de respaldo. Quien recibe el texto puede copiarlo. Ocultarlo no borra el registro público. Los nodos XRPL ven tu IP. En Mainnet gastas XRP real.',
-    'Direktchat-Beispiel. Private Schlüssel bleiben im verschlüsselten Profil. Schütze Gerät und beide Wortfolgen. Empfänger können Texte kopieren. Ausblenden löscht keinen Eintrag. XRPL-Knoten sehen deine IP. Im Mainnet kostet der Versand echte XRP.',
+    'This is a direct message example. Private keys stay in your encrypted profile on this phone. Protect both phrases. For new wallets, 24 words restore funds and 24 + 12 restore chat keys. Older wallets need both even for funds. A recipient can copy a message. Hiding it does not erase the record. XRPL nodes can see your IP. Mainnet spends real XRP.',
+    'Ejemplo de chat directo. Las claves privadas se guardan en tu perfil cifrado en el teléfono. Protege ambas frases. En billeteras nuevas, 24 palabras recuperan los fondos y 24 + 12 las claves de chat. Las anteriores requieren ambas incluso para los fondos. Quien recibe el texto puede copiarlo. Ocultarlo no borra el registro público. Los nodos XRPL ven tu IP. En Mainnet gastas XRP real.',
+    'Direktchat-Beispiel. Private Schlüssel bleiben im verschlüsselten Profil. Schütze beide Wortfolgen. Bei neuen Wallets reichen 24 Wörter für das Guthaben, 24 + 12 für die Chat-Schlüssel. Ältere Wallets brauchen beide auch für das Guthaben. Empfänger können Texte kopieren. Ausblenden löscht keinen Eintrag. XRPL-Knoten sehen deine IP. Im Mainnet kostet der Versand echte XRP.',
   ],
   mainLocal: [
     'Notes are local on Mainnet. Keep an encrypted copy.',
@@ -1615,9 +1651,9 @@ export const strings = {
     'Noch keine Wallet in diesem Netzwerk.',
   ],
   walletOffline: [
-    'Write both phrases down separately and keep them offline. You need both to recover this XAVUO wallet. Never use words from another wallet.',
-    'Anota ambas frases por separado y guárdalas sin conexión. Necesitarás las dos para recuperar esta billetera de XAVUO. Nunca uses palabras de otra billetera.',
-    'Beide Wortfolgen getrennt offline aufbewahren. Beide sind für die Wiederherstellung nötig. Keine fremden Wallet-Wörter verwenden.',
+    'Store both phrases separately offline. Your 24 words give access to funds. Keep the additional 12 for messaging.',
+    'Guarda ambas frases por separado y sin conexión. Las 24 palabras permiten gastar tus fondos. Conserva las 12 adicionales para la mensajería.',
+    'Bewahre die beiden Wortfolgen getrennt offline auf. Die 24 Wörter erlauben Zahlungen. Bewahre die zusätzlichen 12 für Nachrichten auf.',
   ],
   walletAlready: [
     'Wallet already saved on this network.',
@@ -1625,9 +1661,9 @@ export const strings = {
     'Wallet in diesem Netzwerk bereits gespeichert.',
   ],
   walletRestore: [
-    'Only the two phrases from a XAVUO wallet created on this network. Never enter an exchange or hardware wallet seed.',
-    'Solo las dos frases de una billetera XAVUO creada en esta red. No introduzcas la semilla de un exchange ni de una billetera física.',
-    'Nur die zwei Wortfolgen einer XAVUO-Wallet in diesem Netzwerk. Keine Seeds von Börsen oder Hardware-Wallets.',
+    'Choose the original XAVUO wallet type and network. Never enter words from other apps.',
+    'Elige el tipo original de billetera XAVUO y su red. Nunca introduzcas palabras de otras apps.',
+    'Wähle den ursprünglichen XAVUO-Wallet-Typ und das Netzwerk aus. Gib keine Wörter anderer Apps ein.',
   ],
   mainConfirm: ['Confirm real XRP spend', 'Confirmar gasto de XRP real', 'Echte XRP-Ausgabe bestätigen'],
   mainDetail: [
@@ -1896,9 +1932,9 @@ export const strings = {
   cancel: ['Cancel', 'Cancelar', 'Abbrechen'],
   device: ['On this device', 'En este dispositivo', 'Auf diesem Gerät'],
   identityHint: [
-    'Compare this fingerprint with your previous copy. Different valid words can produce another identity.',
-    'Compara esta huella con tu copia anterior. Otras palabras válidas pueden generar una identidad distinta.',
-    'Vergleiche den Fingerabdruck mit deiner Sicherung. Andere gültige Wörter können eine andere Identität ergeben.',
+    'Check the original address and chat fingerprint. In new wallets, an incorrect passphrase can change the fingerprint while keeping the address.',
+    'Compara la dirección y la huella de chat con las originales. En billeteras nuevas, otra passphrase puede cambiar la huella sin cambiar la dirección.',
+    'Vergleiche Adresse und Chat-Fingerabdruck mit dem Original. Bei neuen Wallets kann eine andere Passphrase den Fingerabdruck ändern, ohne die Adresse zu ändern.',
   ],
 } as const
 export type Key = keyof typeof strings

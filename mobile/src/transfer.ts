@@ -5,7 +5,7 @@ import { aeskw, gcm } from '@noble/ciphers/aes.js'
 import { x25519 } from '@noble/curves/ed25519.js'
 import { deriveAddress, deriveKeypair, generateSeed } from 'ripple-keypairs'
 import { isValidClassicAddress } from 'ripple-address-codec'
-import { identify, type Profile, type Keys, type Words } from './core.ts'
+import { identify, financialKey, type Profile, type Keys, type Words } from './core.ts'
 import { walletId, realm, wallets, privateMode } from './realms.ts'
 import { fingerprint, mine, wrapKey, type Entropy } from './envelope.ts'
 import { validPersona, conversations } from './social.ts'
@@ -36,7 +36,16 @@ export class MissingIdentity extends Error {}
 export class TransferSize extends Error {}
 export class UnsupportedNetwork extends Error {}
 export class WrongIdentity extends Error {}
-export type Entry = { account: string; pin: string; mainnet?: true; keys?: Keys; iv: string; data: string }
+export type Entry = {
+  account: string
+  pin: string
+  mainnet?: true
+  recovery?: Profile['recovery']
+  keys?: Keys
+  fundsKey?: string
+  iv: string
+  data: string
+}
 export type Bundle = {
   version: 1
   settings: string
@@ -45,11 +54,22 @@ export type Bundle = {
   watch: NonNullable<Profile['nftWatch']>
 }
 const header = 'XAVUO/recovery/1'
-function binding(entry: Pick<Entry, 'account' | 'pin' | 'mainnet'>) {
-  return bytes(header + '/' + realm(entry) + '/' + entry.account + '/' + entry.pin)
+function binding(entry: Pick<Entry, 'account' | 'pin' | 'mainnet' | 'recovery'>) {
+  return bytes(
+    header +
+      '/' +
+      realm(entry) +
+      '/' +
+      entry.account +
+      '/' +
+      entry.pin +
+      (entry.recovery ? '/' + entry.recovery : '')
+  )
 }
-function dataKey(keys: Keys, aad: Uint8Array) {
-  const box = base64.decode(keys.box)
+function dataKey(p: Pick<Profile, 'keys' | 'fundsKey' | 'recovery'>, aad: Uint8Array) {
+  // Financial-only copies have no messaging key or messaging data. Their
+  // authenticated header is disjoint from full and historical copies.
+  const box = base64.decode(p.recovery === 'funds' ? p.fundsKey! : p.keys!.box)
   try {
     return hkdf(sha256, box, undefined, aad, 32)
   } finally {
@@ -57,14 +77,19 @@ function dataKey(keys: Keys, aad: Uint8Array) {
   }
 }
 function verifyIdentity(p: Profile) {
-  check(
-    p.keys &&
-      typeof p.keys.sign === 'string' &&
-      typeof p.keys.box === 'string' &&
-      typeof p.keys.transport === 'string'
-  )
-  mine(p)
-  const seed = base64.decode(p.keys.transport)
+  if (p.recovery === 'funds') {
+    check(!p.keys && !p.pin && typeof p.fundsKey === 'string')
+  } else {
+    check(
+      !p.fundsKey &&
+        p.keys &&
+        typeof p.keys.transport === 'string' &&
+        typeof p.keys.sign === 'string' &&
+        typeof p.keys.box === 'string'
+    )
+    mine(p)
+  }
+  const seed = base64.decode(financialKey(p)!)
   try {
     check(seed.length === 16)
     const pair = deriveKeypair(generateSeed({ entropy: seed, algorithm: 'ed25519' }))
@@ -74,7 +99,25 @@ function verifyIdentity(p: Profile) {
   }
 }
 // Allowlist portable data. No device PIN, unlock slots, signed jobs, or live MLS sender state.
+function checkScope(p: Profile) {
+  if (p.recovery === 'funds') {
+    check(
+      !p.rooms &&
+        !p.persona &&
+        !p.peers?.length &&
+        !p.letters?.length &&
+        !p.spaces?.length &&
+        !p.vaults?.length &&
+        !p.requests?.length &&
+        !p.messages.length &&
+        !p.contacts.length &&
+        !p.groups.length &&
+        !p.notes.length
+    )
+  }
+}
 function portable(p: Profile) {
+  checkScope(p)
   const rooms =
     p.rooms &&
     Object.fromEntries(
@@ -139,19 +182,24 @@ export async function snapshot(p: Profile, settings: string, withKeys: boolean, 
   for (const w of wallets(p)) {
     if (w.paymentJob || w.pending || w.trustJob || w.publicJob || w.vaultJob || w.groupQueue?.length)
       throw new PendingTransfer()
-    if (!w.keys) throw new MissingIdentity()
+    if (!financialKey(w)) throw new MissingIdentity()
     verifyIdentity(w)
-    const { transport, sign, box } = w.keys
+    const keys = w.keys
     const aad = binding(w),
       iv = (await random()).slice(0, 12)
-    const key = dataKey(w.keys, aad),
+    const key = dataKey(w, aad),
       data = bytes(JSON.stringify(portable(w)))
     try {
       entries.push({
         account: w.account,
         pin: w.pin,
         ...(w.mainnet ? { mainnet: true as const } : {}),
-        ...(withKeys ? { keys: { transport, sign, box } } : {}),
+        ...(w.recovery ? { recovery: w.recovery } : {}),
+        ...(withKeys
+          ? keys
+            ? { keys: { transport: keys.transport, sign: keys.sign, box: keys.box } }
+            : { fundsKey: w.fundsKey }
+          : {}),
         iv: url.encode(iv),
         data: url.encode(gcm(key, iv, aad).encrypt(data)),
       })
@@ -180,10 +228,13 @@ export function readBundle(raw: string): Bundle {
     check(
       (e.mainnet === undefined || e.mainnet === true) &&
         isValidClassicAddress(e.account) &&
-        /^[0-9a-f]{64}$/.test(e.pin)
+        (e.recovery === undefined || e.recovery === 'split' || e.recovery === 'funds') &&
+        (e.recovery === 'funds'
+          ? e.pin === '' && e.keys === undefined
+          : /^[0-9a-f]{64}$/.test(e.pin) && e.fundsKey === undefined)
     )
     if (e.mainnet && !privateMode) throw new UnsupportedNetwork()
-    check(!ids.has(realm(e) + '.' + e.account) && !!e.keys === b.withKeys)
+    check(!ids.has(realm(e) + '.' + e.account) && !!(e.keys || e.fundsKey) === b.withKeys)
     ids.add(realm(e) + '.' + e.account)
     decode(e.iv, 12)
     check(typeof e.data === 'string' && e.data.length > 21)
@@ -197,27 +248,31 @@ export function additions(b: Bundle, p?: Profile) {
 }
 export async function restoreEntry(e: Entry, words?: Words): Promise<Profile> {
   if (e.mainnet && !privateMode) throw new UnsupportedNetwork()
-  let keys = e.keys
-  if (!keys) {
+  let keys = e.keys,
+    fundsKey = e.fundsKey
+  if (!keys && !fundsKey) {
     if (!words) throw new MissingIdentity()
-    const origin = await identify(words, !!e.mainnet)
+    const origin = await identify(words, !!e.mainnet, e.recovery ?? 'legacy')
     if (origin.account !== e.account || origin.pin !== e.pin) throw new WrongIdentity()
     keys = origin.keys
+    fundsKey = origin.fundsKey
   }
-  check(keys)
+  check(e.recovery === 'funds' ? !keys && fundsKey : keys && !fundsKey)
   const base = {
     account: e.account,
     pin: e.pin,
     ...(e.mainnet ? { mainnet: true as const } : {}),
-    keys: { transport: keys.transport, sign: keys.sign, box: keys.box },
+    ...(e.recovery ? { recovery: e.recovery } : {}),
+    ...(keys ? { keys: { transport: keys.transport, sign: keys.sign, box: keys.box } } : { fundsKey }),
   }
   verifyIdentity({ ...base, messages: [], groups: [], notes: [], contacts: [] })
   const aad = binding(e),
-    key = dataKey(keys, aad)
+    key = dataKey(base, aad)
   try {
     const plain = gcm(key, decode(e.iv, 12), aad).decrypt(decode(e.data))
     try {
       const p: Profile = { ...portable(parse(utf8.encode(plain))), ...base }
+      checkScope(p)
       for (const list of [p.notes, p.messages, p.groups, p.contacts])
         check(
           Array.isArray(list) && list.every((x) => typeof x.title === 'string' && typeof x.body === 'string')

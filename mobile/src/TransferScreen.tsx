@@ -261,7 +261,15 @@ export function TransferScreen({
           {p &&
             wallets(p).map((w) => (
               <T key={realm(w) + w.account} size={14}>
-                {realm(w)} · {w.account}
+                {realm(w)} ·{' '}
+                {t(
+                  w.recovery === 'funds'
+                    ? 'fundsOnly'
+                    : w.recovery === 'split'
+                      ? 'fullWallet'
+                      : 'legacyWallet'
+                )}{' '}
+                · {w.account}
               </T>
             ))}
           {toggle('moveKeys', withKeys, include)}
@@ -408,14 +416,24 @@ export function TransferScreen({
             {items.length + 1} / {fresh.length} · {realm(current)}
           </T>
           <T>{current.account}</T>
+          <T>
+            {t(
+              current.recovery === 'funds'
+                ? 'fundsOnly'
+                : current.recovery === 'split'
+                  ? 'fullWallet'
+                  : 'legacyWallet'
+            )}
+          </T>
           <BackupFields
             key={realm(current) + current.account}
+            seedOnly={current.recovery === 'funds'}
             busy={busy}
             words={words}
             change={change}
             t={t}
           />
-          {readyWords(words) && (
+          {(current.recovery === 'funds' ? !!words.mnemonic && !words.passphrase : readyWords(words)) && (
             <Authorization
               bio={bio}
               t={t}

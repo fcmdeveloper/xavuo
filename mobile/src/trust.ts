@@ -1,3 +1,4 @@
+import { financialKey } from './core.ts'
 import { base64, hex, utf8 } from '@scure/base'
 import { encode, encodeForSigning } from 'ripple-binary-codec'
 import { deriveAddress, deriveKeypair, generateSeed, sign } from 'ripple-keypairs'
@@ -139,7 +140,7 @@ export async function quoteLine(call: Request, address: string, limit: Limit, mi
 }
 export function prepareLine(p: Profile, q: Quote) {
   if (
-    !p.keys ||
+    !financialKey(p) ||
     p.paymentJob ||
     p.publicJob ||
     p.trustJob ||
@@ -156,7 +157,7 @@ export function prepareLine(p: Profile, q: Quote) {
   const { issuer, currency, value } = q.limit
   const limit = trustLimit(p.account, issuer, currencyName(currency), value)
   if (limit.currency !== currency) throw Error('Issue')
-  const seed = base64.decode(p.keys.transport)
+  const seed = base64.decode(financialKey(p)!)
   try {
     const pair = deriveKeypair(generateSeed({ entropy: seed, algorithm: 'ed25519' }))
     if (deriveAddress(pair.publicKey) !== p.account) throw Error('Identity')

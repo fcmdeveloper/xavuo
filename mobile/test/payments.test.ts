@@ -196,4 +196,29 @@ test('One authenticated signature per preview, durable pending hash, no retransm
   row.meta.TransactionResult = 'tecNO_LINE'
   assert.equal(await receipt(async () => row, stored!, 1, 302, hash), 'failed')
   assert.equal(submissions.length, 1)
+
+  await t.test('a 24-word recovery signs the original payment account without chat keys', async () => {
+    const words = generate(randomBytes(48))
+    const full = await identify(words, false, 'split')
+    const only = await identify({ mnemonic: words.mnemonic, passphrase: '' }, false, 'funds')
+    selectRuntime(only)
+    const q = await reviewPayment(only, pay, ok)
+    await assert.rejects(submitPayment(only, pay, q, ok, async () => false, save))
+    await submitPayment(
+      only,
+      pay,
+      q,
+      ok,
+      async () => true,
+      async (next) => {
+        assert.ok(next.paymentJob)
+        assert.equal(next.keys, undefined)
+        assert.equal(submissions.length, 1)
+      }
+    )
+    assert.equal(submissions.length, 2)
+    const signed = decode(submissions[1])
+    assert.equal(signed.Account, full.account)
+    assert.ok(verify(encodeForSigning(signed), signed.TxnSignature as string, signed.SigningPubKey as string))
+  })
 })

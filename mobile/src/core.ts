@@ -54,7 +54,10 @@ export type Trouble = {
   hash: string
   state: 'failed' | 'expired'
 }
+export type RecoveryMode = 'legacy' | 'split' | 'funds'
 export type Profile = {
+  recovery?: 'split' | 'funds'
+  fundsKey?: string
   mainnet?: true
   otherWallets?: Profile[]
   nftWatch?: import('./nftWatch.ts').WatchAddress[]
@@ -116,21 +119,52 @@ function clean(value: string, count: number) {
   return text
 }
 
-// Preserve existing Testnet identities. Never reuse transport or messaging keys across networks.
-export async function identify(words: Words, mainnet = false): Promise<Profile> {
+// Version 2 is the legacy default for historical fixtures and untagged backups.
+// App creation always selects split explicitly. Keep the contact wire format v2.
+export function financialKey(p: Profile) {
+  if (p.recovery === 'funds') return !p.keys && !p.pin ? p.fundsKey : undefined
+  if (p.fundsKey || (p.recovery !== undefined && p.recovery !== 'split')) return
+  return p.keys?.transport
+}
+export async function identify(
+  words: Words,
+  mainnet = false,
+  mode: RecoveryMode = 'legacy'
+): Promise<Profile> {
+  if (!['funds', 'split', 'legacy'].includes(mode)) throw Error('Unsupported recovery mode')
   const domain = mainnet ? 'XAVUO/mainnet/v2' : 'XAVUO/testnet/v2'
   const mnemonic = clean(words.mnemonic, 24)
-  const passphrase = clean(words.passphrase, 12)
-  if ((' ' + mnemonic + ' ').includes(' ' + passphrase + ' ')) throw Error('Independent secrets required')
-  const seed = await mnemonicToSeed(mnemonic, passphrase)
-  const derive = (role: string, size = 32) =>
-    hkdf(sha256, seed, undefined, utf8.decode(domain + '/' + role), size)
-  const transport = derive('transport', 16),
-    sign = derive('sign'),
-    box = derive('box')
+  if (mode === 'funds' && words.passphrase) throw Error('Unexpected chat phrase')
+  const passphrase = mode === 'funds' ? '' : clean(words.passphrase, 12)
+  if (passphrase && (' ' + mnemonic + ' ').includes(' ' + passphrase + ' '))
+    throw Error('Independent secrets required')
+  const root = mode === 'legacy' ? domain : mainnet ? 'XAVUO/mainnet/v3' : 'XAVUO/testnet/v3'
+  const derive = (seed: Uint8Array, role: string, size = 32) =>
+    hkdf(sha256, seed, undefined, utf8.decode(root + '/' + role), size)
+  const funds = await mnemonicToSeed(mnemonic, mode === 'legacy' ? passphrase : '')
+  let transport: Uint8Array | undefined,
+    seed: Uint8Array | undefined,
+    sign: Uint8Array | undefined,
+    box: Uint8Array | undefined
   try {
+    transport = derive(funds, 'transport', 16)
     const family = generateSeed({ entropy: transport, algorithm: 'ed25519' })
     const account = deriveAddress(deriveKeypair(family).publicKey)
+    if (mode === 'funds')
+      return {
+        ...(mainnet ? { mainnet: true as const } : {}),
+        account,
+        pin: '',
+        recovery: 'funds',
+        fundsKey: base64.encode(transport),
+        messages: [],
+        groups: [],
+        notes: [],
+        contacts: [],
+      }
+    seed = mode === 'legacy' ? funds : await mnemonicToSeed(mnemonic, passphrase)
+    sign = derive(seed, 'sign')
+    box = derive(seed, 'box')
     const data = [
       domain,
       account,
@@ -143,6 +177,7 @@ export async function identify(words: Words, mainnet = false): Promise<Profile> 
       ...(mainnet ? { mainnet: true as const } : {}),
       account,
       pin,
+      ...(mode === 'split' ? { recovery: 'split' as const } : {}),
       keys,
       messages: [],
       groups: [],
@@ -150,7 +185,7 @@ export async function identify(words: Words, mainnet = false): Promise<Profile> 
       contacts: [],
     }
   } finally {
-    for (const secret of [seed, transport, sign, box]) secret.fill(0)
+    for (const secret of [funds, seed, transport, sign, box]) secret?.fill(0)
   }
 }
 

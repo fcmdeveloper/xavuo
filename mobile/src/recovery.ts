@@ -10,9 +10,10 @@ export async function reconstruct(
   contact: Peer,
   active: Active,
   progress: (count: number) => void = () => {},
-  read = sync
+  read = sync,
+  mode: 'legacy' | 'split' = 'legacy'
 ) {
-  const empty = await identify(words, !!contact.card.mainnet).catch(() => {
+  const empty = await identify(words, !!contact.card.mainnet, mode).catch(() => {
     throw new Mismatch()
   })
   if (empty.pin !== expected) throw new Mismatch()

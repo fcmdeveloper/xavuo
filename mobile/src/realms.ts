@@ -1,12 +1,12 @@
 import type { Profile } from './core.ts'
-import { nodes, checkedLedger } from './core.ts'
+import { nodes, checkedLedger, financialKey } from './core.ts'
 import { privateMode } from './privateMode.ts'
 export { privateMode }
 export type Realm = 'Testnet' | 'Mainnet'
 export const realm = (p?: Pick<Profile, 'mainnet'>): Realm => (p?.mainnet ? 'Mainnet' : 'Testnet')
 export const walletId = (p: Profile) => realm(p) + '.' + p.account
 export const wallets = (p: Profile) => [p, ...(p.otherWallets ?? [])].filter((x) => x.account)
-export const hasRealKeys = (p: Profile) => wallets(p).some((w) => w.mainnet && w.keys)
+export const hasRealKeys = (p: Profile) => wallets(p).some((w) => w.mainnet && financialKey(w))
 export function switchWallet(p: Profile, network: Realm, account?: string, added?: Profile): Profile {
   if (network !== 'Mainnet' && network !== 'Testnet') throw Error('Network')
   const { otherWallets, ...old } = p
@@ -17,7 +17,7 @@ export function switchWallet(p: Profile, network: Realm, account?: string, added
   if (added) {
     if (
       !added.account ||
-      !added.keys ||
+      !financialKey(added) ||
       added.otherWallets ||
       realm(added) !== network ||
       list.some((x) => walletId(x) === walletId(added))

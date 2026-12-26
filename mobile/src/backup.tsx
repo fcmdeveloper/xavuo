@@ -1,6 +1,6 @@
 import React, { useContext, useRef, useState } from 'react'
 import { Pressable, View, Text } from 'react-native'
-import type { Words } from './core'
+import type { RecoveryMode, Words } from './core'
 import { Colors, Icon, Touch, font } from './motion'
 import type { Tr } from './workspace'
 import { Button, T, row, spread } from './ui'
@@ -20,11 +20,13 @@ export { readyWords } from './recoveryWords'
 
 export function BackupFields({
   words,
+  seedOnly = false,
   change,
   t,
   busy,
 }: {
   words: Words
+  seedOnly?: boolean
   change: (w: Words) => void
   t: Tr
   busy: boolean
@@ -42,7 +44,7 @@ export function BackupFields({
     if (busy || next === current.current) return
     current.current = next
     set(next)
-    const result = completed(next)
+    const result = completed(next, seedOnly)
     if (result) change(result)
     else if (words.mnemonic) change(emptyWords)
   }
@@ -65,7 +67,7 @@ export function BackupFields({
             {t(stage === 'seed' ? 'seedComplete' : 'phrasesChecked')}
           </T>
         </View>
-        {stage === 'seed' && (
+        {stage === 'seed' && !seedOnly && (
           <Button
             label={t('enterPass')}
             icon="go"
@@ -237,5 +239,69 @@ export function BackupFields({
         </View>
       )}
     </View>
+  )
+}
+
+export function RestoreWallet({
+  t,
+  busy,
+  restore,
+}: {
+  t: Tr
+  busy: boolean
+  restore: (words: Words, mode: RecoveryMode) => void
+}) {
+  const c = useContext(Colors)
+  const [mode, select] = useState<RecoveryMode>()
+  const [words, change] = useState(emptyWords)
+  const labels = { split: 'fullWallet', funds: 'fundsOnly', legacy: 'legacyWallet' } as const
+  if (!mode)
+    return (
+      <>
+        <T size={15}>{t('walletRestore')}</T>
+        {(['split', 'funds', 'legacy'] as const).map((kind) => (
+          <Touch
+            key={kind}
+            label={t(labels[kind])}
+            disabled={busy}
+            onPress={() => select(kind)}
+            style={{ ...row, backgroundColor: c.surface, padding: 16, borderRadius: 18 }}
+          >
+            <Icon
+              name={kind === 'funds' ? 'network' : kind === 'legacy' ? 'recover' : 'lock'}
+              color={c.accent}
+            />
+            <View style={{ flex: 1, gap: 5 }}>
+              <T w={2}>{t(labels[kind])}</T>
+              <T size={14} color={c.muted}>
+                {t(kind === 'legacy' ? 'legacyHint' : kind === 'funds' ? 'fundsHint' : 'splitHint')}
+              </T>
+            </View>
+            <Icon name="go" />
+          </Touch>
+        ))}
+      </>
+    )
+  return (
+    <>
+      <Touch
+        disabled={busy}
+        label={t('changeMethod')}
+        onPress={() => {
+          change(emptyWords)
+          select(undefined)
+        }}
+        style={row}
+      >
+        <Icon name="back" color={c.accent} />
+        <T color={c.accent} w={2}>
+          {t(labels[mode])}
+        </T>
+      </Touch>
+      <BackupFields key={mode} t={t} busy={busy} words={words} change={change} seedOnly={mode === 'funds'} />
+      {!!words.mnemonic && (
+        <Button label={t('verify')} icon="go" disabled={busy} onPress={() => restore(words, mode)} />
+      )}
+    </>
   )
 }

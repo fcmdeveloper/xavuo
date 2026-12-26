@@ -53,7 +53,13 @@ export function chooseWord(s: Entry, word: string): Entry {
   values[s.index] = word
   return continueEntry(values, s.index >= split)
 }
-export function completed(s: Entry): Words | undefined {
+export function completed(s: Entry, seedOnly = false): Words | undefined {
+  if (seedOnly) {
+    const mnemonic = s.values.join(' ')
+    if (s.stage === 'seed' && s.values.length === split && validateMnemonic(mnemonic, wordlist))
+      return { mnemonic, passphrase: '' }
+    return
+  }
   if (s.stage !== 'done') return
   const w = { mnemonic: s.values.slice(0, split).join(' '), passphrase: s.values.slice(split).join(' ') }
   if (readyWords(w)) return w

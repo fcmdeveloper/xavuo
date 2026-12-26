@@ -82,7 +82,7 @@ export function RecoveryGuide({ t }: { t: Tr }) {
           <View style={row}>
             <Icon name={i ? 'lock' : 'shield'} color={c.accent} size={20} />
             <T w={2} color={c.accent} style={{ flex: 1 }}>
-              {t(part)}
+              {t(i ? 'chatRole' : 'fundsRole')}
             </T>
           </View>
           <T size={15}>{t(i ? 'passRole' : 'seedRole')}</T>
@@ -221,7 +221,7 @@ export function WordGuide({ t, words, quiz, network, busy, backRef, cancel, fini
           {caption}
         </T>
         <T size={15} color={c.muted}>
-          {t(writing ? 'writeInOrder' : 'checkInOrder')}
+          {t(phrase === 'seed' ? 'fundsRole' : 'chatRole')} · {t(writing ? 'writeInOrder' : 'checkInOrder')}
         </T>
       </View>
       <View style={{ backgroundColor: c.surface, padding: 18, borderRadius: 20, gap: 14 }}>

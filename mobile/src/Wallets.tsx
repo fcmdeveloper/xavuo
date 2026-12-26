@@ -3,8 +3,8 @@ import { View, Keyboard } from 'react-native'
 import { Colors, Icon, Rise, Touch } from './motion'
 import { T, row, Input, Button } from './ui'
 import { DialogContext, toneColor } from './dialog'
-import { BackupFields, readyWords } from './backup'
-import { identify, type Profile } from './core'
+import { RestoreWallet } from './backup'
+import { identify, financialKey, type RecoveryMode, type Words, type Profile } from './core'
 import { realm, walletId, wallets, privateMode, type Realm } from './realms'
 import type { Tr } from './workspace'
 import type { Key } from './i18n'
@@ -212,7 +212,6 @@ export function NetworkSelector({
     </View>
   )
 }
-const blank = { mnemonic: '', passphrase: '' }
 export function Wallets({
   p,
   t,
@@ -235,7 +234,6 @@ export function Wallets({
     dialog = useContext(DialogContext),
     network = realm(p)
   const [step, page] = useState<'list' | 'restore'>('list')
-  const [words, type] = useState(blank)
   const list = wallets(p).filter((w) => realm(w) === network)
   function menu(w: Profile) {
     const id = walletId(w)
@@ -243,7 +241,7 @@ export function Wallets({
       ...(w.keys && (!w.mainnet || privateMode)
         ? [{ text: t('walletSettings'), icon: 'settings' as const, onPress: () => settings(id) }]
         : []),
-      ...(w.keys
+      ...(financialKey(w)
         ? [{ text: t('removeOneCopy'), icon: 'shield' as const, onPress: () => manage(id, true) }]
         : []),
       { text: t('removeDevice'), icon: 'trash', style: 'destructive', onPress: () => manage(id, false) },
@@ -252,12 +250,11 @@ export function Wallets({
   }
   function reset() {
     page('list')
-    type(blank)
   }
-  function recover() {
+  function recover(words: Words, mode: RecoveryMode) {
     Keyboard.dismiss()
     run(async (active) => {
-      const added = await identify(words, network === 'Mainnet')
+      const added = await identify(words, network === 'Mainnet', mode)
       if (!active()) return
       if (list.some((w) => walletId(w) === walletId(added))) {
         reset()
@@ -266,7 +263,11 @@ export function Wallets({
       }
       dialog(
         t('save') + ' · ' + network,
-        added.account + '\n\n' + t('freeLocal'),
+        [
+          added.account,
+          ...(added.pin ? [t('fingerprint'), added.pin, t('identityHint')] : [t('checkFundsAddress')]),
+          t('freeLocal'),
+        ].join('\n\n'),
         [
           { text: t('cancel'), style: 'cancel' },
           {
@@ -317,6 +318,15 @@ export function Wallets({
                     <T size={13} color={c.muted}>
                       {w.account}
                     </T>
+                    <T size={13} color={c.accent}>
+                      {t(
+                        w.recovery === 'funds'
+                          ? 'fundsOnly'
+                          : w.recovery === 'split'
+                            ? 'fullWallet'
+                            : 'legacyWallet'
+                      )}
+                    </T>
                     {!!w.pending && <T>{t('pending')}</T>}
                   </View>
                   {p.account === w.account && <Icon name="check" size={19} color={c.accent} />}
@@ -353,9 +363,7 @@ export function Wallets({
           <T w={2} color={c.accent}>
             XRPL {network}
           </T>
-          <T>{t('walletRestore')}</T>
-          <BackupFields busy={busy} words={words} change={type} t={t} />
-          <Button label={t('verify')} disabled={busy || !readyWords(words)} onPress={recover} />
+          <RestoreWallet t={t} busy={busy} restore={recover} />
           <Button alt label={t('cancel')} disabled={busy} onPress={reset} />
         </>
       )}

@@ -147,7 +147,7 @@ export function ContactCode({ p, t }: { p: Profile; t: Tr }) {
             </T>
           </Rise>
         )}
-        {!p.keys && (
+        {!p.keys && !!p.pin && (
           <T select size={13}>
             {t('fingerprint')} · {p.pin.match(/.{4}/g)?.join(' ')}
           </T>

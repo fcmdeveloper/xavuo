@@ -47,7 +47,15 @@ import { ChatStyleProvider, ChatStyles, WalletColor } from './src/chatStyle'
 import { KeyboardFrame } from './src/keyboardFrame'
 import { inactivity, delays, delayFor } from './src/inactivity'
 import { UserActivity, Button, T, Input, PinDots, Mark, center, row, spread, useNetwork } from './src/ui'
-import { generate, identify, type Profile, type Session, type Words } from './src/core'
+import {
+  generate,
+  identify,
+  financialKey,
+  type RecoveryMode,
+  type Profile,
+  type Session,
+  type Words,
+} from './src/core'
 import { unlockGate, unlockTiming, type EntryMethod } from './src/autoUnlock'
 import { ContactCode } from './src/contactCode'
 import { Balance } from './src/balance'
@@ -93,7 +101,7 @@ import { funded, fund, sync, sendAutomaticRead, network, type Active } from './s
 import { ConnectionGuide } from './src/ConnectionGuide'
 import { WordGuide, RecoveryGuide } from './src/WordGuide'
 import { prepareQuiz } from './src/wordCheck'
-import { BackupFields, readyWords } from './src/backup'
+import { RestoreWallet, readyWords } from './src/backup'
 
 import { WalletRemovalScreen } from './src/WalletRemovalScreen'
 import { authorizeRemoval, backupWallet } from './src/walletRemoval'
@@ -180,7 +188,6 @@ function Client({ restart }: { restart: () => void }) {
     )
       return strings[key][language]
     if (key === 'local') return strings.walletRestore[language]
-    if (key === 'backupHelp') return strings.walletRestore[language]
     if (key === 'warn') return strings.mainDetail[language]
     if (key === 'vaultIntro' || key === 'vaultRead') return strings.mainLocal[language]
     return strings[key][language].replace(/Testnet/g, 'Mainnet')
@@ -939,10 +946,10 @@ function Client({ restart }: { restart: () => void }) {
       }}
     />
   ) : undefined
-  function setup(restore = false) {
+  function setup(restored?: Words, mode: RecoveryMode = 'split') {
     job(async (active) => {
       if (networkName === 'Mainnet' && (!privateMode || (profile && openAccess))) throw Error('Locked')
-      const data = await identify(words, networkName === 'Mainnet')
+      const data = await identify(restored ?? words, networkName === 'Mainnet', mode)
       if (!active()) return
       if (profile) {
         showDialog(
@@ -965,7 +972,7 @@ function Client({ restart }: { restart: () => void }) {
       preview(data)
       setQuiz([])
       backup(initial)
-      go(restore ? 'preview' : 'pin')
+      go(restored ? 'preview' : 'pin')
     }, 'invalid')
   }
   function digit(n: string) {
@@ -1164,12 +1171,18 @@ function Client({ restart }: { restart: () => void }) {
         <T select w={1}>
           {p.account}
         </T>
-        <T size={14} color={c.muted}>
-          {t('fingerprint')}
-        </T>
-        <T select size={14} color={c.accent}>
-          {p.pin.match(/.{4}/g)?.join(' ')}
-        </T>
+        {p.pin ? (
+          <>
+            <T size={14} color={c.muted}>
+              {t('fingerprint')}
+            </T>
+            <T select size={14} color={c.accent}>
+              {p.pin.match(/.{4}/g)?.join(' ')}
+            </T>
+          </>
+        ) : (
+          <T color={c.accent}>{t('fundsOnly')}</T>
+        )}
       </View>
     </>
   )
@@ -1446,7 +1459,7 @@ function Client({ restart }: { restart: () => void }) {
     job(async (active) => {
       if (!latest.current || key.current !== session) return
       const next = switchWallet(latest.current, network, account, added)
-      if (next.mainnet && next.keys && openAccess) throw Error()
+      if (next.mainnet && financialKey(next) && openAccess) throw Error()
       if (latest.current.alerts?.background) await watchActivity(undefined, '')
       if (!active()) return
       visible()
@@ -1681,21 +1694,26 @@ function Client({ restart }: { restart: () => void }) {
             <T w={2} color={c.accent}>
               XRPL {networkName}
             </T>
-            {info(initialRealm === 'Mainnet' ? 'walletRestore' : 'local')}
-            <BackupFields busy={busy} words={words} change={backup} t={t} />
-            <Button
-              label={t('next')}
-              icon="go"
-              disabled={busy || !readyWords(words)}
-              onPress={() => setup(true)}
-            />
+            <RestoreWallet t={t} busy={busy} restore={setup} />
           </>
         )
       case 'preview':
         return (
           <>
             {title('profile')}
-            {info('identityHint')}
+            {pending && (
+              <T color={c.accent} w={2}>
+                XRPL {networkName} ·{' '}
+                {t(
+                  pending.recovery === 'funds'
+                    ? 'fundsOnly'
+                    : pending.recovery === 'split'
+                      ? 'fullWallet'
+                      : 'legacyWallet'
+                )}
+              </T>
+            )}
+            {info(pending?.recovery === 'funds' ? 'checkFundsAddress' : 'identityHint')}
             {pending && values(pending)}
             <Button label={t('next')} icon="go" onPress={() => go('pin')} />
           </>
@@ -1927,6 +1945,9 @@ function Client({ restart }: { restart: () => void }) {
               <T size={14} select>
                 {target.account}
               </T>
+              <T size={14} color={c.muted}>
+                {t(target.recovery === 'split' ? 'splitHint' : 'legacyHint')}
+              </T>
             </View>
             <View style={{ gap: 14, borderRadius: 20, padding: 16, backgroundColor: c.surface }}>
               <View style={row}>
@@ -2155,6 +2176,7 @@ function Client({ restart }: { restart: () => void }) {
                 'chats',
                 <>
                   {!profile.mainnet &&
+                    profile.recovery !== 'funds' &&
                     preference(
                       'quick',
                       !!profile.quickSend,
@@ -2271,7 +2293,18 @@ function Client({ restart }: { restart: () => void }) {
         return (
           <>
             {title('profile')}
-            {profile && (
+            {profile?.account && (
+              <T color={c.accent} w={1}>
+                {t(
+                  profile.recovery === 'split'
+                    ? 'fullWallet'
+                    : profile.recovery === 'funds'
+                      ? 'fundsOnly'
+                      : 'legacyWallet'
+                )}
+              </T>
+            )}
+            {profile && profile.recovery !== 'funds' && (
               <Touch
                 label={t('editIdentity')}
                 style={{ ...row, paddingVertical: 8 }}
@@ -2307,7 +2340,7 @@ function Client({ restart }: { restart: () => void }) {
                 onPress={() => go('payments')}
               />
             ) : null}
-            {profile && profile.account && (
+            {profile && profile.account && profile.recovery !== 'funds' && (
               <PublicPanel
                 key={walletId(profile)}
                 p={profile}
@@ -2489,6 +2522,29 @@ function Client({ restart }: { restart: () => void }) {
             <>
               <T w={2}>{t('emptyWallets')}</T>
               <Button label={t('wallets')} onPress={() => go('wallets')} />
+            </>
+          )
+        if (profile?.recovery === 'funds')
+          return (
+            <>
+              {title('fundsOnly')}
+              {info('fundsActive')}
+              <ContactCode p={profile} t={t} />
+              <Button
+                icon="network"
+                label={t(profile.paymentJob ? 'payCheck' : 'payTitle')}
+                onPress={() => go('payments')}
+              />
+              <Button
+                alt
+                icon="lock"
+                label={t('enable')}
+                onPress={() => {
+                  chooseChat({})
+                  fail(undefined)
+                  go('chat')
+                }}
+              />
             </>
           )
         if (profile?.mainnet && tab === 'groups')
@@ -2794,7 +2850,7 @@ function Client({ restart }: { restart: () => void }) {
                         </Touch>
                       </Rise>
                     )}
-                    {page === 'home' && !!profile?.account && (
+                    {page === 'home' && !!profile?.account && profile.recovery !== 'funds' && (
                       <Tabs
                         groupActivity={offers.length + groupUnread}
                         unread={directUnread}

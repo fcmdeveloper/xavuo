@@ -384,15 +384,45 @@ export function Chat({
       <ScrollView contentContainerStyle={sheet} keyboardShouldPersistTaps="handled">
         {close}
         {label('enable')}
-        {hint('old')}
-        {hint('local')}
+        {hint(p.recovery === 'funds' ? 'fundsActive' : 'old')}
         <BackupFields busy={busy} words={words} change={change} t={t} />
         <Button
           label={t('enable')}
           disabled={busy || !readyWords(words)}
           onPress={() =>
-            run(async (_, save, current) => {
-              await save(await activate(current, words))
+            run(async (active, save, current) => {
+              const full = await activate(current, words)
+              if (!active()) return
+              if (current.recovery === 'funds') {
+                showDialog(t('fingerprint'), full.pin + '\n\n' + t('chatMatch'), [
+                  { text: t('cancel'), style: 'cancel' },
+                  {
+                    text: t('enable'),
+                    onPress: () => {
+                      if (active())
+                        void run(async (_, commit, latest) => {
+                          if (
+                            latest.account !== full.account ||
+                            latest.recovery !== 'funds' ||
+                            latest.fundsKey !== full.keys?.transport ||
+                            latest.mainnet !== full.mainnet
+                          )
+                            throw Error()
+                          await commit({
+                            ...latest,
+                            recovery: 'split',
+                            keys: full.keys,
+                            pin: full.pin,
+                            fundsKey: undefined,
+                          })
+                          change(blank)
+                        }, 'invalid')
+                    },
+                  },
+                ])
+                return
+              }
+              await save(full)
               change(blank)
             }, 'invalid')
           }
@@ -488,9 +518,17 @@ export function Chat({
                   setProgress(0)
                   say(undefined)
                   try {
-                    const check = await reconstruct(words, current.pin, peer, active, (n) => {
-                      if (active()) setProgress(n)
-                    })
+                    const check = await reconstruct(
+                      words,
+                      current.pin,
+                      peer,
+                      active,
+                      (n) => {
+                        if (active()) setProgress(n)
+                      },
+                      undefined,
+                      current.recovery === 'split' ? 'split' : 'legacy'
+                    )
                     const hashes = new Set(check.letters.map((x) => x.hash))
                     const missing = contactMessages(current, address).filter(
                       (x) => !hashes.has(x.hash)

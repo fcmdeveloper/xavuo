@@ -40,8 +40,13 @@ export function mine(p: Profile): Card {
 }
 
 export async function activate(p: Profile, words: Words) {
-  const restored = await identify(words, !!p.mainnet)
-  if (p.keys || p.account !== restored.account || p.pin !== restored.pin) throw Error()
+  const restored = await identify(words, !!p.mainnet, p.recovery ? 'split' : 'legacy')
+  if (p.keys || p.account !== restored.account) throw Error()
+  if (p.recovery === 'funds') {
+    if (!p.fundsKey || p.fundsKey !== restored.keys?.transport || p.pin) throw Error('Wallet mismatch')
+    return { ...p, pin: restored.pin, recovery: 'split' as const, keys: restored.keys, fundsKey: undefined }
+  }
+  if (p.pin !== restored.pin) throw Error()
   return { ...p, keys: restored.keys }
 }
 

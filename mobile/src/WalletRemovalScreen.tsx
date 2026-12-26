@@ -124,7 +124,7 @@ export function WalletRemovalScreen({ target, last, t, busy, bio, backup, cancel
         </T>
         {pending ? (
           <T color={warning}>{t('removePending')}</T>
-        ) : target.keys ? (
+        ) : target.keys || target.fundsKey ? (
           <Button alt icon="shield" disabled={busy} label={t('removeOneCopy')} onPress={backup} />
         ) : (
           <T>{t('moveMissing')}</T>
