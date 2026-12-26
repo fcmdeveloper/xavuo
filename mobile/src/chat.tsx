@@ -530,6 +530,10 @@ export function Chat({
           )}
         </Rise>
         <View style={panel}>
+          <View style={row}>
+            <Icon name="lock" size={18} color={c.accent} />
+            <T size={14} w={2} style={{ flex: 1 }} color={c.accent}>{t('contactPrivacy')}</T>
+          </View>
           {hint('recipientChat')}
           <T w={2}>{contact.name}</T>
           <T size={14} select>

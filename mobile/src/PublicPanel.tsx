@@ -4,12 +4,13 @@ import type { Tr } from './workspace'
 import type { Profile } from './core'
 import { Touch, Colors, Icon } from './motion'
 import { Button, T, row } from './ui'
-import { toneColor } from './dialog'
+import { DialogContext, toneColor } from './dialog'
 import { Artwork, NFTChoice } from './NFTChoice'
 import { network, type Active, type Save, publishIdentity } from './transport'
 import { realm, privateMode, walletId, requireWallet } from './realms'
 import { cleared, readPublic, publicStatus, type PublicIdentity, type Changes } from './publicProfile'
 import type { Key } from './i18n'
+import { visibility, toggleField } from './profileVisibility'
 import { conversations } from './social'
 
 // Only visible, verified contacts. Keep reads bounded and scoped to the current wallet.
@@ -183,6 +184,8 @@ function Selection({
   publish: (input: Changes) => void
 }) {
   const c = useContext(Colors)
+  const dialog = useContext(DialogContext)
+  const warning = toneColor(c, 'warning')
   const [pin, pick] = useState<string>(),
     [remove, clear] = useState(false)
   const [name, setName] = useState(current.fields?.name ?? ''),
@@ -193,20 +196,23 @@ function Selection({
   const next = remove ? cleared : pin?.slice(1)
   const locator = next !== current.locator ? next : undefined
   const waiting = !!(p.trustJob || p.vaultJob || p.pending || p.groupQueue?.length)
-  function field(label: Key, text: string, local: string | undefined, set: (s: string) => void) {
+  function field(label: 'displayName' | 'publicBio', text: string, local: string | undefined, set: (s: string) => void) {
+    const previous = (label === 'displayName' ? current.fields?.name : current.fields?.bio) ?? ''
+    const state = visibility(previous, text, current.partial)
     return (
       <View style={{ gap: 4 }}>
         <View style={row}>
           <View style={{ flex: 1, gap: 4 }}>
             <T w={2}>{t(label)}</T>
-            <T color={text ? c.accent : c.muted}>{text || local || t('publicEdit')}</T>
+            <T>{text || previous || local || t('publicEdit')}</T>
+            <T size={13} color={text || previous ? warning : c.muted}>{t(state)}</T>
           </View>
           <Switch
-            accessibilityLabel={t(label)}
+            accessibilityLabel={t(label) + ' · ' + t(state)}
             value={!!text}
-            disabled={busy || (!text && !local)}
-            trackColor={{ true: c.accent }}
-            onValueChange={(v) => set(v && local ? local : '')}
+            disabled={busy || (!text && !local && !previous)}
+            trackColor={{ true: warning }}
+            onValueChange={(v) => set(toggleField(v, previous, local))}
           />
         </View>
         {!!text && !!local && text !== local && (
@@ -221,13 +227,21 @@ function Selection({
   }
   return (
     <>
-      <T size={14} color={c.muted}>
-        {t('publicHelp')}
-      </T>
+      <View style={row}>
+        <Icon name="warning" size={18} color={warning} />
+        <T size={14} w={2} style={{ flex: 1 }} color={warning}>{t('publicHelp')}</T>
+        <Touch
+          label={t('privacyInfo')}
+          onPress={() => dialog(t('privacyInfo'), t('privacyDetails'), [], 'info')}
+        >
+          <Icon name="info" color={c.accent} />
+        </Touch>
+      </View>
       {current.partial && <T color={toneColor(c, 'warning')}>{t('publicPartial')}</T>}
       {field('displayName', name, p.persona?.name, setName)}
       {field('publicBio', bio, p.persona?.bio, setBio)}
       <T w={2}>{t('publicPin')}</T>
+      <T size={13} color={pinned || pin ? warning : c.muted}>{t('pinPrivacy')}</T>
       {pinned && (
         <>
           {!current.token && <T color={toneColor(c, 'warning')}>{t('publicUnknown')}</T>}
@@ -243,7 +257,7 @@ function Selection({
           >
             <T color={toneColor(c, 'danger')}>{t(remove ? 'cancel' : 'publicRemove')}</T>
           </Touch>
-          {remove && <T>{t('publicRemove')}</T>}
+          {remove && <T color={warning}>{t('fieldWillRemove')}</T>}
         </>
       )}
       <NFTChoice

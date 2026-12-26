@@ -186,9 +186,13 @@ function Client() {
         const { fields, locator } = s.change
         const message = [
           'XRPL ' + realm(profile) + ' · AccountSet',
+          t('publicWarning'),
           s.account,
           ...(fields
-            ? [t('displayName') + ' · ' + (fields.name || '—'), t('publicBio') + ' · ' + (fields.bio || '—')]
+            ? [
+                t('displayName') + ' · ' + (fields.name || t('fieldOmitted')),
+                t('publicBio') + ' · ' + (fields.bio || t('fieldOmitted')),
+              ]
             : []),
           ...(locator
             ? [
@@ -197,7 +201,6 @@ function Client() {
               ]
             : []),
           t('txFee') + ' · ' + s.fee + ' drops · ' + xrp(BigInt(s.fee)),
-          t('publicWarning'),
         ].join('\n\n')
         showDialog(
           t(profile.mainnet ? 'mainConfirm' : 'publicTitle'),

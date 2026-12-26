@@ -1,4 +1,5 @@
 import { Artwork, NFTChoice, VerifiedAvatar } from './NFTChoice'
+import { DialogContext } from './dialog'
 import { shades, dark, light } from './avatars'
 import { themes } from './brand'
 import React, { useContext, useEffect, useRef, useState } from 'react'
@@ -212,6 +213,7 @@ export function ProfileEditor({
 }) {
   const c = useContext(Colors),
     reduced = useContext(Reduced)
+  const dialog = useContext(DialogContext)
   const [name, setName] = useState(p.persona?.name ?? ''),
     [bio, setBio] = useState(p.persona?.bio ?? ''),
     [avatar, pick] = useState(p.persona?.avatar ?? 0)
@@ -300,6 +302,21 @@ export function ProfileEditor({
           busy={busy}
         />
         <NFTChoice account={p.account} value={nft} t={t} onPick={selectNFT} busy={busy} />
+      </View>
+      <View style={{ backgroundColor: c.surface, borderRadius: 16, paddingHorizontal: 14, paddingVertical: 8 }}>
+        <View style={row}>
+          <Icon name="lock" color={c.accent} size={18} />
+          <View style={{ flex: 1, gap: 3 }}>
+            <T w={2} color={c.accent} size={15}>{t('localPrivacy')}</T>
+            <T size={13} color={c.muted}>{t('localPrivacyHint')}</T>
+          </View>
+          <Touch
+            label={t('privacyInfo')}
+            onPress={() => dialog(t('privacyInfo'), t('privacyDetails'), [], 'info')}
+          >
+            <Icon name="info" color={c.accent} />
+          </Touch>
+        </View>
       </View>
       <Input
         accessibilityLabel={t('displayName')}

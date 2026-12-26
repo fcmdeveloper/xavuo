@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { visibility, toggleField } from '../src/profileVisibility.ts'
+import { strings } from '../src/i18n.ts'
 import { randomBytes } from 'node:crypto'
 import { decode } from 'ripple-binary-codec'
 import { decodeAccountID } from 'ripple-address-codec'
@@ -297,4 +299,20 @@ test('older public text resumes at a ledger boundary without reusing node marker
   assert.equal(first.partial, true)
   const older = await readPublic(read, 30, other, 'Testnet', first)
   assert.deepEqual(older.fields, { name: 'Sur', bio: 'Lago' })
+})
+
+test('profile visibility distinguishes pending edits, history and incomplete reads', () => {
+  assert.equal(visibility('', ''), 'fieldOffline')
+  assert.equal(visibility('', '', true), 'fieldUnverified')
+  assert.equal(visibility('', 'A'), 'fieldWillPublish')
+  assert.equal(visibility('A', 'B'), 'fieldWillPublish')
+  assert.equal(visibility('A', 'A'), 'fieldPublished')
+  assert.equal(visibility('A', ''), 'fieldWillRemove')
+  assert.equal(toggleField(false, 'A', 'private'), '')
+  assert.equal(toggleField(true, 'A', 'private'), 'A')
+  assert.equal(toggleField(true, 'A'), 'A')
+  assert.equal(toggleField(true, '', 'chosen'), 'chosen')
+  assert.match(strings.publicWarning[1], /sin cifrar/i)
+  assert.match(strings.publicWarning[1], /historial/i)
+  assert.match(strings.contactPrivacy[1], /extremo a extremo/)
 })
