@@ -17,4 +17,5 @@ RCT_EXTERN_METHOD(badge:(nonnull NSNumber *)count label:(NSString *)label announ
 RCT_EXTERN_METHOD(watchActivity:(NSString *)address high:(nonnull NSNumber *)high count:(nonnull NSNumber *)count sound:(BOOL)sound label:(NSString *)label resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
 RCT_EXTERN_METHOD(demoAlert:(NSString *)label count:(nonnull NSNumber *)count sound:(BOOL)sound resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
 RCT_EXTERN_METHOD(alertTone)
+RCT_EXTERN_METHOD(mlsCheck:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
 @end

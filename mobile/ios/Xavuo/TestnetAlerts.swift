@@ -218,7 +218,8 @@ final class TestnetAlerts: NSObject, UNUserNotificationCenterDelegate {
               let from = tx["Account"] as? String, from != watch.address,
               let memos = tx["Memos"] as? [Object], memos.count == 1, let memo = memos[0]["Memo"] as? Object,
               let hex = memo["MemoData"] as? String, (616...2038).contains(hex.utf8.count),
-              hex.hasPrefix("01"), hex.dropFirst(34).hasPrefix("0001"), hex.dropFirst(102).hasPrefix("58563033")
+              hex.hasPrefix("01"), hex.dropFirst(34).hasPrefix("0001"), hex.dropFirst(102).hasPrefix("58563033") ||
+                (hex.utf8.count == 1894 && hex.dropFirst(102).hasPrefix("58563034"))
               else { continue }
         seen.insert(hash)
         newest = max(newest, index)

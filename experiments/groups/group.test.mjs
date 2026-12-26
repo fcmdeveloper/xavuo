@@ -85,3 +85,53 @@ test('a complete, reordered two-Memo Welcome joins the group, missing or corrupt
   for (const state of [b, c])
     assert.equal((await read(context, state, msg.data)).text, 'After fragmented welcome')
 })
+
+test('the on-device diagnostic verifies two epochs, removal and concurrent commits', async () => {
+  const { rotationCheck } = await import('./rotation.mjs')
+  assert.equal(await rotationCheck(), 'mls-ok')
+})
+
+test(
+  'packaged mobile diagnostic executes offline and fails closed without WebCrypto',
+  { timeout: 20000 },
+  async () => {
+    const { runInNewContext } = await import('node:vm')
+    const { readFileSync } = await import('node:fs')
+    const { createHash, webcrypto } = await import('node:crypto')
+    await import('./build.mjs')
+    const html = readFileSync(new URL('../../mobile/mls/dist/MLSCheck.html', import.meta.url), 'utf8')
+    const code = html.match(/<script>([\s\S]+)<\/script>/)[1]
+    const digest = createHash('sha256').update(code).digest('base64')
+    assert.ok(
+      html.includes(
+        "default-src 'none'; base-uri 'none'; form-action 'none'; connect-src 'none'; script-src 'sha256-" +
+          digest +
+          "'"
+      )
+    )
+    function run(crypto) {
+      return new Promise((resolve) => {
+        const document = {
+          set title(status) {
+            resolve(status)
+          },
+        }
+        runInNewContext(code, {
+          document,
+          crypto,
+          TextEncoder,
+          TextDecoder,
+          Uint8Array,
+          ArrayBuffer,
+          DataView,
+          Uint32Array,
+          atob,
+          btoa,
+          structuredClone,
+        })
+      })
+    }
+    assert.equal(await run(undefined), 'mls-unavailable')
+    assert.equal(await run(webcrypto), 'mls-ok')
+  }
+)

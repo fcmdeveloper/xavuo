@@ -79,10 +79,16 @@ export const alertTone = () => native.alertTone()
 export const badge = (count: number, label: string, announce = false) => native.badge(count, label, announce)
 export const demoAlert = (label: string, count: number, sound: boolean) =>
   native.demoAlert(label, count, sound)
-export const watchActivity = (p: Profile | undefined, label: string) => {
+export const watchActivity = (p: Profile | undefined, label: string, invitations = 0) => {
   if (!p?.alerts?.badge || !p.alerts.background || !p.coverage?.high)
     return native.watchActivity('', 0, 0, false, '')
-  return native.watchActivity(p.account, p.coverage.high, p.unread?.length ?? 0, !!p.alerts.sound, label)
+  return native.watchActivity(
+    p.account,
+    p.coverage.high,
+    (p.unread?.length ?? 0) + invitations,
+    !!p.alerts.sound,
+    label
+  )
 }
 export async function requestBadge() {
   if (

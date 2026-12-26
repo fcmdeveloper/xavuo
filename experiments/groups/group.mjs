@@ -1,5 +1,8 @@
 // Isolated Testnet experiment. This module never opens a network connection.
-import { randomBytes } from 'node:crypto'
+const randomBytes = (n) => globalThis.crypto.getRandomValues(new Uint8Array(n))
+const utf8 = new TextEncoder()
+const contains = (data, query) =>
+  data.some((v, i) => v === query[0] && query.every((b, j) => data[i + j] === b))
 import {
   createGroup,
   createCommit,
@@ -30,7 +33,9 @@ import {
 export const encodeMessage = (m) => encode(mlsMessageEncoder, m)
 export function parse(bytes) {
   const msg = decode(mlsMessageDecoder, bytes, 8192)
-  if (!msg || !Buffer.from(encodeMessage(msg)).equals(bytes)) throw Error('Invalid MLS frame')
+  const canonical = msg && encodeMessage(msg)
+  if (!canonical || canonical.length !== bytes.length || !canonical.every((b, i) => bytes[i] === b))
+    throw Error('Invalid MLS frame')
   return msg
 }
 export function snapshot(state) {
@@ -47,7 +52,7 @@ export async function participant(context) {
     cipherSuite: context.cipherSuite,
   })
 }
-const fingerprint = (key) => Buffer.from(key).toString('hex')
+const fingerprint = (key) => Array.from(key, (x) => x.toString(16).padStart(2, '0')).join('')
 export async function setup(deliverWelcome = (bytes) => bytes) {
   const approved = new Map()
   const context = {
@@ -159,10 +164,10 @@ export async function applyRemoval(context, state, raw, expected = 2) {
 }
 export async function post(context, state, text) {
   if (state.privatePath.leafIndex !== 0) throw Error('Owner announcements only')
-  const message = Buffer.from(JSON.stringify(['announcements', text]))
+  const message = utf8.encode(JSON.stringify(['announcements', text]))
   const sent = await createApplicationMessage({ context, state, message })
   const data = encodeMessage(sent.message)
-  if (data.length > 1019 || Buffer.from(data).includes(Buffer.from(text))) throw Error('Memo')
+  if (data.length > 1019 || contains(data, utf8.encode(text))) throw Error('Memo')
   return { state: sent.newState, data }
 }
 export async function read(context, state, data) {
@@ -171,7 +176,7 @@ export async function read(context, state, data) {
   const received = await processMessage({ context, state, message, callback: () => 'reject' })
   if (received.kind !== 'applicationMessage' || received.senderLeafIndex !== 0)
     throw Error('Not an owner publication')
-  const [channel, text] = JSON.parse(Buffer.from(received.message).toString('utf8'))
+  const [channel, text] = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(received.message))
   if (channel !== 'announcements' || typeof text !== 'string') throw Error('Wrong channel')
   return { state: received.newState, text }
 }

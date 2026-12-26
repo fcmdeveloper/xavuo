@@ -209,7 +209,9 @@ private class ActivityProbe(val app: Context, val follow: Boolean, val done: () 
                   meta.optString("TransactionResult")!="tesSUCCESS" || meta.optString("delivered_amount")!="1" ||
                   tx.optString("TransactionType")!="Payment" || tx.optString("Destination")!=address ||
                   tx.optString("Account")==address || memos.length()!=1 || memo.length !in 616..2038 ||
-                  !memo.startsWith("01") || !memo.startsWith("0001",34) || !memo.startsWith("58563033",102)) continue
+                  !memo.startsWith("01") || !memo.startsWith("0001",34) ||
+                  !(memo.startsWith("58563033",102) ||
+                    (memo.length==1894 && memo.startsWith("58563034",102)))) continue
                 seen.add(hash)
                 newest=maxOf(newest,index)
               }

@@ -3,6 +3,7 @@ import CommonCrypto
 import Security
 import React
 import UIKit
+import WebKit
 import AVFoundation
 import LocalAuthentication
 import UserNotifications
@@ -10,6 +11,32 @@ import UserNotifications
 @objc(XavuoDevice)
 final class XavuoDevice: NSObject {
   @objc static func requiresMainQueueSetup() -> Bool { false }
+  private var lab: WKWebView?
+  // Fixed bundled diagnostic only. No credentials, parameters, remote navigation or JS bridge.
+  @objc func mlsCheck(_ resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
+    DispatchQueue.main.async {
+      guard self.lab == nil, let url = Bundle.main.url(forResource: "MLSCheck", withExtension: "html"),
+            UIApplication.shared.applicationState == .active else { resolve(false); return }
+      let configuration = WKWebViewConfiguration()
+      configuration.websiteDataStore = .nonPersistent()
+      let view = WKWebView(frame: .zero, configuration: configuration)
+      self.lab = view
+      let deadline = ProcessInfo.processInfo.systemUptime + 20
+      func poll() {
+        let status = view.title ?? ""
+        if status == "mls-ok" || status == "mls-failed" || status == "mls-unavailable" ||
+           ProcessInfo.processInfo.systemUptime > deadline || UIApplication.shared.applicationState != .active {
+          view.stopLoading()
+          self.lab = nil
+          resolve(status == "mls-ok")
+          return
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { poll() }
+      }
+      view.loadFileURL(url, allowingReadAccessTo: url)
+      poll()
+    }
+  }
   @objc func scan(_ resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
     AVCaptureDevice.requestAccess(for: .video) { granted in
       DispatchQueue.main.async {

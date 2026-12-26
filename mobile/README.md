@@ -21,7 +21,7 @@ La pantalla de bienvenida presenta el símbolo aprobado, la marca y el acceso pa
 - Con la biometría activa, la app solicita la huella o Face ID al entrar y al regresar del segundo plano. Cancelar permite usar el PIN o reintentar manualmente. La acción **Bloquear ahora** y el bloqueo por tiempo mantienen la app bloqueada hasta una acción del usuario. El símbolo permanece quieto durante la autenticación. La animación de éxito espera a que la app vuelva a estar visible y respeta la reducción de movimiento.
 - **Sonido de mensajes**, **Notificaciones e icono** y **Avisos en segundo plano** se activan por separado en Ajustes. El último también activa las notificaciones. Para comprobar el permiso del sistema sin enviar nada, toca **Probar avisos** y sal a la pantalla inicial del teléfono. Tras siete segundos busca un aviso de prueba y el indicador del icono. Desbloquea XAVUO para quitar la prueba. En Android el proceso debe seguir vivo para la demostración y el [lanzador puede mostrar un punto](https://developer.android.com/develop/ui/views/notifications/badges). El botón de ajustes del sistema permite revisar permisos.
 - El control opcional de segundo plano permite guardar fuera del perfil cifrado la dirección pública de Testnet, el último ledger consultado, el recuento, un texto genérico y la preferencia de sonido. El nodo podrá ver la IP y la cuenta. Al desactivarlo se elimina la configuración local de consulta. La consulta no carga claves de sesión ni envía transacciones.
-- [iOS](https://developer.apple.com/documentation/backgroundtasks/choosing-background-strategies-for-your-app) y [Android](https://developer.android.com/reference/android/app/job/JobScheduler) deciden cuándo conceder tiempo de ejecución. La consulta abre un WebSocket breve hacia un nodo de Testnet, comprueba la red y examina hasta 50 transacciones recientes. Busca operaciones validadas con el formato XV03 sin descifrar mensajes. El recuento es provisional y puede incluir desconocidos, contactos bloqueados o datos que se descarten después. El aviso es genérico. Solo la sincronización desbloqueada autentica el contenido y actualiza el recuento definitivo. Puede haber retrasos u omisiones, especialmente si el sistema restringe la batería o se fuerza el cierre. La prueba local de siete segundos comprueba la presentación de notificaciones, no la ejecución de estas consultas.
+- [iOS](https://developer.apple.com/documentation/backgroundtasks/choosing-background-strategies-for-your-app) y [Android](https://developer.android.com/reference/android/app/job/JobScheduler) deciden cuándo conceder tiempo de ejecución. La consulta abre un WebSocket breve hacia un nodo de Testnet, comprueba la red y examina hasta 50 transacciones recientes. Busca operaciones validadas con el formato XV03 o con el formato XV04 de 947 bytes sin descifrar mensajes. El segundo formato también incluye solicitudes de contacto, cambios de perfil, ediciones y otros eventos de grupo. El recuento es provisional y puede incluir desconocidos, contactos bloqueados o datos que se descarten después. El aviso es genérico. Solo la sincronización desbloqueada autentica el contenido y actualiza el recuento definitivo. Puede haber retrasos u omisiones, especialmente si el sistema restringe la batería o se fuerza el cierre. La prueba local de siete segundos comprueba la presentación de notificaciones, no la ejecución de estas consultas.
 - **Mi identidad** solicita por WebSocket el saldo y la [reserva estimada](https://xrpl.org/docs/concepts/accounts/reserves) de la cuenta en un mismo ledger validado. El disponible descuenta la reserva estimada antes de la próxima comisión. La sección de uso suma los envíos de transporte de 1 drop del historial local, incluidos eventos y publicaciones, con las comisiones conocidas. Los respaldos AccountSet y las operaciones ajenas a ese historial quedan fuera. Volver a consultar el historial permite completar comisiones antiguas si el nodo conserva esas transacciones.
 
 ### Al salir de la app
@@ -46,11 +46,19 @@ Con **Mensajes** abierto en el teléfono receptor, sonó el aviso y apareció un
 2. Revisa el destinatario y el rol antes de confirmar una invitación. El invitado puede aceptarla o rechazarla. El propietario y los administradores pueden publicar en ambos tipos de canal, los miembros en debates y los lectores solo consultan. Un miembro puede salir. El propietario puede retirar el acceso. Para volver hace falta otra invitación.
 3. En esta versión cada publicación móvil se entrega por una ruta cifrada entre propietario y un contacto seleccionado. Comprueba siempre quién recibirá el contenido. La concesión o actualización debe validarse para cada contacto. Las acciones se reconstruyen en orden de ledger y posición de transacción. Los cambios sin autorización o sin antecedente válido no se aplican. Los datos locales sin publicar solo existen en ese equipo.
 
+### Canales e invitaciones
+
+Un grupo privado comienza con General. Una comunidad incluye también Anuncios. Para crear un canal, escribe su nombre y elige el **Tipo de canal**. Los botones Debate y Anuncios de ese formulario configuran el canal nuevo. La lista superior muestra los canales existentes. El propietario comparte los cambios con cada participante en **Personas y roles → Actualizar acceso**.
+
+Una invitación de un contacto verificado muestra un indicador en **Grupos** y un acceso directo desde las otras pestañas. Se cuenta una vez por invitación mientras esté pendiente. Al validar la aceptación, el rechazo o la cancelación se retira del contador. Con los avisos activados el icono combina las invitaciones pendientes y los mensajes directos sin leer. Al sincronizar en primer plano se respeta la preferencia de sonido. El aviso del sistema omite nombres y contenidos.
+
 ### Laboratorio de claves grupales
 
 La prueba independiente en Node usa [MLS, RFC 9420](https://www.rfc-editor.org/rfc/rfc9420.html) con [ts-mls](https://github.com/LukaJCB/ts-mls) 2.0.1, sin auditoría. Desde la raíz ejecuta `npm --prefix experiments/groups ci --ignore-scripts` y `npm --prefix experiments/groups test`. Las pruebas son locales y requieren también las dependencias de la raíz.
 
-En un ensayo acotado de XRPL Testnet, los ledgers 811450 y 811453 validaron dos anuncios sintéticos MLS de 334 bytes por Memo. Cada operación usó 1 drop de transporte y 10 de comisión. Dos lectores pudieron abrir el primer anuncio recuperado del buzón. Después de retirar a uno y rotar las claves, solo el lector que permaneció pudo abrir el segundo. El alta y el cambio de época se procesaron en memoria. La bienvenida de tres participantes superó el límite de un Memo. Se ensayó su fragmentación local. Queda pendiente integrar MLS en ambos clientes con almacenamiento de estado por época, distribución de cambios, recuperación y difusión al grupo completo.
+En **Grupos → Probar rotación de claves**, cada teléfono ejecuta una prueba autónoma con tres identidades efímeras. Comprueba la lectura inicial, el rechazo de repeticiones, la exclusión de un participante, la restauración del estado de otro y el rechazo de cambios de época incompatibles. El documento local se empaqueta durante la compilación y requiere WebCrypto compatible. No recibe claves del perfil ni ejecuta transacciones. El resultado se limita a ese teléfono. Las publicaciones de la aplicación siguen usando cifrado por destinatario.
+
+En un ensayo acotado de XRPL Testnet, los ledgers 811450 y 811453 validaron dos anuncios sintéticos MLS de 334 bytes por Memo. Cada operación usó 1 drop de transporte y 10 de comisión. Dos lectores pudieron abrir el primer anuncio recuperado del buzón. Después de retirar a uno y rotar las claves, solo el lector que permaneció pudo abrir el segundo. El alta y el cambio de época se procesaron en memoria. La bienvenida de tres participantes superó el límite de un Memo. Se ensayó su fragmentación local. Queda pendiente integrar MLS en las conversaciones de ambos clientes con almacenamiento de estado por época, distribución de cambios, recuperación y difusión al grupo completo.
 
 ## Notas y bóvedas privadas en Testnet
 
@@ -235,13 +243,15 @@ En la raíz del repositorio, con Node 22.23.4 y npm 10.9.9, ejecuta lo siguiente
 
 ```sh
 npm ci
+npm --prefix experiments/groups ci --ignore-scripts
+npm --prefix experiments/groups run build
 cd mobile
 npm ci
 npm run typecheck
 npm test
 ```
 
-El módulo móvil utiliza los adaptadores de `../experiments/native`. Conserva la estructura del repositorio. Para Metro en desarrollo, usa `npm start` en otra terminal. En las compilaciones Release se integra el bundle local.
+El paso de compilación de `experiments/groups` genera `mobile/mls/dist/MLSCheck.html` para ambos sistemas. Repítelo al cambiar el laboratorio. El módulo móvil utiliza los adaptadores de `../experiments/native`. Conserva la estructura del repositorio. Para Metro en desarrollo, usa `npm start` en otra terminal. En las compilaciones Release se integra el bundle local.
 
 ### iOS
 

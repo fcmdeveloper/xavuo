@@ -21,6 +21,7 @@ import { Button, T, Input, PinDots, Mark, center, row, spread, useNetwork } from
 import { generate, identify, type Profile, type Session, type Words } from './src/core'
 import { unlockGate } from './src/autoUnlock'
 import { Balance } from './src/balance'
+import { incomingInvitations } from './src/groups'
 import { markRead } from './src/unread'
 import {
   hasBio,
@@ -118,28 +119,43 @@ function Client() {
     viewChat(address)
   }, [])
   const unread = profile?.unread?.length ?? 0
-  const previous = useRef<{ account: string; count: number } | undefined>(undefined)
+  const offers = React.useMemo(
+    () => (profile ? incomingInvitations(profile) : []),
+    [profile?.account, profile?.letters, profile?.peers, profile?.blocked]
+  )
+  // A ledger refresh may replace the entire letter array without changing any invitation.
+  const offerIds = offers.join(',')
+  const previous = useRef<{ account: string; count: number; offers: string[] } | undefined>(undefined)
   const [refreshProblem, setRefreshProblem] = useState(false)
   useEffect(() => {
     if (!profile) {
       previous.current = undefined
       return
     }
+    const last = previous.current
     const announce =
-      previous.current?.account === profile.account &&
-      unread > previous.current.count &&
+      last?.account === profile.account &&
+      (unread > last.count || offers.some((hash) => !last.offers.includes(hash))) &&
       AppState.currentState === 'active'
     if (announce) {
       if (profile.alerts?.sound) alertTone()
       if (haptic) tap(true)
     }
-    previous.current = { account: profile.account, count: unread }
-    if (profile.alerts?.badge) badge(unread, t('unread') + ' · ' + unread, announce)
-  }, [unread, profile?.account, profile?.alerts?.badge, language])
+    previous.current = { account: profile.account, count: unread, offers }
+    if (profile.alerts?.badge) {
+      const label = [
+        unread && t('unread') + ' · ' + unread,
+        offers.length && t('gInvited') + ' · ' + offers.length,
+      ]
+        .filter(Boolean)
+        .join('  ')
+      badge(unread + offers.length, label, announce)
+    }
+  }, [unread, offerIds, profile?.account, profile?.alerts?.badge, language])
   useEffect(() => {
     if (!profile) return
     let alive = true
-    watchActivity(profile, t('activityLabel'))
+    watchActivity(profile, t('activityLabel'), offers.length)
       .then(() => {
         if (alive) setRefreshProblem(!!profile.alerts?.background && !profile.coverage?.high)
       })
@@ -156,6 +172,7 @@ function Client() {
     profile?.alerts?.sound,
     profile?.alerts?.background ? profile?.coverage?.high : 0,
     unread,
+    offers.length,
     language,
   ])
   const writes = useRef(Promise.resolve())
@@ -1278,7 +1295,24 @@ function Client() {
                   </ScreenEntry>
                 </ScrollView>
               )}
-              {page === 'home' && <Tabs unread={unread} tab={tab} set={select} t={t} />}
+              {page === 'home' && tab !== 'groups' && offers.length > 0 && (
+                <Rise>
+                  <Touch
+                    label={t('gInvited') + ' · ' + offers.length}
+                    onPress={() => select('groups')}
+                    style={{ ...row, paddingHorizontal: 22, backgroundColor: c.accent + '18' }}
+                  >
+                    <Icon name="groups" color={c.accent} />
+                    <T w={2} color={c.accent} style={{ flex: 1 }}>
+                      {t('gInvited')} · {offers.length}
+                    </T>
+                    <Icon name="go" color={c.accent} />
+                  </Touch>
+                </Rise>
+              )}
+              {page === 'home' && (
+                <Tabs invitations={offers.length} unread={unread} tab={tab} set={select} t={t} />
+              )}
             </KeyboardAvoidingView>
           </SafeAreaView>
         </Haptics.Provider>

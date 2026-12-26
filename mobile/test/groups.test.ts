@@ -12,6 +12,7 @@ import {
   authorize,
   canPost,
   directory,
+  incomingInvitations,
   grant,
   publication,
   respond,
@@ -150,4 +151,26 @@ test('one owner can grant independent roles to multiple verified contacts withou
   assert.equal(get(b).role, 'member')
   assert.equal(merge(b, [admin.row, accepted.row], 200).letters.length, 2)
   await assert.rejects(transmit(accepted.a, accepted.b, respond(get(accepted.a), 'remove'), 6))
+})
+
+test('only verified incoming offers count once until response or cancellation', async () => {
+  const { inv, ok, s } = await joined()
+  assert.deepEqual(incomingInvitations(inv.a), [])
+  assert.deepEqual(incomingInvitations(inv.b), [inv.q.hash])
+  assert.deepEqual(incomingInvitations(merge(inv.b, [inv.row], 200)), [inv.q.hash])
+  assert.deepEqual(incomingInvitations({ ...inv.b, blocked: [s.owner] }), [])
+  assert.deepEqual(incomingInvitations({ ...inv.b, peers: [] }), [])
+  assert.deepEqual(incomingInvitations(ok.a), [])
+  const decline = await transmit(inv.b, inv.a, respond(get(inv.b), 'decline'), 2)
+  assert.deepEqual(incomingInvitations(decline.a), [])
+  const cancel = await transmit(inv.a, inv.b, respond(get(inv.a), 'remove'), 2)
+  assert.deepEqual(incomingInvitations(cancel.b), [])
+  const next = await transmit(cancel.a, cancel.b, grant(s, 'member', get(cancel.a)), 3)
+  assert.deepEqual(incomingInvitations(next.b), [next.q.hash])
+  const replay = merge({ ...next.b, letters: [] }, [next.row, inv.row, cancel.row, inv.row], 200)
+  assert.deepEqual(incomingInvitations(replay), [next.q.hash])
+  const hex = (inv.row.tx_json.Memos as any)[0].Memo.MemoData
+  assert.equal(hex.slice(102, 110), '58563034')
+  assert.equal(hex.slice(34, 38), '0001')
+  assert.equal(hex.length, 1894)
 })

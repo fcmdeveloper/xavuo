@@ -11,7 +11,19 @@ export const tabs = ['messages', 'groups', 'notes', 'contacts'] as const
 export type Tab = (typeof tabs)[number]
 export type Tr = (key: Key) => string
 
-export function Tabs({ tab, set, t, unread }: { unread: number; tab: Tab; set: (v: Tab) => void; t: Tr }) {
+export function Tabs({
+  tab,
+  set,
+  t,
+  unread,
+  invitations,
+}: {
+  invitations: number
+  unread: number
+  tab: Tab
+  set: (v: Tab) => void
+  t: Tr
+}) {
   const c = useContext(Colors)
   return (
     <View
@@ -25,12 +37,13 @@ export function Tabs({ tab, set, t, unread }: { unread: number; tab: Tab; set: (
       }}
     >
       {tabs.map((k) => {
+        const count = k === 'groups' ? invitations : k === 'messages' ? unread : 0
         const active = tab === k
         const color = active ? c.accent : c.muted
         return (
           <View key={k} style={{ flex: 1 }}>
             <Touch
-              label={k === 'messages' && unread ? t(k) + ' · ' + unread + ' ' + t('unread') : t(k)}
+              label={count ? t(k) + ' · ' + count + ' ' + t(k === 'groups' ? 'gInvited' : 'unread') : t(k)}
               onPress={() => set(k)}
               selected={active}
               style={{ gap: 3 }}
@@ -46,9 +59,9 @@ export function Tabs({ tab, set, t, unread }: { unread: number; tab: Tab; set: (
                 }}
               >
                 <Icon name={k} color={color} />
-                {k === 'messages' && unread > 0 && (
+                {count > 0 && (
                   <View style={{ position: 'absolute', top: -4, right: -7 }}>
-                    <UnreadBadge count={unread} />
+                    <UnreadBadge count={count} />
                   </View>
                 )}
               </Rise>

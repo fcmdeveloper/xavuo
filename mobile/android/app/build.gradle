@@ -33,6 +33,7 @@ android {
     buildToolsVersion rootProject.ext.buildToolsVersion
     compileSdk rootProject.ext.compileSdkVersion
 
+    sourceSets.main.assets.srcDir '../../mls/dist'
     sourceSets.main.java {
         srcDir '../../../experiments/native/android'
         exclude 'Probe.java'

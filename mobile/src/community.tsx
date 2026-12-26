@@ -1,5 +1,5 @@
 import React, { useContext, useState } from 'react'
-import { Alert, View, Keyboard } from 'react-native'
+import { Alert, View, Keyboard, NativeModules } from 'react-native'
 import { Colors, Icon, Touch, Rise } from './motion'
 import { T, Button, Input, row, spread } from './ui'
 import {
@@ -74,6 +74,50 @@ function Options<T extends keyof typeof labels>({
     </View>
   )
 }
+function RotationLab({ t, disabled }: { t: Tr; disabled: boolean }) {
+  const c = useContext(Colors)
+  const [state, change] = useState<'idle' | 'running' | 'passed' | 'failed'>('idle')
+  async function check() {
+    if (state === 'running' || disabled) return
+    change('running')
+    try {
+      change((await NativeModules.XavuoDevice.mlsCheck()) === true ? 'passed' : 'failed')
+    } catch {
+      change('failed')
+    }
+  }
+  return (
+    <View style={{ ...panel, backgroundColor: c.surface }}>
+      <View style={row}>
+        <Icon name="shield" color={c.accent} />
+        <T w={2} style={{ flex: 1 }}>
+          {t('mlsLab')}
+        </T>
+      </View>
+      <T color={c.muted} size={14}>
+        {t('mlsHelp')}
+      </T>
+      <Button
+        label={state === 'running' ? t('wait') : t('mlsCheck')}
+        alt
+        icon="recover"
+        disabled={disabled || state === 'running'}
+        onPress={check}
+      />
+      {(state === 'passed' || state === 'failed') && (
+        <Rise key={state}>
+          <View accessibilityLiveRegion="polite" style={{ gap: 6 }}>
+            <T w={2} color={c.accent}>
+              {t(state === 'passed' ? 'mlsOK' : 'mlsError')}
+            </T>
+            {state === 'passed' && <T size={14}>{t('mlsResult')}</T>}
+          </View>
+        </Rise>
+      )}
+    </View>
+  )
+}
+
 export function SpaceShelf({
   p,
   t,
@@ -155,6 +199,7 @@ export function SpaceShelf({
       <Button alt label={t('gSync')} icon="recover" disabled={busy} onPress={() => refresh()} />
       <Button alt label={t('gHistory')} icon="time" disabled={busy} onPress={() => refresh(true)} />
       {p.coverage?.gap && <T color={c.muted}>{t('gap')}</T>}
+      <RotationLab t={t} disabled={busy} />
       {!!p.groups.length && (
         <>
           <T w={2}>{t('gDrafts')}</T>
@@ -256,7 +301,13 @@ export function Community({
       </>
     )
   const s = spaces.find((x) => sameSpace(x, target))
-  if (!s) return <Button label={t('back')} onPress={exit} />
+  if (!s)
+    return (
+      <>
+        <T color={c.muted}>{t('gNotActive')}</T>
+        <Button label={t('back')} onPress={exit} />
+      </>
+    )
   const owner = s.owner === p.account
   const links = memberships.filter((x) => sameSpace(x.space, s))
   const self = owner ? undefined : links.find((x) => x.member === p.account)
@@ -402,6 +453,7 @@ export function Community({
       {self?.status === 'invited' ? (
         <>
           <T w={2}>{t('gInvited')}</T>
+          <T color={c.accent}>{t(labels[self.role])}</T>
           <T>{s.channels.map((x) => '# ' + x.name).join('   ')}</T>
           {help('gRoleHelp')}
           {help('gLimits')}
@@ -490,6 +542,9 @@ export function Community({
             </Rise>
           ) : (
             <Rise key="channels" style={{ gap: 15 }}>
+              <T w={2} size={18}>
+                {t('gChannels')}
+              </T>
               <View style={{ ...row, flexWrap: 'wrap', gap: 8 }}>
                 {s.channels.map((x) => (
                   <Touch
@@ -553,6 +608,14 @@ export function Community({
                     </View>
                   </>
                 ))}
+              {!owner && !canPost(memberRole, currentChannel.mode) && (
+                <View style={row}>
+                  <Icon name="lock" color={c.muted} size={16} />
+                  <T style={{ flex: 1 }} size={14} color={c.muted}>
+                    {t(memberRole === 'reader' ? 'gReaderOnly' : 'gAnnouncementsOnly')}
+                  </T>
+                </View>
+              )}
               {post && canPost(memberRole, currentChannel.mode) && (
                 <>
                   {field('gMessage', body, compose, 360, true)}
@@ -573,11 +636,14 @@ export function Community({
                   </View>
                 ))}
               {owner && s.channels.length < 6 && (
-                <>
+                <View style={{ ...panel, backgroundColor: c.surface }}>
                   <T size={18} w={2}>
                     {t('gNewChannel')}
                   </T>
                   {field('gChannel', topic, rename, 28)}
+                  <T w={1} color={c.muted}>
+                    {t('gChannelType')}
+                  </T>
                   <Options items={['talk', 'news'] as const} chosen={mode} set={change} t={t} />
                   {help('gShared')}
                   <Button
@@ -589,11 +655,16 @@ export function Community({
                       Keyboard.dismiss()
                       run(async (active, save, current) => {
                         await save(addChannel(current, s, { name: topic.trim(), mode }))
-                        if (active()) rename('')
+                        if (active()) {
+                          select(topic.trim())
+                          choosePerson('')
+                          rename('')
+                          report('gCreatedChannel')
+                        }
                       }, 'gError')
                     }}
                   />
-                </>
+                </View>
               )}
             </Rise>
           )}

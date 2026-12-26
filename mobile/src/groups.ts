@@ -247,6 +247,19 @@ export function directory(p: Profile) {
   }
   return { spaces, memberships, posts }
 }
+// Invitations remain actionable until a validated response or cancellation.
+export function incomingInvitations(p: Profile) {
+  const known = new Set(p.peers?.map((peer) => peer.card.account))
+  return [...replay(p).links.values()]
+    .filter(
+      ({ status, member, space }) =>
+        status === 'invited' &&
+        member === p.account &&
+        known.has(space.owner) &&
+        !p.blocked?.includes(space.owner)
+    )
+    .map((link) => link.grant)
+}
 export function authorize(p: Profile, to: string, e: GroupEvent) {
   spacePayload(e)
   check(!p.blocked?.includes(to) && p.peers?.some((peer) => peer.card.account === to))

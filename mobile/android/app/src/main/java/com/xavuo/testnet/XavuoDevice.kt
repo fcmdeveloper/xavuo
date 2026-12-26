@@ -15,6 +15,8 @@ import android.util.AtomicFile
 import android.util.Base64
 import android.view.HapticFeedbackConstants
 import android.app.Dialog
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import android.view.WindowManager
 import com.google.zxing.BarcodeFormat
 import com.journeyapps.barcodescanner.BarcodeView
@@ -48,6 +50,52 @@ class XavuoDevice(private val app: ReactApplicationContext) : ReactContextBaseJa
       override fun onHostDestroy() { scanner?.dismiss() }
       override fun onHostResume() { TestnetAlerts.resume() }
     })
+  }
+
+  private var lab: WebView? = null
+
+  // Load the packaged document in a secure origin, with all network and file access denied.
+  // No JavaScript interface is installed. Only a fixed completion status is read.
+  @ReactMethod fun mlsCheck(p: Promise) {
+    app.runOnUiQueueThread {
+      if (lab != null || app.currentActivity == null) {
+        p.resolve(false)
+        return@runOnUiQueueThread
+      }
+      val handler = android.os.Handler(android.os.Looper.getMainLooper())
+      val deadline = android.os.SystemClock.elapsedRealtime() + 20000
+      fun finish(ok: Boolean) {
+        lab?.destroy()
+        lab = null
+        p.resolve(ok)
+      }
+      try {
+        val html = app.assets.open("MLSCheck.html").bufferedReader().use { it.readText() }
+        val view = WebView(app)
+        lab = view
+        view.settings.apply {
+          blockNetworkLoads = true
+          allowFileAccess = false
+          allowContentAccess = false
+          domStorageEnabled = false
+          javaScriptEnabled = true
+        }
+        view.webViewClient = object : WebViewClient() {
+          override fun shouldOverrideUrlLoading(view: WebView, request: android.webkit.WebResourceRequest) = true
+        }
+        view.loadDataWithBaseURL("https://appassets.androidplatform.net/", html, "text/html", "utf-8", null)
+        handler.postDelayed(object : Runnable {
+          override fun run() {
+            if (lab !== view) return
+            val status = view.title
+            if (status == "mls-ok" || status == "mls-failed" || status == "mls-unavailable" ||
+              android.os.SystemClock.elapsedRealtime() >= deadline || !TestnetAlerts.visible) {
+              finish(status == "mls-ok")
+            } else handler.postDelayed(this,200)
+          }
+        },200)
+      } catch (_: Exception) { finish(false) }
+    }
   }
 
   @ReactMethod fun scan(p: Promise) {
