@@ -1,3 +1,6 @@
+import { instantPermit, reserveInstant } from './instant.ts'
+import { head, nextText, recipient, type Outgoing } from './outbox.ts'
+import { collapseFragments } from './fragment.ts'
 import {
   type DirectIntent,
   type DirectPayment,
@@ -252,6 +255,35 @@ export async function canResubmitGroup(p: Profile, call: Request, ledger: number
 // Only the automatic reader below can request this narrow exception to the
 // normal per-operation confirmation. Manual receipts use the ordinary path.
 const automaticRead = Symbol('automaticRead')
+const instant = Symbol('instant')
+type SendMode = typeof automaticRead | { kind: typeof instant; id: string; permit: string }
+function checkInstant(p: Profile, peer: Peer, text: string | SocialEvent, mode: Exclude<SendMode, symbol>) {
+  const first = head(p, peer.card.account)
+  if (
+    mode.kind !== instant ||
+    !first ||
+    first.kind !== 'direct' ||
+    first.id !== mode.id ||
+    !mode.permit ||
+    first.permit !== mode.permit ||
+    instantPermit(p)?.id !== mode.permit ||
+    recipient(p, first) !== peer ||
+    (typeof text !== 'string' && text.kind !== 'fragment') ||
+    JSON.stringify(nextText(p, first)) !== JSON.stringify(text)
+  )
+    throw Error('Unauthorized message')
+}
+export async function sendQueued(p: Profile, item: Outgoing, entropy: Entropy, active: Active, save: Save) {
+  const first = head(p, item.scope)
+  if (!first || first.kind !== 'direct' || first.id !== item.id) throw Error('Stale queued text')
+  const text = nextText(p, first)
+  if (!text) throw Error('Already sent')
+  const mode: SendMode | undefined =
+    first.permit && first.permit === instantPermit(p)?.id
+      ? { kind: instant, permit: first.permit, id: first.id }
+      : undefined
+  return send(p, recipient(p, first), text, entropy, active, save, mode)
+}
 export async function prepare(
   p: Profile,
   peer: Peer,
@@ -262,7 +294,7 @@ export async function prepare(
   fee: string,
   call?: Request,
   active: Active = () => false,
-  mode?: typeof automaticRead
+  mode?: SendMode
 ): Promise<Pending> {
   requireWallet(p)
   if (
@@ -320,15 +352,21 @@ export async function prepare(
         automaticPeer(p, text.message) !== peer
       )
         throw Error('Unauthorized receipt')
+    } else if (mode) {
+      check(active)
+      checkInstant(p, peer, text, mode)
     } else
       await approveSpend(
         p,
         {
           account: p.account,
           destination: peer.card.account,
-          text: typeof text === 'string' ? text : undefined,
+          text: typeof text === 'string' ? text : text.kind === 'fragment' ? text.text : undefined,
+          ...(typeof text !== 'string' && text.kind === 'fragment'
+            ? { part: [text.index + 1, text.total] as [number, number] }
+            : {}),
           fee,
-          kind: typeof text === 'string' ? 'text' : text.kind,
+          kind: typeof text === 'string' || text.kind === 'fragment' ? 'text' : text.kind,
         },
         active
       )
@@ -382,14 +420,21 @@ export async function send(
   entropy: Entropy,
   active: Active,
   save: Save,
-  mode?: typeof automaticRead
+  mode?: SendMode
 ) {
   requireWallet(p)
   return network(active, async (call, seq) => {
     if (!(await account(call, peer.card.account, seq))) throw Error('Unfunded')
-    const self = await checkFunds(call, p.account, seq, 1)
+    const remaining = typeof text !== 'string' && text.kind === 'fragment' ? text.total - text.index : 1
+    const self = await checkFunds(call, p.account, seq, remaining)
     const fee = self.fee
     check(active)
+    let instantUsage: Profile['instantUsage']
+    if (mode && mode !== automaticRead && p.mainnet) {
+      checkInstant(p, peer, text, mode)
+      const result = await call('ledger', { ledger_index: self.ledger, transactions: false, expand: false })
+      instantUsage = reserveInstant(p, mode.permit, remaining, result, self.ledger)
+    }
     let usage: Profile['realReadUsage']
     if (mode === automaticRead && p.mainnet) {
       const result = await call('ledger', { ledger_index: self.ledger, transactions: false, expand: false })
@@ -398,6 +443,7 @@ export async function send(
     const pending = await prepare(p, peer, text, entropy, self.sequence, self.ledger, fee, call, active, mode)
     check(active)
     const next = { ...p, pending, trouble: p.trouble?.to === pending.to ? undefined : p.trouble }
+    if (instantUsage) next.instantUsage = instantUsage
     if (usage) next.realReadUsage = usage
     if (pending.event?.kind === 'read') {
       const message = pending.event.message
@@ -560,6 +606,7 @@ export function accept(p: Profile, r: any, upper: number) {
 }
 export function merge(p: Profile, rows: any[], upper: number) {
   const letters = [...(p.letters ?? [])]
+  let newParts = false
   const unread = new Set(p.unread)
   const candidates = new Set(p.groupUnread)
   let rosterChanged = false
@@ -599,6 +646,7 @@ export function merge(p: Profile, rows: any[], upper: number) {
         letters[prior] = { ...original, fee: letter.fee }
     } else {
       letters.push(letter)
+      if (letter.event?.kind === 'fragment' && letter.to === p.account) newParts = true
       if (letter.event?.kind === 'space') {
         if (letter.event.action === 'roster') rosterChanged = true
         if (
@@ -622,6 +670,25 @@ export function merge(p: Profile, rows: any[], upper: number) {
     }
   }
   letters.sort(order)
+  if (newParts && p.coverage) {
+    const prior = new Set(
+      collapseFragments(p.letters ?? [])
+        .filter((l) => l.parts && !l.event)
+        .map((l) => l.hash)
+    )
+    for (const l of collapseFragments(letters)) {
+      if (
+        l.parts &&
+        !l.event &&
+        l.to === p.account &&
+        l.ledger > p.coverage.high &&
+        !prior.has(l.hash) &&
+        !p.hiddenPeers?.includes(l.from) &&
+        !p.hiddenMessages?.includes([l.from, l.to, l.parts.batch].join('.'))
+      )
+        unread.add(l.hash)
+    }
+  }
   const next: Profile = { ...p, pending, letters, requests, ...(unread.size ? { unread: [...unread] } : {}) }
   if (candidates.size) {
     const { posts, memberships } = directory(next)

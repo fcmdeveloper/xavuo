@@ -1,10 +1,11 @@
+import { collapseFragments } from './fragment.ts'
 import { remembered } from './epochs.ts'
 import type { Profile } from './core.ts'
 
 export function unreadCounts(p: Profile) {
   const unseen = new Set(p.unread)
   const counts = new Map<string, number>()
-  for (const letter of p.letters ?? []) {
+  for (const letter of collapseFragments(p.letters ?? [])) {
     if (
       !unseen.delete(letter.hash) ||
       letter.to !== p.account ||
@@ -66,6 +67,10 @@ export function arrival(before: Profile | undefined, after: Profile) {
   if (!before || before.account !== after.account || !after.alerts?.sound) return 0
   const incoming = [...(after.unread ?? []), ...(after.groupUnread ?? [])]
   if (!incoming.length) return 0
-  const seen = new Set(before.letters?.map((l) => l.hash))
+  const seen = new Set(
+    collapseFragments(before.letters ?? [])
+      .filter((l) => l.event?.kind !== 'fragment')
+      .map((l) => l.hash)
+  )
   return incoming.some((hash) => !seen.has(hash)) ? (after.alerts.tone ?? 1) : 0
 }

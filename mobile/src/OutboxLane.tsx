@@ -127,23 +127,32 @@ export function OutboxLane({ p, scope, t, busy, box, run, deliver, failure }: Pr
         return (
           <View key={item.id}>
             <PreparingBubble text={item.text} t={t} group={item.kind === 'channel'} label={label} />
-            {(paused || i > 0 || !first) && (
-              <View style={{ ...row, justifyContent: 'flex-end' }}>
-                {paused && (
-                  <Touch disabled={busy} label={t('retry')} onPress={() => manage(item, 'resume')}>
-                    <T size={14} w={2} color={c.accent}>
-                      {t('retry')}
-                    </T>
-                  </Touch>
-                )}
-                {(saved || paused) && (
-                  <Touch disabled={busy} label={t('cancel')} onPress={() => manage(item, 'drop')}>
-                    <T size={14} color={toneColor(c, 'danger')}>
-                      {t('cancel')}
-                    </T>
-                  </Touch>
-                )}
-              </View>
+            {item.kind === 'direct' &&
+            item.batch &&
+            p.pending?.event?.kind === 'fragment' &&
+            p.pending.event.batch === item.batch ? (
+              <T size={13} color={c.muted} style={{ textAlign: 'right' }}>
+                {t('partsProgress')} {p.pending.event.index + 1}/{p.pending.event.total} · {t('pending')}
+              </T>
+            ) : (
+              (paused || i > 0 || !first) && (
+                <View style={{ ...row, justifyContent: 'flex-end' }}>
+                  {paused && (
+                    <Touch disabled={busy} label={t('retry')} onPress={() => manage(item, 'resume')}>
+                      <T size={14} w={2} color={c.accent}>
+                        {t('retry')}
+                      </T>
+                    </Touch>
+                  )}
+                  {(saved || paused) && (
+                    <Touch disabled={busy} label={t('cancel')} onPress={() => manage(item, 'drop')}>
+                      <T size={14} color={toneColor(c, 'danger')}>
+                        {t('cancel')}
+                      </T>
+                    </Touch>
+                  )}
+                </View>
+              )
             )}
           </View>
         )

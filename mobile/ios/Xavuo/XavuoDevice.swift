@@ -228,12 +228,53 @@ final class XavuoDevice: NSObject {
               let status = SecItemDelete(query as CFDictionary)
               guard status == errSecSuccess || status == errSecItemNotFound else { throw DeviceKey.Failure.invalid }
             }
+            if let cache = try? self.avatarFolder() { try? FileManager.default.removeItem(at: cache) }
             try FileManager.default.removeItem(at: path)
             resolve(true)
           } catch { reject("RESET", "Local reset incomplete", nil) }
         }
       }
     }
+  }
+
+  private func avatarFolder() throws -> URL {
+    try FileManager.default.url(for: .cachesDirectory, in: .userDomainMask,
+      appropriateFor: nil, create: true).appendingPathComponent("xavuo-avatar-v1", isDirectory: true)
+  }
+
+  @objc func avatarCache(_ slot: String, operation: String, blob: String,
+                         resolver resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
+    do {
+      let folder = try avatarFolder()
+      let fm = FileManager.default
+      if operation == "clear" {
+        if fm.fileExists(atPath: folder.path) { try fm.removeItem(at: folder) }
+        resolve(NSNull()); return
+      }
+      guard slot.utf8.count == 64, slot.allSatisfy({ $0.isHexDigit }) else { throw DeviceKey.Failure.invalid }
+      let url = folder.appendingPathComponent(slot)
+      switch operation {
+      case "read":
+        guard fm.fileExists(atPath: url.path) else { resolve(NSNull()); return }
+        let info = try url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
+        guard let size = info.fileSize, (1...600000).contains(size),
+              let date = info.contentModificationDate, (-86400.0...0.0).contains(date.timeIntervalSinceNow) else {
+          try? fm.removeItem(at: url)
+          resolve(NSNull()); return
+        }
+        resolve(try String(contentsOf: url, encoding: .ascii))
+      case "write":
+        guard blob.utf8.count <= 600000 else { throw DeviceKey.Failure.invalid }
+        if blob.isEmpty {
+          if fm.fileExists(atPath: url.path) { try fm.removeItem(at: url) }
+        } else {
+          try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+          try Data(blob.utf8).write(to: url, options: [.atomic, .completeFileProtection])
+        }
+        resolve(NSNull())
+      default: throw DeviceKey.Failure.invalid
+      }
+    } catch { reject("AVATAR", "Avatar cache unavailable", nil) }
   }
 
   @objc func load(_ resolve: RCTPromiseResolveBlock, rejecter reject: RCTPromiseRejectBlock) {

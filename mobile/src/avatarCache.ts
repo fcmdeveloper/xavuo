@@ -1,3 +1,4 @@
+import { AvatarDisk } from './avatarDisk.ts'
 import type { Token } from './nfts.ts'
 import type { PublicIdentity } from './publicProfile.ts'
 
@@ -21,11 +22,13 @@ class Recent<T> {
 }
 
 function freshSession() {
+  const images = new Map<string, string>()
   return {
+    disk: new AvatarDisk(images),
     verified: new Recent<Token>(),
     published: new Recent<PublicIdentity>(),
     loading: new Map<string, Promise<Token[]>>(),
-    images: new Map<string, string>(),
+    images,
     downloads: new Map<string, Promise<string | undefined>>(),
   }
 }
@@ -35,5 +38,6 @@ export const avatarSession = () => session
 
 // Use a new object so late callbacks from a previous unlock can never fill the new maps.
 export function resetAvatars() {
+  session.disk.stop()
   session = freshSession()
 }

@@ -13,6 +13,7 @@ export type Card = { mainnet?: true; account: string; signing: string; encryptio
 export type Peer = { card: Card; pin: string }
 export type Persona = { nft?: string; name: string; bio: string; avatar: number }
 export type SocialEvent =
+  | import('./fragment.ts').Fragment
   | import('./invoices.ts').Invoice
   | import('./groups.ts').GroupEvent
   | { kind: 'request' }
@@ -24,6 +25,7 @@ export type Invitation = Pick<Letter, 'from' | 'hash' | 'sequence' | 'ledger' | 
 }
 export type Keys = { transport: string; sign: string; box: string }
 export type Letter = {
+  parts?: { batch: string; hashes: string[]; total: number }
   event?: SocialEvent | import('./invoices.ts').DirectPayment
   id: string
   from: string
@@ -56,7 +58,7 @@ export type Trouble = {
   state: 'failed' | 'expired'
 }
 export type RecoveryMode = 'legacy' | 'split' | 'funds'
-export type Profile = {
+export type Profile = import('./instant.ts').InstantSettings & {
   recovery?: 'split' | 'funds'
   fundsKey?: string
   mainnet?: true

@@ -60,6 +60,7 @@ export function thumbnailFor(path: string, download: Download, active: () => boo
       if (data && live()) {
         if (cache.size >= 128) cache.delete(cache.keys().next().value!)
         cache.set(path, data)
+        session.disk.downloaded(path)
         return data
       }
     } finally {

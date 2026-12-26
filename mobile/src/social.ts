@@ -25,8 +25,10 @@ export function validPersona(v: Persona) {
   )
 }
 import { invoicePayload } from './invoices.ts'
-// Only these fields can leave the vault. All variants occupy the same space.
+import { encodeFragment, parseFragment, collapseFragments } from './fragment.ts'
+// Multipart frames use a compact header. Other social events keep their fixed padding.
 export function encodeEvent(event: SocialEvent) {
+  if (event.kind === 'fragment') return encodeFragment(event)
   let raw: string
   if (event.kind === 'invoice') raw = invoicePayload(event)
   else if (event.kind === 'space') raw = spacePayload(event)
@@ -51,6 +53,7 @@ export function encodeEvent(event: SocialEvent) {
 export function readLetter(p: Profile, peer: Peer, from: string, to: string, frame: Uint8Array) {
   const { id, text, structured } = open(p, peer, from, to, frame)
   if (!structured) return { id, text }
+  if (text.startsWith('~F1')) return { id, text: '', event: parseFragment(text) }
   const values = JSON.parse(text)
   const [kind, name, bio, avatar, nft] = values
   const event: SocialEvent =
@@ -201,13 +204,13 @@ export type ThreadEntry = Letter & { versions?: Letter[]; conflicts?: Letter[] }
 export function timeline(letters: Letter[]): ThreadEntry[] {
   const messages: ThreadEntry[] = []
   const roots = new Map<string, ThreadEntry>()
-  for (const letter of letters) {
+  for (const letter of collapseFragments(letters)) {
     const edit = letter.event
     if (edit?.kind === 'space' || edit?.kind === 'read') continue
     if (edit?.kind !== 'edit') {
       const entry = { ...letter }
       messages.push(entry)
-      if (!edit) roots.set(letter.hash, entry)
+      if (!edit && !letter.parts) roots.set(letter.hash, entry)
       continue
     }
     const root = roots.get(edit.previous)
@@ -258,6 +261,8 @@ export function canAcknowledge(p: Profile, hash: string, to: string) {
 }
 export function hideKey(item: ThreadEntry) {
   const e = item.event
+  const batch = item.parts?.batch ?? (e?.kind === 'fragment' ? e.batch : undefined)
+  if (batch) return [item.from, item.to, batch].join('.')
   if (e?.kind === 'space' && e.action === 'post' && e.batch)
     return [item.from, e.owner, e.id, e.channel, e.batch].join('.')
   return item.versions?.[0]?.hash ?? item.hash

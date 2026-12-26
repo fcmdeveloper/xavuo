@@ -53,7 +53,8 @@ export function Artwork({ token, size }: { token: Token; size: number }) {
         (gateway, key) => NativeModules.XavuoDevice.nftMedia(gateway, key),
         () => realm === selected()
       ).then((uri) => {
-        if (live && uri && realm === selected() && session === avatarSession()) setMedia({ path, uri, session })
+        if (live && uri && realm === selected() && session === avatarSession())
+          setMedia({ path, uri, session })
       })
     return () => {
       live = false
@@ -112,10 +113,13 @@ export function VerifiedAvatar({
   const c = useContext(Colors)
   const scope = realm + ':' + account + ':' + token
   const session = avatarSession()
-  const [verified, update] = useState<{ scope: string; item: Token; session: typeof session } | undefined>(() => {
-    const item = session.verified.get(scope)
-    return item ? { scope, item, session } : undefined
-  })
+  React.useSyncExternalStore(session.disk.subscribe, session.disk.snapshot)
+  const [verified, update] = useState<{ scope: string; item: Token; session: typeof session } | undefined>(
+    () => {
+      const item = session.verified.get(scope)
+      return item ? { scope, item, session } : undefined
+    }
+  )
   useEffect(() => {
     const parsed = parseNFT(token)
     if (!account || !parsed) return
@@ -133,6 +137,7 @@ export function VerifiedAvatar({
           const item = items.find((x) => x.id === parsed.id)
           if (session !== avatarSession()) return
           session.verified.remember(scope, item)
+          session.disk.record(scope, item)
           if (active) update(item ? { scope, item, session } : undefined)
         })
         .catch(() => {
@@ -147,8 +152,10 @@ export function VerifiedAvatar({
       clearInterval(timer)
     }
   }, [account, token, realm, scope, session])
-  if (!verified || verified.scope !== scope || verified.session !== session) return <>{fallback}</>
-  const image = <Artwork key={scope} token={verified.item} size={size} />
+  const item =
+    verified?.scope === scope && verified.session === session ? verified.item : session.disk.get(scope)
+  if (!item) return <>{fallback}</>
+  const image = <Artwork key={scope} token={item} size={size} />
   if (!token.startsWith('w')) return image
   const badge = Math.max(14, Math.round(size * 0.32))
   return (

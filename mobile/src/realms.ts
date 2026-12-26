@@ -22,6 +22,14 @@ export function quickWallets(p: Profile) {
     fundsOnly: w.recovery === 'funds',
   }))
 }
+export function walletLabel(p: Profile) {
+  const name = p.persona?.name.trim()
+  if (!name) return p.account.slice(0, 7) + '…' + p.account.slice(-6)
+  const duplicate = p.otherWallets?.some(
+    (w) => w.account && realm(w) === realm(p) && w.persona?.name.trim().toLowerCase() === name.toLowerCase()
+  )
+  return duplicate ? '…' + p.account.slice(-5) + ' · ' + name : name
+}
 export const hasRealKeys = (p: Profile) => wallets(p).some((w) => w.mainnet && financialKey(w))
 export function switchWallet(p: Profile, network: Realm, account?: string, added?: Profile): Profile {
   if (network !== 'Mainnet' && network !== 'Testnet') throw Error('Network')
@@ -62,6 +70,7 @@ export type Spend = {
   destination: string
   text?: string
   fee: string
+  part?: [number, number]
   kind: 'text' | 'read' | 'request' | 'edit' | 'profile'
 }
 export type PublicSpend = {

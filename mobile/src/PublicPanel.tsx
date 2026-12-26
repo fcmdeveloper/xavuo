@@ -24,6 +24,7 @@ function usePublished(
 ) {
   const avatarOnly = mode === 'avatar'
   const session = avatarSession()
+  React.useSyncExternalStore(session.disk.subscribe, session.disk.snapshot)
   const cache = mode === 'editor' ? undefined : session.published
   const scope = walletId(p) + ':' + revision
   const ids = addresses.filter((a) => a && !p.blocked?.includes(a)).join(',')
@@ -69,6 +70,7 @@ function usePublished(
             if (active()) {
               people[address] = item
               cache?.remember(key, item)
+              if (cache) session.disk.record(key, item.token)
             }
           } catch {
             if (!cache?.get(key)) delete people[address]
@@ -86,7 +88,16 @@ function usePublished(
       clearInterval(timer)
     }
   }, [ids, scope, initial, avatarOnly, mode, cache, session])
-  return scope === data.scope ? data.people : initial
+  const results = scope === data.scope ? data.people : initial
+  if (!cache) return results
+  const visible = { ...results }
+  for (const address of addresses) {
+    if (visible[address] || p.blocked?.includes(address)) continue
+    const token = session.disk.get(mode + ':' + address)
+    // Render only. This placeholder never enters the editor or the validated history cursor.
+    if (token) visible[address] = { token, locator: token.id, sequence: 0, partial: true }
+  }
+  return visible
 }
 export function SelfAvatar({ p, children, size }: { p: Profile; children: React.ReactNode; size: number }) {
   const self = usePublished(p, [p.account], p.publicJob?.hash, 'avatar')[p.account]
@@ -95,7 +106,10 @@ export function SelfAvatar({ p, children, size }: { p: Profile; children: React.
 export function useContacts(p: Profile, only?: string) {
   const base = React.useMemo(() => conversations(p), [p])
   const contacts = base.filter((x) => (only !== undefined ? x.address === only : !x.hidden))
-  const people = usePublished(p, contacts.filter(needsPublicProfile).map((x) => x.address))
+  const people = usePublished(
+    p,
+    contacts.filter(needsPublicProfile).map((x) => x.address)
+  )
   return contacts.map((x) => displayContact(x, people[x.address]))
 }
 type Props = {
@@ -109,9 +123,7 @@ export function PublicPanel({ p, t, busy, run }: Props) {
   const [expanded, toggle] = useState(false),
     [rev, reload] = useState(0),
     [status, say] = useState<Key>()
-  const self = usePublished(p, [p.account], String(rev) + (p.publicJob?.hash ?? ''), 'editor')[
-    p.account
-  ]
+  const self = usePublished(p, [p.account], String(rev) + (p.publicJob?.hash ?? ''), 'editor')[p.account]
   function check() {
     run(async (active, save, current) => {
       if (!current.publicJob) return

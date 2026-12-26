@@ -1,3 +1,4 @@
+import { walletLabel } from './realms'
 import { useContacts } from './PublicPanel'
 import { quickSendHint, useDeliveryCost } from './useDeliveryCost'
 import { readsEnabled, readsLeft } from './receipts'
@@ -50,7 +51,12 @@ import type { Key } from './i18n'
 import { BackupFields, readyWords } from './backup'
 import { useTimeline } from './useTimeline'
 import { useOutbox, OutboxLane, OutboxContext } from './OutboxLane'
-import { directText, recipient } from './outbox'
+import { directText } from './outbox'
+import { chunks, maxLong } from './fragment'
+import { instantPermit, usedToday } from './instant'
+import { randomId } from './vault'
+import { sendQueued } from './transport'
+import { cost, xrp } from './cost'
 import { Bubble, Pulse, type Entry } from './bubble'
 import { reconstruct, Mismatch } from './recovery'
 import type { InboxState } from './watch'
@@ -154,7 +160,14 @@ export function Chat({
   const [typing, focus] = useState(false)
   const [revision, inspectRevision] = useState<ThreadEntry>()
   const history = useMemo(() => {
-    const saved = timeline(contactMessages(p, address))
+    const saved = timeline(contactMessages(p, address)).filter(
+      (l) =>
+        !(
+          l.event?.kind === 'fragment' &&
+          l.from === p.account &&
+          p.outbox?.some((m) => m.kind === 'direct' && m.to === address && m.batch === l.parts?.batch)
+        )
+    )
     if (search !== undefined)
       return searchHistory(
         saved.filter((x) => !p.hiddenMessages?.includes(hideKey(x))),
@@ -165,6 +178,7 @@ export function Chat({
       p.trouble &&
       p.trouble.event?.kind !== 'space' &&
       p.trouble.event?.kind !== 'read' &&
+      p.trouble.event?.kind !== 'fragment' &&
       p.trouble.to === address
     )
       entries.push(p.trouble)
@@ -172,11 +186,12 @@ export function Chat({
       p.pending &&
       p.pending.event?.kind !== 'space' &&
       p.pending.event?.kind !== 'read' &&
+      p.pending.event?.kind !== 'fragment' &&
       p.pending.to === address
     )
       entries.push(p.pending)
     return entries
-  }, [p.letters, p.hiddenMessages, p.pending, p.trouble, address, search])
+  }, [p.letters, p.hiddenMessages, p.pending, p.trouble, p.outbox, address, search])
   const {
     props: stream,
     items,
@@ -200,7 +215,7 @@ export function Chat({
     }
   }, [page, address, away, search, revision, visible])
   const { enabled } = useContext(OutboxContext)
-  const viewability = useRef({ itemVisiblePercentThreshold: 65 }).current
+  const viewability = useRef({ viewAreaCoveragePercentThreshold: 65 }).current
   const [inView, setInView] = useState<string[]>([])
   const observe = useRef(({ viewableItems }: { viewableItems: { item: Entry }[] }) => {
     setInView(viewableItems.flatMap(({ item }) => ('ledger' in item && !item.event ? [item.hash] : [])))
@@ -236,11 +251,18 @@ export function Chat({
   useEffect(() => {
     before.current = last
   }, [last])
+  const partCount = useMemo(() => {
+    try {
+      return chunks(text).length
+    } catch {
+      return 0
+    }
+  }, [text])
   const size = useMemo(() => {
     try {
       return utf8.decode(text).length
     } catch {
-      return maxBytes + 1
+      return maxLong + 1
     }
   }, [text])
   const hint = (v: Key) => (
@@ -999,20 +1021,34 @@ export function Chat({
   const preparing = box.rows.some((x) => x.scope === address)
   const trouble = p.trouble?.to === address ? p.trouble : undefined
   const live = inbox === 'live' || inbox === 'catchingUp'
-  const canSend = box.available && !blocked && !!text.trim() && size <= maxBytes
+  const permit = instantPermit(p)
+  const overBudget = permit && permit.limit !== null && usedToday(p) + partCount > permit.limit
+  const canSend = box.available && !blocked && !!text.trim() && partCount > 0 && !overBudget
   function publish() {
     if (!canSend || pressed.current) return
     pressed.current = true
-    const enqueue = () => {
-      say(undefined)
-      box.push(directText(p, peer, text))
-      compose('')
-      goLatest()
+    const enqueue = async () => {
+      try {
+        const batch = partCount > 1 ? await randomId(entropy) : undefined
+        say(undefined)
+        box.push(directText(p, peer, text, batch))
+        compose((current) => (current === text ? '' : current))
+        goLatest()
+      } catch {
+        pressed.current = false
+        say('invalid')
+      }
     }
-    if (p.quickSend || p.mainnet) return enqueue()
+    if (p.mainnet ? permit || partCount === 1 : p.quickSend) return void enqueue()
     showDialog(
       t('publish'),
-      [text, address, price(1), t('gPublic'), quickSendHint(t)].join('\n\n'),
+      [
+        ...(partCount > 1 ? [t('partsProgress') + ' · ' + partCount, t('partsHelp')] : [text]),
+        address,
+        price(partCount),
+        t('gPublic'),
+        ...(p.mainnet ? [] : [quickSendHint(t)]),
+      ].join('\n\n'),
       [
         { text: t('cancel'), style: 'cancel' },
         { text: t('publish'), onPress: enqueue },
@@ -1055,10 +1091,18 @@ export function Chat({
                 {contact?.name ?? short(address)}
               </T>
               <View style={{ ...row, gap: 4 }}>
-                <Pulse active={live} />
-                <T size={12} limit={1} color={live ? c.accent : c.muted} style={{ flexShrink: 1 }}>
+                <T size={12} limit={1} color={c.muted} style={{ flexShrink: 1 }}>
                   {contact?.name !== short(address) ? '…' + address.slice(-5) + ' · ' : ''}
-                  {p.mainnet ? 'Mainnet' : 'Testnet'} · {t(inbox)}
+                  {p.mainnet ? 'Mainnet' : 'Testnet'}
+                </T>
+              </View>
+              <View style={{ ...row, gap: 4 }}>
+                <T size={12} w={2} color={c.accent} limit={1} style={{ flexShrink: 1, maxWidth: '55%' }}>
+                  {walletLabel(p)}
+                </T>
+                <Pulse active={live} />
+                <T size={12} color={live ? c.accent : c.muted} limit={1} style={{ flexShrink: 1 }}>
+                  {t(inbox)}
                 </T>
               </View>
             </View>
@@ -1142,7 +1186,7 @@ export function Chat({
                 deliver={async (item, active, save, current) => {
                   dispatch(true)
                   try {
-                    await send(current, recipient(current, item), item.text, entropy, active, save)
+                    await sendQueued(current, item, entropy, active, save)
                   } finally {
                     if (active()) dispatch(false)
                   }
@@ -1249,6 +1293,7 @@ export function Chat({
                 <T color={c.accent}>{t('retryText')}</T>
               </Touch>
             )}
+            {overBudget && hint('instantReached')}
             <Composer
               text={text}
               compose={compose}
@@ -1256,7 +1301,7 @@ export function Chat({
                 focus(on)
                 if (on) goLatest()
               }}
-              limit={maxBytes}
+              limit={maxLong}
               placeholder={t('body')}
               label={t('publish')}
               canSend={canSend}
@@ -1270,8 +1315,11 @@ export function Chat({
                 </T>
               </View>
               {size >= maxBytes * 0.8 && (
-                <T size={12} w={size > maxBytes ? 2 : 0} color={size > maxBytes ? c.text : c.muted}>
-                  {size} / {maxBytes} B
+                <T size={12} w={partCount ? 0 : 2} color={partCount ? c.muted : c.text}>
+                  {size} / {maxLong} B
+                  {partCount > 1
+                    ? ' · ' + partCount + ' × 1 drop · ' + t('feeCap') + ' ' + xrp(cost(partCount, '100'))
+                    : ''}
                 </T>
               )}
             </View>

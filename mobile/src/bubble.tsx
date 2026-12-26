@@ -249,6 +249,11 @@ export function Bubble({
                 )}
               </View>
             )}
+            {valid && item.event?.kind === 'fragment' && (
+              <T color={fg}>
+                {t('partsPending')} · {item.parts?.hashes.length} / {item.event.total}
+              </T>
+            )}
             {item.event?.kind === 'request' && (
               <T color={fg} w={2}>
                 {t('requestEvent')}
@@ -291,27 +296,32 @@ export function Bubble({
           </>
         )}
         <View style={{ ...row, gap: 5, alignSelf: own ? 'flex-end' : 'flex-start' }}>
-          {!concealed && valid && inspect && !item.event && (own || item.versions || item.conflicts) && (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={t(own ? 'editMessage' : 'revisions')}
-              hitSlop={10}
-              onPress={() => inspect(item)}
-              style={{ ...row, gap: 4 }}
-            >
-              {item.conflicts ? (
-                <T size={12} w={2} color={fg}>
-                  !
-                </T>
-              ) : null}
-              {item.versions ? (
-                <T size={12} w={2} color={fg}>
-                  {t('edited')}
-                </T>
-              ) : null}
-              <Icon name="more" color={fg} size={18} />
-            </Pressable>
-          )}
+          {!concealed &&
+            valid &&
+            inspect &&
+            !item.event &&
+            !item.parts &&
+            (own || item.versions || item.conflicts) && (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={t(own ? 'editMessage' : 'revisions')}
+                hitSlop={10}
+                onPress={() => inspect(item)}
+                style={{ ...row, gap: 4 }}
+              >
+                {item.conflicts ? (
+                  <T size={12} w={2} color={fg}>
+                    !
+                  </T>
+                ) : null}
+                {item.versions ? (
+                  <T size={12} w={2} color={fg}>
+                    {t('edited')}
+                  </T>
+                ) : null}
+                <Icon name="more" color={fg} size={18} />
+              </Pressable>
+            )}
           <Animated.View style={{ transform: [{ scale: stamp }] }}>
             <Icon
               name={double ? 'doubleCheck' : valid ? 'check' : trouble ? 'close' : 'time'}

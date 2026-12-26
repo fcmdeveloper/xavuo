@@ -94,7 +94,7 @@ export function useMessageMenu(p: Profile, t: Tr, busy: boolean, run: Job) {
         icon: 'check',
         onPress: () => tx(receipt),
       })
-    if (!concealed && inspect && !item.event && (own || item.versions || item.conflicts))
+    if (!concealed && inspect && !item.event && !item.parts && (own || item.versions || item.conflicts))
       actions.push({
         text: t(own ? 'editMessage' : 'revisions'),
         icon: 'notes',
@@ -107,7 +107,7 @@ export function useMessageMenu(p: Profile, t: Tr, busy: boolean, run: Job) {
         onPress: () => void copyMessage(body).catch(() => dialog(t('copyError'))),
       })
     const deliveries =
-      own && e?.kind === 'space' && e.action === 'post' && e.batch
+      item.parts || (own && e?.kind === 'space' && e.action === 'post' && e.batch)
         ? (p.letters?.filter((x) => hideKey(x) === hideKey(item)) ?? [])
         : [item]
     actions.push({
@@ -120,7 +120,13 @@ export function useMessageMenu(p: Profile, t: Tr, busy: boolean, run: Job) {
           undefined,
           [
             ...deliveries.map((l) => ({
-              text: short(l.to) + ' · #' + l.ledger + (receipts.has(l.hash) ? ' · ' + t('readByPeer') : ''),
+              text:
+                (l.event?.kind === 'fragment'
+                  ? t('partsProgress') + ' ' + (l.event.index + 1) + '/' + l.event.total
+                  : short(l.to)) +
+                ' · #' +
+                l.ledger +
+                (receipts.has(l.hash) ? ' · ' + t('readByPeer') : ''),
               icon: 'go' as const,
               onPress: () => tx(l),
             })),

@@ -2,8 +2,13 @@ import { OutboxContext } from './src/OutboxLane'
 import { reconcileQueue, editOutbox, type Edit } from './src/outbox'
 import { ResetScreen } from './src/ResetScreen'
 import { PublicPanel, SelfAvatar } from './src/PublicPanel'
+import { avatarSession, resetAvatars } from './src/avatarCache'
+import { previewSlot } from './src/avatarDisk'
 import { cleared } from './src/publicProfile'
 import { TrustScreen } from './src/TrustScreen'
+import { InstantSettings } from './src/InstantSettings'
+import { configureInstant } from './src/instant'
+import { randomId } from './src/vault'
 import { Authorization } from './src/Authorization'
 import { WalletChoices, Wallets, WatchPanel, NetworkSelector } from './src/Wallets'
 import { MessageJourney } from './src/MessageJourney'
@@ -64,6 +69,7 @@ import { incomingInvitations } from './src/groups'
 import { markRead, arrival } from './src/unread'
 import {
   allowDeviceAccess,
+  avatarStorage,
   changePin,
   verifyCurrentPin,
   verifyBio,
@@ -263,7 +269,7 @@ function Client({ restart }: { restart: () => void }) {
       showDialog(
         t('mainConfirm'),
         [
-          t(label),
+          t(label) + (s.part ? ' · ' + t('partsProgress') + ' ' + s.part.join('/') : ''),
           t('mainDetail'),
           s.account + '\n↓\n' + s.destination,
           '1 drop + ' + s.fee + ' drops (' + t('txFee') + ')',
@@ -387,6 +393,8 @@ function Client({ restart }: { restart: () => void }) {
       if (next) setInitialRealm(realm(next))
       spend.current?.(false)
       selectRuntime(next, (value) => requestSpend.current(value))
+      if (next?.account && key.current)
+        void avatarSession().disk.start(key.current.key, walletId(next), avatarStorage)
     }
     latest.current = next
     setProfile(next)
@@ -1021,6 +1029,10 @@ function Client({ restart }: { restart: () => void }) {
           }
           key.current = result.session
           expected.key.fill(0)
+          resetAvatars()
+          void avatarStorage.clear().catch(() => {})
+          if (result.profile.account)
+            void avatarSession().disk.start(result.session.key, walletId(result.profile), avatarStorage)
           adopt(result.profile)
           wipe()
           go('settings')
@@ -1541,6 +1553,7 @@ function Client({ restart }: { restart: () => void }) {
             throw error
           }
           if (!active()) return
+          void avatarStorage.save(previewSlot(session.key, managedId), '').catch(() => {})
           if (switching && !next.alerts?.badge) badge(0, '', false)
           visible()
           pick('')
@@ -1950,7 +1963,7 @@ function Client({ restart }: { restart: () => void }) {
         if (!target?.keys || realm(target) !== networkName) return null
         const enabled = readsEnabled(target)
         const real = !!target.mainnet
-        const activate = (code: string) => {
+        const activate = (code: string, limit?: number | null) => {
           const session = key.current
           if (!session || !profile || busy || (real && (openAccess || !privateMode))) return
           void job(async (active) => {
@@ -1968,6 +1981,12 @@ function Client({ restart }: { restart: () => void }) {
               !locking.current &&
               latest.current === profile
             if (!live()) return
+            if (limit !== undefined) {
+              if (!real || !privateMode || openAccess) throw Error('Locked')
+              const id = await randomId(entropy)
+              await store((p) => configureInstant(p, managedId, { id, limit }), session, live)
+              return
+            }
             const high = await network(live, async (_, seq) => seq, true)
             await store((p) => configureReads(p, managedId, high), session, live)
           }, 'netError')
@@ -1987,6 +2006,17 @@ function Client({ restart }: { restart: () => void }) {
                 {t(target.recovery === 'split' ? 'splitHint' : 'legacyHint')}
               </T>
             </View>
+            {real && privateMode && !openAccess && (
+              <InstantSettings
+                key={'instant.' + managedId}
+                t={t}
+                target={target}
+                busy={busy}
+                bio={biometric}
+                enable={activate}
+                disable={() => update((p) => configureInstant(p, managedId))}
+              />
+            )}
             <View style={{ gap: 14, borderRadius: 20, padding: 16, backgroundColor: c.surface }}>
               <View style={row}>
                 <Icon name="doubleCheck" color={c.accent} />

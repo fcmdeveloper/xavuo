@@ -1,3 +1,4 @@
+import { walletLabel } from './realms'
 import { useContacts } from './PublicPanel'
 import { DialogContext } from './dialog'
 import React, { useContext, useMemo, useState } from 'react'
@@ -21,6 +22,8 @@ export type Actions = {
 }
 function preview(last: Letter | undefined, t: Tr) {
   if (!last) return t('startChat')
+  if (last.event?.kind === 'fragment')
+    return t('partsPending') + ' · ' + last.parts?.hashes.length + '/' + last.event.total
   if (last.event?.kind === 'payment')
     return t('billReceipt') + ' · ' + last.event.value + ' ' + last.event.unit
   if (last.event?.kind === 'invoice') return t('billTitle') + ' · ' + last.event.value + ' ' + last.event.unit
@@ -50,9 +53,8 @@ export function Inbox({
     [requests, toggle] = useState(false)
   const counts = useMemo(() => unreadCounts(p), [p])
   const [expanded, expand] = useState(false)
-  const threads = useContacts(p).filter(
-    (x) =>
-      [x.name, x.address, x.sharedName ?? ''].some((s) => s.toLowerCase().includes(query.trim().toLowerCase()))
+  const threads = useContacts(p).filter((x) =>
+    [x.name, x.address, x.sharedName ?? ''].some((s) => s.toLowerCase().includes(query.trim().toLowerCase()))
   )
   const hidden = useMemo(
     () => (contacts && p.hiddenPeers?.length ? conversations(p).filter((x) => x.hidden) : []),
@@ -92,6 +94,9 @@ export function Inbox({
             {t(contacts ? 'contacts' : 'messages')}
           </T>
           <View style={{ ...row, gap: 5 }}>
+            <T w={2} color={c.accent} size={13} limit={1} style={{ flexShrink: 1, maxWidth: '58%' }}>
+              {walletLabel(p)}
+            </T>
             {watching ? (
               <Pulse active={inbox === 'live' || inbox === 'catchingUp'} />
             ) : (
@@ -271,21 +276,7 @@ export function Inbox({
           {!threads.length && (query.length > 0 || !hidden.length) && <T color={c.muted}>{t('noMatches')}</T>}
           <View>
             {threads.map(
-              (
-                {
-                  address,
-                  avatar,
-                  peer,
-                  name,
-                  alias,
-                  sharedName,
-                  state,
-                  last,
-                  sharing,
-                  concealed,
-                },
-                i
-              ) => {
+              ({ address, avatar, peer, name, alias, sharedName, state, last, sharing, concealed }, i) => {
                 const unread = contacts ? 0 : (counts.get(address) ?? 0)
                 const queued = p.outbox?.filter((x) => x.scope === address)
                 const note =

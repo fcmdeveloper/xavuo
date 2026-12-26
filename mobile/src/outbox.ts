@@ -3,22 +3,50 @@ import { walletId } from './realms.ts'
 import { room, sessionMode } from './epochs.ts'
 import { postPlan, groupPeer, type Space, type Delivery } from './groups.ts'
 import { utf8 } from '@scure/base'
+import { fragments, matches, maxLong } from './fragment.ts'
+import { instantPermit } from './instant.ts'
 import { maxBytes } from './envelope.ts'
 
 export const maxQueued = 32
 type Text = { id: string; wallet: string; scope: string; text: string; paused?: true }
 export type Outgoing = Text &
-  ({ kind: 'direct'; to: string; pin: string } | { kind: 'channel'; batch: string; audience: string })
+  (
+    | { kind: 'direct'; to: string; pin: string; batch?: string; permit?: string }
+    | { kind: 'channel'; batch: string; audience: string }
+  )
 export type Edit = { add: Outgoing } | { id: string; action: 'drop' | 'pause' | 'resume' }
 let serial = 0
-function base(p: Profile, scope: string, text: string): Text {
-  if (!p.keys || !scope || !text.trim() || utf8.decode(text).length > maxBytes) throw Error('Invalid message')
+function base(p: Profile, scope: string, text: string, limit = maxBytes): Text {
+  if (!p.keys || !scope || !text.trim() || utf8.decode(text).length > limit) throw Error('Invalid message')
   return { id: Date.now().toString(36) + '-' + (++serial).toString(36), wallet: walletId(p), scope, text }
 }
 export const channelScope = (s: Pick<Space, 'owner' | 'id'>, name: string) =>
   JSON.stringify([s.owner, s.id, name])
-export function directText(p: Profile, peer: Peer, text: string): Outgoing {
-  return { ...base(p, peer.card.account, text), kind: 'direct', to: peer.card.account, pin: peer.pin }
+export function directText(p: Profile, peer: Peer, text: string, batch?: string): Outgoing {
+  const record = base(p, peer.card.account, text, batch ? maxLong : maxBytes)
+  if (batch) fragments(text, batch)
+  const permit = instantPermit(p)?.id
+  return {
+    ...record,
+    kind: 'direct',
+    to: peer.card.account,
+    pin: peer.pin,
+    ...(batch ? { batch } : {}),
+    ...(permit ? { permit } : {}),
+  }
+}
+export function nextText(p: Profile, item: Outgoing) {
+  if (item.kind !== 'direct' || item.wallet !== walletId(p)) throw Error('Wrong wallet')
+  if (!item.batch) return item.text
+  const parts = fragments(item.text, item.batch)
+  const done = new Set<number>()
+  for (const l of p.letters ?? []) {
+    const e = l.event
+    if (l.from !== p.account || l.to !== item.to || e?.kind !== 'fragment' || e.batch !== item.batch) continue
+    if (!parts[e.index] || !matches(parts[e.index], e)) throw Error('Conflicting part')
+    done.add(e.index)
+  }
+  return parts.find((part) => !done.has(part.index))
 }
 export function recipient(p: Profile, m: Outgoing) {
   const target = m.kind === 'direct' && p.peers?.find((x) => x.card.account === m.to && x.pin === m.pin)
@@ -98,6 +126,13 @@ export function reconcileQueue(latest: Profile, next: Profile, claim?: string): 
   const merged = next.outbox === latest.outbox ? next : { ...next, outbox: latest.outbox }
   if (!claim) {
     const q = latest.pending
+    if (!next.pending && merged.outbox?.some((x) => x.kind === 'direct' && x.batch)) {
+      const outbox = merged.outbox.filter(
+        (x) => x.kind !== 'direct' || !x.batch || nextText(merged, x) !== undefined
+      )
+      if (outbox.length !== merged.outbox.length)
+        return { ...merged, outbox: outbox.length ? outbox : undefined }
+    }
     if (q && next.trouble?.hash === q.hash && !next.pending) {
       const e = q.event
       const scope = e?.kind === 'space' && e.action === 'post' ? channelScope(e, e.channel) : q.to
@@ -110,6 +145,19 @@ export function reconcileQueue(latest: Profile, next: Profile, claim?: string): 
   const q = next.pending
   if (!item || head(latest, item.scope) !== item || !q) throw Error('Stale message')
   if (item.kind === 'direct') {
+    if (item.batch) {
+      const part = nextText(latest, item)
+      if (
+        !part ||
+        typeof part === 'string' ||
+        q.event?.kind !== 'fragment' ||
+        q.to !== item.to ||
+        !matches(part, q.event)
+      )
+        throw Error('Wrong message part')
+      // Keep one encrypted source until every signed delivery has validated.
+      return merged
+    }
     if (q.event || q.to !== item.to || q.text !== item.text) throw Error('Wrong recipient')
   } else if (
     q.event?.kind !== 'space' ||

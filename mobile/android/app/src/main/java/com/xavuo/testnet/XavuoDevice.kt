@@ -101,6 +101,7 @@ class XavuoDevice(private val app: ReactApplicationContext) : ReactContextBaseJa
     val slots = store.aliases().toList().filter { alias -> prefixes.any { alias.startsWith(it) } }
     slots.forEach { store.deleteEntry(it) }
     check(bioStore.edit().clear().commit())
+    synchronized(avatarLock) { avatarFolder.deleteRecursively() }
     file.delete()
     check(listOf("", ".new", ".bak").none { File(file.baseFile.path + it).exists() })
     return true
@@ -407,6 +408,44 @@ class XavuoDevice(private val app: ReactApplicationContext) : ReactContextBaseJa
     if (value.length == 4) store.edit().putString("ui", value).apply()
     store.getString("ui", "0001")
   }
+  private val avatarLock = Any()
+  private val avatarFolder get() = File(app.cacheDir, "xavuo-avatar-v1")
+
+  @ReactMethod fun avatarCache(slot: String, operation: String, blob: String, p: Promise) = runSafe(p) {
+    synchronized(avatarLock) {
+      val folder = avatarFolder
+      if (operation == "clear") {
+        folder.deleteRecursively()
+        return@synchronized null
+      }
+      require(Regex("[0-9a-f]{64}").matches(slot))
+      val target = AtomicFile(File(folder, slot))
+      when (operation) {
+        "read" -> {
+          val age = System.currentTimeMillis() - target.baseFile.lastModified()
+          if (age !in 0L..86400000L || target.baseFile.length() !in 1L..600000L) {
+            target.delete()
+            null
+          } else String(target.readFully(), Charsets.US_ASCII)
+        }
+        "write" -> {
+          if (blob.isEmpty()) target.delete()
+          else {
+            require(blob.length <= 600000)
+            check(folder.isDirectory || folder.mkdirs())
+            val stream = target.startWrite()
+            try {
+              stream.write(blob.toByteArray(Charsets.US_ASCII))
+              target.finishWrite(stream)
+            } catch (e: Exception) { target.failWrite(stream); throw e }
+          }
+          null
+        }
+        else -> error("Unknown avatar cache action")
+      }
+    }
+  }
+
   @ReactMethod fun load(p: Promise) = runSafe(p) {
     if (file.baseFile.exists()) String(file.readFully(), Charsets.UTF_8) else null
   }

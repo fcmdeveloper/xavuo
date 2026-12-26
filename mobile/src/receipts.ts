@@ -1,3 +1,4 @@
+import { collapseFragments } from './fragment.ts'
 import type { Profile } from './core.ts'
 import { canAcknowledge } from './social.ts'
 import { privateMode, realm, walletId } from './realms.ts'
@@ -82,9 +83,13 @@ export function trackReceipts(before: Profile, next: Profile): Profile {
   const after = before.autoReadAfter
   if (!readsEnabled(before) || !after) return next
   const candidates = new Set(before.readCandidates)
-  const known = new Set(before.letters?.map((l) => l.hash))
+  const known = new Set(
+    collapseFragments(before.letters ?? [])
+      .filter((l) => l.event?.kind !== 'fragment')
+      .map((l) => l.hash)
+  )
   const fresh = new Set(next.unread)
-  for (const x of next.letters ?? []) {
+  for (const x of collapseFragments(next.letters ?? [])) {
     if (x.from === next.account && x.event?.kind === 'read') candidates.delete(x.event.message)
     if (x.event?.kind === 'edit') candidates.delete(x.event.previous)
     if (
@@ -118,10 +123,12 @@ export function automaticPeer(p: Profile, hash: string) {
     p.trouble
   )
     return
-  const message = p.letters?.find((x) => x.hash === hash)
+  const message = collapseFragments(p.letters ?? []).find((x) => x.hash === hash)
   if (
     !message ||
     message.event ||
+    (message.parts &&
+      p.hiddenMessages?.includes([message.from, message.to, message.parts.batch].join('.'))) ||
     message.ledger <= p.autoReadAfter ||
     !canAcknowledge(p, hash, message.from)
   )
