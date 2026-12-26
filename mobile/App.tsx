@@ -47,7 +47,7 @@ import { KeyboardFrame } from './src/keyboardFrame'
 import { inactivity, delays, delayFor } from './src/inactivity'
 import { UserActivity, Button, T, Input, PinDots, Mark, center, row, spread, useNetwork } from './src/ui'
 import { generate, identify, type Profile, type Session, type Words } from './src/core'
-import { unlockGate } from './src/autoUnlock'
+import { unlockGate, unlockTiming, type EntryMethod } from './src/autoUnlock'
 import { ContactCode } from './src/contactCode'
 import { Balance } from './src/balance'
 import { incomingInvitations } from './src/groups'
@@ -62,7 +62,6 @@ import {
   ReusedPin,
   requireAppLock,
   readDeviceAccess,
-  hasBio,
   configureBio,
   unlockBio,
   hasTones,
@@ -71,7 +70,7 @@ import {
   requestBadge,
   demoAlert,
   watchActivity,
-  hasProfile,
+  lockStatus,
   resetLocal,
   entropy,
   unlock,
@@ -429,7 +428,8 @@ function Client({ restart }: { restart: () => void }) {
     [first, confirm] = useState(''),
     [error, fail] = useState<Key>(),
     [busy, working] = useState(false)
-  const [created, createdNow] = useState(false)
+  const [entryMethod, setEntryMethod] = useState<EntryMethod>('pin')
+  const timing = unlockTiming(entryMethod, Platform.OS === 'ios', reduced)
   const [returnPage, origin] = useState<Page>('welcome')
   const wordBack = useRef<(() => boolean) | undefined>(undefined)
   const epoch = useRef(0),
@@ -553,8 +553,8 @@ function Client({ restart }: { restart: () => void }) {
     go('start')
     select('messages')
     writes.current
-      .then(() => Promise.all([hasProfile(), hasBio().catch(() => false)]))
-      .then(([exists, enabled]) => {
+      .then(lockStatus)
+      .then(({ exists, enabled }) => {
         if (current !== epoch.current) return
         setBio(enabled)
         setAutoPrompt(exists && gate.pending())
@@ -610,15 +610,17 @@ function Client({ restart }: { restart: () => void }) {
       () => {
         if (AppState.currentState === 'active') setReveal(true)
       },
-      reduced ? 0 : 220
+      timing.lead
     )
     return () => clearTimeout(timer)
-  }, [page, foreground, reduced])
+  }, [page, foreground, timing.lead])
   useEffect(() => {
     if (page !== 'success' || !foreground || !reveal) return
-    const timer = setTimeout(() => go('home'), reduced ? 450 : 1550)
+    const timer = setTimeout(() => {
+      if (AppState.currentState === 'active' && key.current) go('home')
+    }, timing.visible)
     return () => clearTimeout(timer)
-  }, [page, foreground, reveal, reduced])
+  }, [page, foreground, reveal, timing.visible])
   const chatBack = useRef<(() => boolean) | undefined>(undefined)
   function back() {
     if (dialog) {
@@ -970,7 +972,7 @@ function Client({ restart }: { restart: () => void }) {
         try {
           await change
         } catch {
-          const enabled = await hasBio().catch(() => false)
+          const { enabled } = await lockStatus().catch(() => ({ enabled: false }))
           if (active()) {
             fail('storage')
             setBio(enabled)
@@ -1028,7 +1030,7 @@ function Client({ restart }: { restart: () => void }) {
             mute(prefs[2] === '1')
             vibrate(prefs[3] === '1')
           }
-          createdNow(page === 'pin' && !prefs)
+          setEntryMethod(page === 'pin' && !prefs ? 'create' : 'pin')
           wipe()
           go('success')
         } catch {
@@ -1272,7 +1274,7 @@ function Client({ restart }: { restart: () => void }) {
       wait.current = 0
       key.current = opened.session
       adopt(opened.profile)
-      createdNow(false)
+      setEntryMethod('biometric')
       wipe()
       go('success')
     }, 'bioError')
@@ -1732,8 +1734,8 @@ function Client({ restart }: { restart: () => void }) {
         if (!foreground || !reveal) return null
         return (
           <View style={center}>
-            <Emblem replay={t('replay')} success />
-            <Rise delay={460}>{title(created ? 'ready' : 'open')}</Rise>
+            <Emblem replay={t('replay')} success quick={timing.quick} />
+            <Rise delay={timing.caption}>{title(entryMethod === 'create' ? 'ready' : 'open')}</Rise>
           </View>
         )
       case 'about':

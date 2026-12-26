@@ -1,5 +1,5 @@
 import { useContacts } from './PublicPanel'
-import { useDeliveryCost } from './useDeliveryCost'
+import { quickSendHint, useDeliveryCost } from './useDeliveryCost'
 import { useMessageMenu } from './messageMenu'
 import { hideKey } from './social'
 import { unreadCounts } from './unread'
@@ -886,7 +886,7 @@ export function Chat({
     if (p.quickSend || p.mainnet) return enqueue()
     showDialog(
       t('publish'),
-      [text, address, price(1), t('warn')].join('\n\n'),
+      [text, address, price(1), t('gPublic'), quickSendHint(t)].join('\n\n'),
       [
         { text: t('cancel'), style: 'cancel' },
         { text: t('publish'), onPress: enqueue },

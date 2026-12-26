@@ -69,7 +69,6 @@ export const preferences = (value = '') => native.preferences(value)
 export const tap = (success = false) => native.tap(success)
 export const entropy = async () => base64.decode(await native.random())
 export const resetLocal = (reason: string) => native.resetLocal(reason)
-export const hasProfile = async () => (await native.load()) != null
 export const persist = async (profile: Profile, session: Session, active = () => true) => {
   const bytes = await entropy()
   if (!active()) throw Error()
@@ -119,9 +118,17 @@ export async function requestBadge() {
   return native.requestBadge()
 }
 const slot = (proof: string) => proof.split('.')[0]
-export async function hasBio() {
+// Detect the local profile and its biometric setting with a single read.
+// Never retain ciphertext or a session key across the locked screen.
+export async function lockStatus() {
   const blob = await native.load()
-  return !!blob && native.hasBio(slot(JSON.parse(blob)[1]))
+  if (blob == null) return { exists: false, enabled: false }
+  try {
+    const enabled = await native.hasBio(slot(JSON.parse(blob)[1]))
+    return { exists: true, enabled }
+  } catch {
+    return { exists: true, enabled: false }
+  }
 }
 export async function configureBio(session: Session, enable: boolean, title: string, cancel: string) {
   const id = slot(session.proof)

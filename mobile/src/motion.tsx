@@ -174,10 +174,12 @@ const stars = Array.from({ length: 14 }, (_, i) => ({
 }))
 export function Emblem({
   success = false,
+  quick = false,
   replay,
   small = false,
 }: {
   success?: boolean
+  quick?: boolean
   replay: string
   small?: boolean
 }) {
@@ -195,22 +197,26 @@ export function Emblem({
     const a = Animated.parallel([
       Animated.timing(draw, {
         toValue: 1,
-        duration: 760,
+        duration: quick ? 300 : 760,
         easing: Easing.bezier(0.6, 0.02, 0.15, 1),
         useNativeDriver: false,
       }),
       Animated.timing(bloom, {
         toValue: 1,
-        delay: 340,
-        duration: 850,
+        delay: quick ? 115 : 340,
+        duration: quick ? 355 : 850,
         easing: Easing.out(Easing.cubic),
         useNativeDriver: true,
       }),
-      Animated.spring(word, { toValue: 1, delay: 410, speed: 15, bounciness: 6, useNativeDriver: true }),
-      Animated.spring(dot, { toValue: 1, delay: 740, speed: 17, bounciness: 14, useNativeDriver: true }),
+      ...(!success
+        ? [
+            Animated.spring(word, { toValue: 1, delay: 410, speed: 15, bounciness: 6, useNativeDriver: true }),
+            Animated.spring(dot, { toValue: 1, delay: 740, speed: 17, bounciness: 14, useNativeDriver: true }),
+          ]
+        : []),
       Animated.timing(spin, {
         toValue: 0.15,
-        duration: 4200,
+        duration: quick ? 1600 : 4200,
         isInteraction: false,
         easing: Easing.out(Easing.quad),
         useNativeDriver: true,
@@ -219,12 +225,12 @@ export function Emblem({
     a.start()
     const tick = setTimeout(() => {
       if (haptics && (count || success)) tap(true)
-    }, 650)
+    }, quick ? 240 : 650)
     return () => {
       clearTimeout(tick)
       a.stop()
     }
-  }, [draw, bloom, word, dot, spin, count, reduced, haptics, success])
+  }, [draw, bloom, word, dot, spin, count, reduced, haptics, success, quick])
   const brand = c.background === themes.dark.background ? c.accent : c.text
   const size = small ? (success ? 88 : 168) : 222
   return (

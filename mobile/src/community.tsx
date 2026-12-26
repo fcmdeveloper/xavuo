@@ -1,5 +1,5 @@
 import { collection, requireCollection, CollectionError } from './nfts'
-import { useDeliveryCost } from './useDeliveryCost'
+import { quickSendHint, useDeliveryCost } from './useDeliveryCost'
 import { checkFunds } from './cost'
 import { ChannelOrder } from './ChannelOrder'
 import { MLSPanel } from './MLSPanel'
@@ -657,6 +657,7 @@ export function Community({
       ),
       price(plan.length),
       t('gPublic'),
+      ...(enqueue && !p.mainnet ? [quickSendHint(t)] : []),
     ].join('\n\n')
     showDialog(
       t(key),

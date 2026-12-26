@@ -1,10 +1,11 @@
 import React, { useContext, useEffect, useState } from 'react'
 import { View } from 'react-native'
 import type { Profile } from './core'
-import { Colors } from './motion'
-import { Button, T, spread } from './ui'
+import { Colors, Icon, Touch } from './motion'
+import { DialogContext } from './dialog'
+import { Button, T, row, spread } from './ui'
 import type { Tr } from './workspace'
-import { usage, wallet, xrp } from './wallet'
+import { formatCount, usage, wallet, xrp } from './wallet'
 
 export function Balance({
   p,
@@ -22,6 +23,7 @@ export function Balance({
   done: (pulling: false) => void
 }) {
   const c = useContext(Colors)
+  const dialog = useContext(DialogContext)
   const [data, show] = useState<Awaited<ReturnType<typeof wallet>> | 'error'>()
   useEffect(() => {
     let active = true
@@ -41,6 +43,16 @@ export function Balance({
     }
   }, [reload, p.account, done])
   const { sent, fees, missing } = usage(p)
+  const estimate = data && data !== 'error' ? data.estimate : undefined
+  const capacity = estimate
+    ? '≈ ' + formatCount(estimate.count) + ' ' + t(estimate.count === 1n ? 'capacityOne' : 'capacityMany')
+    : t('capacityUnavailable')
+  function explain() {
+    const detail = estimate
+      ? '1 drop + ' + estimate.fee + ' drops = ' + xrp(estimate.perMessage) + '\n\n' + t('capacityHelp')
+      : t('capacityFeeHelp')
+    dialog(t('messageCapacity'), detail, [], 'info')
+  }
   return (
     <View style={{ backgroundColor: c.surface, borderRadius: 20, padding: 18, gap: 10 }}>
       <View style={spread}>
@@ -57,6 +69,17 @@ export function Balance({
           <T color={c.accent} size={27} w={2}>
             {xrp(data.available)}
           </T>
+          <Touch
+            label={capacity + ' · ' + t('details')}
+            onPress={explain}
+            style={{ ...row, gap: 8, marginVertical: -6 }}
+          >
+            <Icon name="messages" size={18} color={estimate ? c.accent : c.muted} />
+            <T size={15} w={1} style={{ flex: 1 }} color={estimate ? c.text : c.muted}>
+              {capacity}
+            </T>
+            <Icon name="info" size={18} color={c.muted} />
+          </Touch>
           <T size={14}>
             {t('balance')} · {xrp(data.balance)}
           </T>

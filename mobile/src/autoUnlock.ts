@@ -20,3 +20,13 @@ export function unlockGate() {
     },
   }
 }
+
+export type EntryMethod = 'create' | 'pin' | 'biometric'
+
+// These timings start after authentication, once the app is visible again.
+export function unlockTiming(method: EntryMethod, ios: boolean, reduced: boolean) {
+  const quick = ios && method === 'biometric'
+  const lead = reduced ? 0 : quick ? 40 : 220
+  const visible = quick ? (reduced ? 150 : 600) : reduced ? 450 : 1550
+  return { quick, lead, visible, caption: quick ? 80 : 460 }
+}

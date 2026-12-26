@@ -1136,6 +1136,11 @@ export const strings = {
     'Benachrichtigungsrechte prüfen.',
   ],
   quick: ['One-tap messages', 'Mensajes con un toque', 'Nachrichten mit einem Tippen'],
+  quickHint: [
+    'To send without confirming each message, turn on',
+    'Para enviar sin confirmar cada mensaje, activa',
+    'Für den Versand ohne Einzelbestätigung aktiviere',
+  ],
   quickWarn: [
     'Send direct and channel messages immediately. Each recipient costs 1 Testnet drop plus up to 100 drops in fees. Addresses and encrypted data are public.',
     'Envía mensajes directos y de canales de inmediato. Cada destinatario cuesta 1 drop de Testnet más hasta 100 de comisión. Las direcciones y los datos cifrados son públicos.',
@@ -1144,6 +1149,24 @@ export const strings = {
   available: ['Available above reserve', 'Disponible sobre la reserva', 'Über der Reserve verfügbar'],
   balance: ['Balance', 'Saldo', 'Guthaben'],
   reserve: ['Estimated reserve', 'Reserva estimada', 'Geschätzte Reserve'],
+  messageCapacity: ['Direct messages', 'Mensajes directos', 'Direktnachrichten'],
+  capacityOne: ['direct message', 'mensaje directo', 'Direktnachricht'],
+  capacityMany: ['direct messages', 'mensajes directos', 'Direktnachrichten'],
+  capacityUnavailable: [
+    'Message estimate unavailable',
+    'Estimación de mensajes no disponible',
+    'Nachrichtenschätzung nicht verfügbar',
+  ],
+  capacityHelp: [
+    'Based on the balance above the reserve and the fee at the last refresh. Fees can change. Pending transactions are not deducted. Group messages cost one delivery per recipient.',
+    'Usamos el saldo por encima de la reserva y la última comisión consultada. Esta puede variar. No se descuentan operaciones pendientes. En grupos se paga un envío por destinatario.',
+    'Grundlage sind das Guthaben über der Reserve und die Gebühr der letzten Abfrage. Gebühren können sich ändern. Offene Transaktionen sind nicht abgezogen. In Gruppen kostet jeder Empfänger eine Zustellung.',
+  ],
+  capacityFeeHelp: [
+    'Refresh to check the network fee. XAVUO does not sign above 100 drops per delivery.',
+    'Desliza hacia abajo para consultar la comisión de red. XAVUO no firma si supera 100 drops por envío.',
+    'Zum Aktualisieren nach unten ziehen. XAVUO signiert nicht bei Gebühren über 100 Drops pro Zustellung.',
+  ],
   chatUsage: [
     'Local chat history · outgoing',
     'Historial local de chats · envíos',

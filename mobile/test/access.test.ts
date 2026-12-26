@@ -29,6 +29,7 @@ const {
   PinStorageUncertain,
   unlock,
   unlockBio,
+  lockStatus,
   readDeviceAccess,
   allowDeviceAccess,
   requireAppLock,
@@ -242,4 +243,27 @@ test('address copy writes just a classic account and rejects contact cards', asy
   await assert.rejects(copyAddress('xavuo-tn-v2.' + profile.account + '.public'))
   await assert.rejects(copyAddress(profile.pin))
   assert.deepEqual(writes, [profile.account])
+})
+
+test('one profile read checks biometric enrollment and falls back to PIN if unavailable', async () => {
+  const { blob } = await setup()
+  const native = NativeModules.XavuoDevice
+  let reads = 0
+  native.load = async () => {
+    reads++
+    return blob
+  }
+  native.hasBio = async (id: string) => id === 'temporary'
+  assert.deepEqual(await lockStatus(), { exists: true, enabled: true })
+  assert.equal(reads, 1)
+  native.hasBio = async () => {
+    throw Error('Unavailable')
+  }
+  assert.deepEqual(await lockStatus(), { exists: true, enabled: false })
+  native.load = async () => null
+  assert.deepEqual(await lockStatus(), { exists: false, enabled: false })
+  native.load = async () => {
+    throw Error('Disk')
+  }
+  await assert.rejects(lockStatus(), /Disk/)
 })

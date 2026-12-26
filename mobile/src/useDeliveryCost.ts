@@ -3,6 +3,10 @@ import { cost, quoteFee, xrp } from './cost'
 import { network } from './transport'
 import type { Tr } from './workspace'
 
+export function quickSendHint(t: Tr) {
+  return t('quickHint') + '\n' + [t('settings'), t('chats'), t('quick')].join(' → ')
+}
+
 // The quote is informational. Recheck the current fee and funds before every signature.
 export function useDeliveryCost(t: Tr) {
   const [quote, set] = useState<{ fee: string; until: number }>()
