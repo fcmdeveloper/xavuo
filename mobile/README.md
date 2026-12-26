@@ -2,6 +2,12 @@
 
 **Cliente experimental sin auditoría.** Testnet es la red inicial. Los laboratorios, el faucet, la gestión de grupos, los respaldos en XRPL y la creación de líneas de confianza siguen en Testnet. La compilación normal permite consultar direcciones públicas de Mainnet. La firma en Mainnet queda desactivada por defecto.
 
+## Cambiar de billetera
+
+Si tienes varias billeteras en la misma red, toca la flecha junto a tu avatar o al título de **Mi identidad**. La marca ✓ indica la billetera activa. Elige otra por su nombre y dirección para abrir sus mensajes. Tocar el avatar sigue abriendo tu perfil.
+
+El selector muestra solo billeteras de la red actual y excluye las direcciones de consulta de NFT. Para elegir otra red o añadir una billetera, ve a **Ajustes → Red y billeteras**.
+
 ## Pagos en el chat · Testnet
 
 ### Enviar directamente

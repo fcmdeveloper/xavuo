@@ -1,11 +1,26 @@
 import type { Profile } from './core.ts'
 import { nodes, checkedLedger, financialKey } from './core.ts'
+import { appearance } from './avatars.ts'
 import { privateMode } from './privateMode.ts'
 export { privateMode }
 export type Realm = 'Testnet' | 'Mainnet'
 export const realm = (p?: Pick<Profile, 'mainnet'>): Realm => (p?.mainnet ? 'Mainnet' : 'Testnet')
 export const walletId = (p: Profile) => realm(p) + '.' + p.account
 export const wallets = (p: Profile) => [p, ...(p.otherWallets ?? [])].filter((x) => x.account)
+// Only display data belongs in the quick picker. Do not query inactive accounts for avatars.
+export function quickWallets(p: Profile) {
+  if (!p.account) return []
+  const local = wallets(p).filter((w) => realm(w) === realm(p))
+  if (local.length < 2) return []
+  return local.map((w) => ({
+    account: w.account,
+    name: w.persona?.name.trim() || '',
+    avatar: w.persona?.avatar ?? 0,
+    color: appearance(w).wallet,
+    selected: walletId(w) === walletId(p),
+    fundsOnly: w.recovery === 'funds',
+  }))
+}
 export const hasRealKeys = (p: Profile) => wallets(p).some((w) => w.mainnet && financialKey(w))
 export function switchWallet(p: Profile, network: Realm, account?: string, added?: Profile): Profile {
   if (network !== 'Mainnet' && network !== 'Testnet') throw Error('Network')

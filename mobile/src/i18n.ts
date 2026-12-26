@@ -1748,6 +1748,7 @@ export const strings = {
     'Desbloquear para cambiar de red',
     'Zum Netzwerkwechsel entsperren',
   ],
+  switchWallet: ['Switch wallet', 'Cambiar billetera', 'Wallet wechseln'],
   wallets: ['Network and wallets', 'Red y billeteras', 'Netzwerk und Wallets'],
   newWallet: ['Create wallet', 'Crear billetera', 'Wallet erstellen'],
   emptyWallets: [

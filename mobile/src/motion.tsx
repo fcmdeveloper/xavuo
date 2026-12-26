@@ -37,6 +37,7 @@ const paths = {
   folder: 'M3 7V5Q3 3 5 3H9L12 6H19Q21 6 21 8V18Q21 20 19 20H5Q3 20 3 18ZM3 10H21',
   archive: 'M3 4H21V9H3ZM5 9V19Q5 21 7 21H17Q19 21 19 19V9M10 13H14',
   search: 'M18 10a8 8 0 1 1-16 0 8 8 0 1 1 16 0ZM16 16l6 6',
+  chevronDown: 'M6 9l6 6 6-6',
   arrowUp: 'M12 20V4M5 11l7-7 7 7',
   invoice: 'M5 3h14v18l-3.5-2-3.5 2-3.5-2L5 21ZM15 8h-4a1.5 1.5 0 0 0 0 3h2a1.5 1.5 0 0 1 0 3H9m3-8v2m0 6v2',
   time: 'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 7v5l3 2',

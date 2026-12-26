@@ -5,13 +5,14 @@ import { PublicPanel, SelfAvatar } from './src/PublicPanel'
 import { cleared } from './src/publicProfile'
 import { TrustScreen } from './src/TrustScreen'
 import { Authorization } from './src/Authorization'
-import { Wallets, WatchPanel, NetworkSelector } from './src/Wallets'
+import { WalletChoices, Wallets, WatchPanel, NetworkSelector } from './src/Wallets'
 import { MessageJourney } from './src/MessageJourney'
 import {
   realm,
   selectRuntime,
   privateMode,
   hasRealKeys,
+  quickWallets,
   switchWallet,
   walletId,
   wallets,
@@ -161,9 +162,10 @@ function Client({ restart }: { restart: () => void }) {
     [mode, theme] = useState(0)
 
   const system = useColorScheme(),
-    { height, fontScale } = useWindowDimensions(),
+    { height, width, fontScale } = useWindowDimensions(),
     small = height < 760,
-    brandScale = Math.min(fontScale, 1.25)
+    brandLimit = width < 350 ? 1.1 : 1.25,
+    brandScale = Math.min(fontScale, brandLimit)
   const palette = themes[mode === 2 ? (system === 'light' ? 'light' : 'dark') : mode === 1 ? 'light' : 'dark']
 
   const [motion, mute] = useState(false),
@@ -1456,12 +1458,44 @@ function Client({ restart }: { restart: () => void }) {
       </View>
     )
   }
+  const choices = profile && (page === 'home' || page === 'profile') ? quickWallets(profile) : []
+  const canSwitch = choices.length > 1
+  function pickWallet() {
+    const session = key.current
+    if (!session || !profile || !canSwitch || busy || locking.current) return
+    const owner = walletId(profile)
+    showDialog(
+      t('switchWallet'),
+      <WalletChoices
+        choices={choices}
+        network={networkName}
+        t={t}
+        onPick={(account) => {
+          dismiss()
+          const current = latest.current
+          if (
+            !current ||
+            key.current !== session ||
+            locking.current ||
+            AppState.currentState !== 'active' ||
+            walletId(current) !== owner ||
+            !quickWallets(current).some((w) => w.account === account && !w.selected)
+          )
+            return
+          changeWallet(networkName, account)
+        }}
+      />,
+      [{ text: t('cancel'), style: 'cancel' }],
+      'info'
+    )
+  }
   function changeWallet(network: Realm, account?: string, added?: Profile) {
     const session = key.current
     if (!session || !profile) return
     if (added?.mainnet && (!privateMode || openAccess)) return showDialog(t('appLock'), t('mainLock'))
     job(async (active) => {
-      if (!latest.current || key.current !== session) return
+      await writes.current
+      if (!active() || !latest.current || key.current !== session || locking.current) return
       const next = switchWallet(latest.current, network, account, added)
       if (next.mainnet && financialKey(next) && openAccess) throw Error()
       if (latest.current.alerts?.background) await watchActivity(undefined, '')
@@ -2298,7 +2332,23 @@ function Client({ restart }: { restart: () => void }) {
       case 'profile':
         return (
           <>
-            {title('profile')}
+            {canSwitch ? (
+              <View style={spread}>
+                <T size={28} w={2} style={{ flex: 1 }}>
+                  {t('profile')}
+                </T>
+                <Touch
+                  label={t('switchWallet')}
+                  disabled={busy}
+                  onPress={pickWallet}
+                  style={{ backgroundColor: c.surface, borderRadius: 24 }}
+                >
+                  <Icon name="chevronDown" size={22} color={c.accent} />
+                </Touch>
+              </View>
+            ) : (
+              title('profile')
+            )}
             {profile?.account && (
               <T color={c.accent} w={1}>
                 {t(
@@ -2722,7 +2772,14 @@ function Client({ restart }: { restart: () => void }) {
                       page !== 'vault' &&
                       page !== 'circle' &&
                       page !== 'chat' && (
-                        <View style={{ ...spread, paddingHorizontal: 18, paddingVertical: 6 }}>
+                        <View
+                          style={{
+                            ...spread,
+                            gap: canSwitch ? 4 : 12,
+                            paddingHorizontal: canSwitch && width < 370 ? 8 : 18,
+                            paddingVertical: 6,
+                          }}
+                        >
                           {top ? (
                             <Touch
                               label={t('about') + ' · XRPL ' + networkName}
@@ -2743,7 +2800,7 @@ function Client({ restart }: { restart: () => void }) {
                                 <T
                                   w={2}
                                   size={24}
-                                  maxFontSizeMultiplier={1.25}
+                                  maxFontSizeMultiplier={brandLimit}
                                   style={{ lineHeight: 26, includeFontPadding: false }}
                                   color={palette === themes.light ? themes.dark.background : palette.accent}
                                 >
@@ -2768,7 +2825,7 @@ function Client({ restart }: { restart: () => void }) {
                                     }
                                     w={2}
                                     size={12}
-                                    maxFontSizeMultiplier={1.25}
+                                    maxFontSizeMultiplier={brandLimit}
                                     style={{ lineHeight: 15, includeFontPadding: false }}
                                   >
                                     XRPL {page === 'locked' ? '' : networkName}
@@ -2782,22 +2839,35 @@ function Client({ restart }: { restart: () => void }) {
                             </Touch>
                           )}
                           {top ? (
-                            <View style={row}>
+                            <View style={canSwitch ? { ...row, gap: 4 } : row}>
                               {page === 'home' && !!profile?.account && (
-                                <Touch label={t('profile')} onPress={() => go('profile')}>
-                                  <SelfAvatar p={profile} size={38}>
-                                    {profile?.persona ? (
-                                      <Avatar
-                                        account={profile.account}
-                                        nft={profile.persona?.nft}
-                                        index={profile.persona.avatar}
-                                        size={38}
-                                      />
-                                    ) : (
-                                      <Icon name="contacts" />
-                                    )}
-                                  </SelfAvatar>
-                                </Touch>
+                                <View
+                                  style={
+                                    canSwitch
+                                      ? { ...row, gap: 0, backgroundColor: c.surface, borderRadius: 24 }
+                                      : row
+                                  }
+                                >
+                                  <Touch label={t('profile')} onPress={() => go('profile')}>
+                                    <SelfAvatar key={walletId(profile)} p={profile} size={38}>
+                                      {profile?.persona ? (
+                                        <Avatar
+                                          account={profile.account}
+                                          nft={profile.persona?.nft}
+                                          index={profile.persona.avatar}
+                                          size={38}
+                                        />
+                                      ) : (
+                                        <Icon name="contacts" />
+                                      )}
+                                    </SelfAvatar>
+                                  </Touch>
+                                  {canSwitch && (
+                                    <Touch label={t('switchWallet')} disabled={busy} onPress={pickWallet}>
+                                      <Icon name="chevronDown" size={20} color={c.accent} />
+                                    </Touch>
+                                  )}
+                                </View>
                               )}
                               <Touch label={t('settings')} onPress={() => settings('settings')}>
                                 <Icon name="settings" />

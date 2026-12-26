@@ -6,6 +6,7 @@ import { publicCode, mine, pair, parseCode, seal, open } from '../src/envelope.t
 import {
   realm,
   wallets,
+  quickWallets,
   switchWallet,
   selectRuntime,
   hasRealKeys,
@@ -16,6 +17,53 @@ import {
 import { watchAddress, addWatch, watchNFTs } from '../src/nftWatch.ts'
 import { prepare, sync, fund } from '../src/transport.ts'
 const rng = async () => randomBytes(48)
+test('quick picker excludes watch addresses, empty networks and wallets on other networks', async () => {
+  const one = await identify(generate(await rng()))
+  const two = await identify(generate(await rng()))
+  const mixed = {
+    ...one,
+    nftWatch: [watchAddress('Testnet', two.account)],
+    otherWallets: [{ ...one, mainnet: true as const }],
+  }
+  assert.deepEqual(quickWallets(one), [])
+  assert.deepEqual(quickWallets(mixed), [])
+  assert.deepEqual(quickWallets(switchWallet(one, 'Mainnet')), [])
+  const active = switchWallet(mixed, 'Testnet', two.account, two)
+  assert.deepEqual(
+    quickWallets(active).map((w) => w.account),
+    [two.account, one.account]
+  )
+  assert.deepEqual(quickWallets(switchWallet(active, 'Mainnet')), [])
+  const main = switchWallet(active, 'Mainnet', two.account, { ...two, mainnet: true })
+  assert.deepEqual(
+    quickWallets(main).map((w) => w.account),
+    [two.account, one.account]
+  )
+})
+
+test('quick picker exposes only display fields and preserves wallet data across a switch', async () => {
+  const first = {
+    ...(await identify(generate(await rng()))),
+    persona: { name: 'Lago', avatar: 11, bio: 'private' },
+    walletColor: 2,
+    unread: ['a'],
+    notes: [{ title: 'one', body: 'two' }],
+  }
+  const second = await identify({ ...generate(await rng()), passphrase: '' }, false, 'funds')
+  const active = switchWallet(first, 'Testnet', second.account, second)
+  assert.deepEqual(quickWallets(active), [
+    { account: second.account, name: '', avatar: 0, color: 0, selected: true, fundsOnly: true },
+    { account: first.account, name: 'Lago', avatar: 11, color: 2, selected: false, fundsOnly: false },
+  ])
+  const back = switchWallet(active, realm(active), first.account)
+  assert.deepEqual(back.notes, first.notes)
+  assert.deepEqual(back.unread, first.unread)
+  assert.equal(quickWallets(back)[0].account, first.account)
+  assert.equal(quickWallets(back)[0].selected, true)
+  assert.equal(quickWallets(back)[1].selected, false)
+  assert.deepEqual(switchWallet(back, 'Testnet', second.account), active)
+})
+
 test('switching into an empty realm never inherits the other profile or its queues, and the selection persists encrypted', async () => {
   const words = generate(await rng())
   const base = await identify(words),

@@ -1,5 +1,5 @@
 import React, { useContext, useEffect, useState } from 'react'
-import { View, Keyboard } from 'react-native'
+import { View, Keyboard, ScrollView } from 'react-native'
 import { Colors, Icon, Rise, Touch } from './motion'
 import { T, row, Input, Button } from './ui'
 import { DialogContext, toneColor } from './dialog'
@@ -11,6 +11,72 @@ import type { Key } from './i18n'
 import { Artwork, GnocchitoGallery } from './NFTChoice'
 import { watchNFTs, addWatch, watchKey, watchAddress, type WatchAddress } from './nftWatch'
 import { short } from './social'
+import { Avatar } from './avatar'
+import { dark, light } from './avatars'
+import { themes } from './brand'
+import type { quickWallets } from './realms'
+
+export function WalletChoices({
+  choices,
+  network,
+  t,
+  onPick,
+}: {
+  choices: ReturnType<typeof quickWallets>
+  network: Realm
+  t: Tr
+  onPick: (account: string) => void
+}) {
+  const c = useContext(Colors)
+  const colors = c.background === themes.dark.background ? dark : light
+  return (
+    <ScrollView style={{ flexShrink: 1 }} contentContainerStyle={{ gap: 8 }} alwaysBounceVertical={false}>
+      <T w={1} size={14} color={c.muted}>
+        XRPL {network}
+      </T>
+      {choices.map(({ account, name, avatar, color, selected, fundsOnly }) => {
+        const ink = colors[color]
+        const kind = fundsOnly ? t('fundsOnly') : ''
+        return (
+          <Touch
+            key={account}
+            label={[name, account, kind].filter(Boolean).join(', ')}
+            selected={selected}
+            onPress={() => onPick(account)}
+            style={{
+              ...row,
+              gap: 10,
+              padding: 12,
+              borderRadius: 16,
+              backgroundColor: selected ? ink + '14' : c.surface,
+              borderColor: selected ? ink : 'transparent',
+              borderWidth: 1,
+            }}
+          >
+            <Avatar index={avatar} size={36} />
+            <View style={{ flex: 1, gap: 3 }}>
+              {!!name && (
+                <T w={2} limit={1}>
+                  {name}
+                </T>
+              )}
+              <T w={1} color={ink} size={14}>
+                {short(account)}
+              </T>
+              {!!kind && (
+                <T size={12} color={c.muted}>
+                  {kind}
+                </T>
+              )}
+            </View>
+            {selected && <Icon name="check" color={ink} size={20} />}
+          </Touch>
+        )
+      })}
+    </ScrollView>
+  )
+}
+
 type Props = { p: Profile; t: Tr; busy: boolean }
 export function WatchPanel({ p, t, busy, save }: Props & { save: (list: WatchAddress[]) => void }) {
   const c = useContext(Colors),
