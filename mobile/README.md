@@ -36,6 +36,30 @@ Las pruebas locales de `test/vault.test.ts` cubren migración, autoguardado, rec
 
 En un ensayo independiente con el código móvil en Node, una cuenta de prueba publicó dos versiones cifradas de 389 y 433 bytes. Se validaron en los ledgers 810919 y 810921 con 10 drops de comisión cada una. Desde la identidad reconstruida se recuperaron ambas con la contraseña adicional. La segunda lectura mantuvo una nota, dos versiones y una sola versión actual. La consulta llegó al origen de esa cuenta. Falta comprobar este flujo en teléfonos físicos.
 
+### Ensayo con dos teléfonos
+
+La compilación `803c2c5` se instaló como actualización de la app existente en iOS y Android. Se verificaron la firma y el arranque de ambos clientes y la coincidencia del APK instalado con el de desarrollo. La instalación por sí sola no acredita que se pueda desbloquear un perfil.
+
+Para repetir la prueba, conserva las identidades independientes de ambos teléfonos. No copies secretos ni códigos de una cuenta a la otra. Cada bóveda privada pertenece a su propia identidad.
+
+1. Crea una bóveda de prueba con contraseña adicional. Deja desactivada la migración. En una nota escribe dos textos ficticios sucesivos, esperando el aviso de guardado entre cambios. Comprueba las dos versiones con el reloj.
+2. Envía la app a segundo plano, vuelve y comprueba tanto el PIN como el bloqueo independiente de la bóveda. Restaura el primer texto y verifica que queda una versión nueva sin perder la segunda. Prueba la búsqueda, una subcarpeta, la papelera y la restauración.
+3. Si pruebas la exportación, importa el código íntegro en el mismo perfil y verifica que se mantiene el número de versiones. Evita compartirlo o usar un portapapeles sincronizado.
+4. Una lectura de **Recuperar desde Testnet** puede encontrar cero versiones si solo hay guardados locales. Comprueba que siguen intactos. Si decides publicar una versión de prueba, revisa la comisión y confirma el respaldo en ese teléfono. Mientras esté pendiente, el botón **Sincronizar mensajes** dentro del panel de respaldo de esta compilación consulta el estado de la operación. No es necesario reenviar para consultarlo.
+5. Tras la validación, repite la recuperación dos veces. Compara la cobertura y el historial. El número de versiones respaldadas puede ser menor que el total local. Para validar una recuperación desde cero se usa una identidad aislada en el laboratorio, sin borrar los perfiles físicos.
+
+### Capacidad del perfil local
+
+La prueba de carga de `test/vault.test.ts` corre sin red y usa una identidad sintética, una sola nota y un perfil inicialmente vacío. Serializa cada cambio, compara el tamaño con el límite nativo de 1 MiB y verifica el contenido de todas las revisiones después de reabrir, exportar e importar la última copia que cabe.
+
+| Cuerpo por versión | Versiones recuperadas | Bytes del perfil cifrado |
+| --- | ---: | ---: |
+| 100 caracteres ASCII | 120 | 55 724 |
+| 5 000 caracteres ASCII | 114 | 1 046 444 |
+| 5 000 caracteres con relleno de tres bytes UTF-8 | 38 | 1 024 664 |
+
+El recorrido corto se detuvo al llegar a 120 revisiones. En las otras dos series la siguiente revisión superó el límite. Estas cifras describen los datos de prueba en Node. Mensajes, contactos y otras bóvedas comparten ese espacio. La prueba no mide el rendimiento de la escritura nativa ni la capacidad del portapapeles.
+
 ## Conversaciones, solicitudes y perfil
 
 Actualiza ambos clientes para probar los eventos de contacto. El chat de texto conserva el formato XV03. Las versiones anteriores omiten los eventos XV04. Al actualizar, usa **Volver a consultar el historial** si ya habías pasado por esos ledgers.

@@ -364,3 +364,134 @@ test('autosave resets the idle countdown and cancels it when the editor closes',
   t.mock.timers.tick(851)
   assert.deepEqual(saved, ['xy'])
 })
+
+test('an encrypted export keeps local work and validation receipts on repeated import', async () => {
+  const { p, v, key, id, words } = await setup()
+  const record = ref(v.records[0])
+  const job = await prepareNote(p, v.id, record, rng, 1, 100, '10')
+  const confirmed = integrate(p, acceptNote(p, row(job), 110)!)
+  const original = exportText(await pack(p, v, v.records, rng))
+  const archived = await append(
+    confirmed,
+    confirmed.vaults![0],
+    key,
+    id,
+    { ...note, archived: true },
+    [record],
+    rng
+  )
+  const latest = putVault(confirmed, archived)
+  const profile = importText(importText(latest, original), original)
+  const stored = profile.vaults![0]
+  assert.equal(stored.records.length, 2)
+  assert.equal(stored.records[0].hash, job.hash)
+  assert.equal(stored.records[0].ledger, 102)
+  const books = readVersions(profile, stored, key)
+  assert.equal(filterNotes(books, '', 'all').length, 0)
+  assert.equal(filterNotes(books, 'viaje', 'archived', 'Test').length, 1)
+  const clean = await identify(words)
+  const copy = importText(clean, original)
+  assert.equal(copy.vaults![0].records[0].hash, undefined)
+  assert.throws(() => importText(clean, original.slice(0, -8)))
+  assert.equal(clean.vaults, undefined)
+})
+
+test('offline edits from two installations survive export, conflict resolution and replay', async () => {
+  const { p, v, key, id, words } = await setup()
+  const copy = exportText(await pack(p, v, v.records, rng))
+  const other = importText(await identify(words), copy)
+  const local = other.vaults![0]
+  const bases = [ref(v.records[0])]
+  const first = await append(p, v, key, id, { ...note, body: 'Edit A' }, bases, rng)
+  const secondKey = await openVault(other, local, '')
+  const second = await append(other, local, secondKey, id, { ...note, deleted: true }, bases, rng)
+  const branch = exportText(await pack(other, second, second.records, rng))
+  const joined = importText(putVault(p, first), branch)
+  const combined = joined.vaults![0]
+  const [book] = readVersions(joined, combined, key)
+  assert.equal(book.heads.length, 2)
+  assert.equal(book.versions.length, 3)
+  const chosen = book.heads.find((x) => !x.deleted)!
+  const resolved = await append(
+    joined,
+    combined,
+    key,
+    id,
+    chosen,
+    book.heads.map((x) => x.id),
+    rng
+  )
+  const replay = importText(putVault(joined, resolved), branch)
+  const session = { key: randomBytes(32), proof: 'local' }
+  const reopened = decodeProfile(encodeProfile(replay, session, await rng()), session)
+  const [after] = readVersions(reopened, reopened.vaults![0], secondKey)
+  assert.equal(after.versions.length, 4)
+  assert.equal(after.heads.length, 1)
+  assert.equal(after.heads[0].body, 'Edit A')
+  assert.equal(after.heads[0].deleted, false)
+})
+
+test('vaults with the same name stay isolated across migration, export and restore', async () => {
+  const { p, v, key } = await setup()
+  const old = { ...p, notes: [{ title: 'Legacy', body: 'Before vaults' }] }
+  const another = await createVault(old, v.name, '', rng)
+  const localKey = await openVault(old, another, '')
+  const moved = await migrate(old, another, localKey, rng)
+  const restored = importText(moved, exportText(await pack(p, v, v.records, rng)))
+  assert.equal(restored.vaults!.length, 2)
+  const [a, b] = restored.vaults!
+  assert.notEqual(a.id, b.id)
+  assert.throws(() => readVersions(restored, a, localKey))
+  assert.throws(() => readVersions(restored, b, key))
+  assert.equal(readVersions(restored, a, key)[0].heads[0].body, note.body)
+  assert.equal(readVersions(restored, b, localKey)[0].heads[0].body, 'Before vaults')
+  assert.equal(restored.notes.length, 0)
+})
+
+test('a near-limit encrypted profile reopens and exports its full version history', async (t) => {
+  // Match the native storage cap. Measure the serialized profile, including the outer base64 envelope.
+  const limit = 1024 * 1024
+  const session = { key: randomBytes(32), proof: 'x'.repeat(160) }
+  const words = generate(await rng())
+  const p = await identify(words)
+  for (const [fill, length] of [['x', 100], ['x', 5000], ['界', 5000]] as const) {
+    let vault = await createVault(p, 'Bench', '', rng)
+    const key = await openVault(p, vault, '')
+    const id = await randomId(rng)
+    let parents: string[] = []
+    let last = ''
+    const bodies: string[] = []
+    let exceeded = false
+    for (let i = 1; i <= 120; i++) {
+      const body = String(i).padStart(length, fill)
+      const content = { ...blankNote, title: 'Load', body }
+      const next = await append(p, vault, key, id, content, parents, rng)
+      const encoded = encodeProfile(putVault(p, next), session, await rng())
+      if (Buffer.byteLength(encoded) > limit) {
+        exceeded = true
+        break
+      }
+      bodies.push(body)
+      last = encoded
+      parents = [ref(next.records.at(-1)!)]
+      vault = next
+    }
+    key.fill(0)
+    assert.ok(bodies.length > 0)
+    assert.ok(!exceeded || Buffer.byteLength(last) > 0.95 * limit)
+    if (length === 100) assert.equal(bodies.length, 120)
+    const decoded = decodeProfile(last, session)
+    const saved = decoded.vaults![0]
+    const exported = exportText(await pack(decoded, saved, saved.records, rng))
+    const clean = importText(await identify(words), exported)
+    const restored = clean.vaults![0]
+    const opened = await openVault(clean, restored, '')
+    const books = readVersions(clean, restored, opened)
+    opened.fill(0)
+    assert.equal(books.length, 1)
+    assert.deepEqual(books[0].heads.map((x) => x.body), bodies.slice(-1))
+    assert.deepEqual(books[0].versions.map((x) => x.body).sort(), bodies.sort())
+    t.diagnostic(`${length} × ${fill}, ${bodies.length} revisions, ${Buffer.byteLength(last)} profile bytes`)
+  }
+  session.key.fill(0)
+})
