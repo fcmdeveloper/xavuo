@@ -1,5 +1,7 @@
+import { checkOutgoing } from './epochs.ts'
 import type { Profile } from './core.ts'
 import {
+  detailsPlan,
   groupPeer,
   postPlan,
   rosterPlan,
@@ -18,14 +20,18 @@ export function validPlan(p: Profile, queue: Delivery[]) {
     const e = queue[0].event
     const space = directory(p).spaces.find((s) => sameSpace(s, e))
     if (!space) return false
+    if (e.action === 'post') checkOutgoing(p, space, e)
     const remove = queue.at(-1)!
     const removing = remove.event.action === 'remove'
     const current =
       e.action === 'post' && e.batch
-        ? postPlan(p, space, e.channel, e.body, e.batch)
-        : e.action === 'roster'
-          ? rosterPlan(p, space, removing ? remove.to : undefined)
-          : []
+        ? postPlan(p, space, e.channel, e.body, e.batch, e.ballot, e.mls)
+        : e.action === 'details'
+          ? detailsPlan(p, space)
+          : e.action === 'roster'
+            ? rosterPlan(p, space, removing ? remove.to : undefined)
+            : []
+    if (e.action === 'details') for (const d of current) authorize(p, d.to, d.event)
     if (removing) {
       authorize(p, remove.to, remove.event)
       current.push(remove)

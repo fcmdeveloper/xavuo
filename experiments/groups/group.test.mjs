@@ -109,7 +109,7 @@ test(
           "'"
       )
     )
-    function run(crypto) {
+    function run(crypto, xavuoInput) {
       return new Promise((resolve) => {
         const document = {
           set title(status) {
@@ -119,6 +119,7 @@ test(
         runInNewContext(code, {
           document,
           crypto,
+          xavuoInput,
           TextEncoder,
           TextDecoder,
           Uint8Array,
@@ -133,5 +134,8 @@ test(
     }
     assert.equal(await run(undefined), 'mls-unavailable')
     assert.equal(await run(webcrypto), 'mls-ok')
+    const request = (op) => Buffer.from(JSON.stringify({ op, me: 'fixture' })).toString('base64')
+    assert.equal(await run(webcrypto, request('package')), 'mls-done')
+    assert.equal(await run(webcrypto, request('join')), 'mls-failed')
   }
 )

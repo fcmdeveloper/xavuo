@@ -1,3 +1,4 @@
+import { validNFT } from './nfts.ts'
 import { validIcon } from './avatars.ts'
 import { fingerprint } from './envelope.ts'
 import { sha256 } from '@noble/hashes/sha2.js'
@@ -16,17 +17,19 @@ export type Space = {
   description: string
   channels: Channel[]
   avatar?: number
+  nft?: string
 }
 type Member = { card: Card; role: Role }
 type Roster = { epoch: string; pages: number; parts: Member[][] }
 export type Delivery = { to: string; event: GroupEvent }
 type Base = { kind: 'space'; owner: string; id: string; prior: string }
+export type Ballot = ['poll', ...string[]] | ['vote', string, number]
 export type GroupEvent = Base &
   (
-    | { action: 'invite' | 'change'; space: Space; role: Role }
+    | { action: 'invite' | 'change' | 'details'; space: Space; role: Role }
     | { action: 'accept' | 'decline' | 'leave' | 'remove' }
     | { action: 'roster'; epoch: string; page: number; pages: number; members: Member[] }
-    | { action: 'post'; channel: string; body: string; batch?: string }
+    | { action: 'post'; channel: string; body: string; batch?: string; ballot?: Ballot; mls?: true }
   )
 export type Link = {
   space: Space
@@ -64,6 +67,7 @@ function metadata(s: Space) {
   check(s.kind === 'group' || s.kind === 'community')
   check(clean(s.name, 48) && s.name && clean(s.description, 96))
   check(Array.isArray(s.channels) && s.channels.length >= 1 && s.channels.length <= 6)
+  if (s.nft !== undefined) check(validNFT(s.nft) && s.avatar !== undefined)
   if (s.avatar !== undefined) check(validIcon(s.avatar))
   const names = new Set<string>()
   return [
@@ -77,6 +81,7 @@ function metadata(s: Space) {
     }),
     // Omit the optional suffix for byte-identical original XV04 grants.
     ...(s.avatar === undefined ? [] : [s.avatar]),
+    ...(s.nft ? [s.nft] : []),
   ]
 }
 // Only explicit fields are carried by the existing signed, two-party XV04 envelope.
@@ -92,15 +97,43 @@ export function spacePayload(e: GroupEvent) {
     typeof e.prior === 'string' && ((e.action === 'invite' && !e.prior) || /^[A-F0-9]{64}$/.test(e.prior))
   )
   const data: unknown[] = ['space', e.owner, e.id, e.prior, e.action]
-  if (e.action === 'invite' || e.action === 'change') {
+  if (e.action === 'invite' || e.action === 'change' || e.action === 'details') {
     check(sameSpace(e, e.space) && roles.includes(e.role))
     data.push(e.role, ...metadata(e.space))
   } else if (e.action === 'post') {
-    check(clean(e.channel, 28) && e.channel && clean(e.body, 360) && e.body)
+    check(clean(e.channel, 28) && e.channel && clean(e.body, e.mls ? 448 : 360) && e.body)
     data.push(e.channel, e.body)
     if (e.batch !== undefined) {
       check(typeof e.batch === 'string' && /^[a-f0-9]{32}$/.test(e.batch))
       data.push(e.batch)
+    }
+    if (e.mls !== undefined) {
+      check(e.mls === true && e.batch && e.ballot === undefined && /^[A-Za-z0-9+/]+={0,2}$/.test(e.body))
+      data.push('mls')
+    }
+    if (e.ballot !== undefined) {
+      const v = e.ballot
+      check(Array.isArray(v) && e.batch)
+      if (v[0] === 'poll') {
+        const options = v.slice(1)
+        check(
+          options.length >= 2 &&
+            options.length <= 5 &&
+            options.every((x) => typeof x === 'string' && x && clean(x, 48))
+        )
+        check(new Set(options.map((x) => String(x).normalize('NFC').toLowerCase())).size === options.length)
+      } else
+        check(
+          v[0] === 'vote' &&
+            v.length === 3 &&
+            typeof v[1] === 'string' &&
+            /^[a-f0-9]{64}$/.test(v[1]) &&
+            Number.isInteger(v[2]) &&
+            v[2] >= 0 &&
+            v[2] < 5 &&
+            e.body === '✓'
+        )
+      data.push(v)
     }
   } else if (e.action === 'roster') {
     check(
@@ -128,9 +161,9 @@ export function spacePayload(e: GroupEvent) {
   return raw
 }
 export function parseSpace(values: any[]): GroupEvent {
-  const [, owner, id, prior, action, a, b, name, description, channels, avatar] = values
+  const [, owner, id, prior, action, a, b, name, description, channels, avatar, nft] = values
   const base = { kind: 'space' as const, owner, id, prior, action }
-  if (action === 'invite' || action === 'change')
+  if (action === 'invite' || action === 'change' || action === 'details')
     return {
       ...base,
       role: a,
@@ -141,11 +174,18 @@ export function parseSpace(values: any[]): GroupEvent {
         name,
         description,
         ...(avatar === undefined ? {} : { avatar }),
+        ...(nft === undefined ? {} : { nft }),
         channels: channels.map(([name, mode]: string[]) => ({ name, mode })),
       },
     }
   if (action === 'post')
-    return { ...base, channel: a, body: b, ...(name === undefined ? {} : { batch: name }) }
+    return {
+      ...base,
+      channel: a,
+      body: b,
+      ...(name === undefined ? {} : { batch: name }),
+      ...(description === undefined ? {} : description === 'mls' ? { mls: true } : { ballot: description }),
+    }
   if (action === 'roster')
     return {
       ...base,
@@ -176,8 +216,9 @@ export function addSpace(p: Profile, s: Space): Profile {
 export function addChannel(p: Profile, s: Space, c: Channel): Profile {
   return replaceSpace(p, s, { ...s, channels: [...s.channels, c] })
 }
-export function setSpaceIcon(p: Profile, s: Space, avatar: number) {
-  return replaceSpace(p, s, { ...s, avatar })
+export function setSpaceIcon(p: Profile, s: Space, avatar: number, nft?: string) {
+  const { nft: old, ...rest } = s
+  return replaceSpace(p, s, { ...rest, avatar, ...(nft ? { nft } : {}) })
 }
 function replaceSpace(p: Profile, s: Space, next: Space) {
   const current = directory(p).spaces.find((x) => sameSpace(x, s))
@@ -185,7 +226,36 @@ function replaceSpace(p: Profile, s: Space, next: Space) {
   return addSpace({ ...p, spaces: (p.spaces ?? []).filter((x) => !sameSpace(x, s)) }, next)
 }
 export function hasChanges(s: Space, link: Link) {
-  return s.channels.length !== link.space.channels.length || s.avatar !== link.space.avatar
+  return (
+    s.channels.length !== link.space.channels.length ||
+    s.avatar !== link.space.avatar ||
+    s.nft !== link.space.nft
+  )
+}
+// A metadata update never rotates the membership revision or changes the recipient's role.
+export function detailsPlan(p: Profile, s: Space): Delivery[] {
+  check(s.owner === p.account)
+  return directory(p)
+    .memberships.filter(
+      (l) =>
+        sameSpace(s, l.space) &&
+        l.status === 'active' &&
+        hasChanges(s, l) &&
+        !p.blocked?.includes(l.member) &&
+        p.peers?.some((x) => x.card.account === l.member)
+    )
+    .map((l) => ({
+      to: l.member,
+      event: {
+        kind: 'space',
+        owner: s.owner,
+        id: s.id,
+        action: 'details',
+        role: l.role,
+        prior: l.revision,
+        space: s,
+      },
+    }))
 }
 export function listed(link: Link) {
   const r = link.roster
@@ -280,13 +350,21 @@ export function groupPeer(p: Profile, account: string, event?: GroupEvent): Peer
     }
   }
 }
-export function postPlan(p: Profile, s: Space, channel: string, body: string, batch: string) {
+export function postPlan(
+  p: Profile,
+  s: Space,
+  channel: string,
+  body: string,
+  batch: string,
+  ballot?: Ballot,
+  mls = false
+) {
   const { memberships } = directory(p)
   const routes = channelRoutes(p, s, channel, memberships)
   check(routes.length > 0)
   if (p.account === s.owner) check(!rosterPlan(p, s).length)
   return routes.map(({ to, link }) => {
-    const event = publication(link, channel, body, batch)
+    const event = publication(link, channel, body, batch, ballot, mls)
     authorize(p, to, event)
     return { to, event }
   })
@@ -341,7 +419,14 @@ export function respond(link: Link, action: 'decline' | 'leave' | 'remove' | 'ac
     action,
   }
 }
-export function publication(link: Link, channel: string, body: string, batch?: string): GroupEvent {
+export function publication(
+  link: Link,
+  channel: string,
+  body: string,
+  batch?: string,
+  ballot?: Ballot,
+  mls = false
+): GroupEvent {
   return {
     kind: 'space',
     action: 'post',
@@ -351,6 +436,8 @@ export function publication(link: Link, channel: string, body: string, batch?: s
     channel,
     body,
     ...(batch ? { batch } : {}),
+    ...(ballot ? { ballot } : {}),
+    ...(mls ? { mls: true as const } : {}),
   }
 }
 const key = (e: GroupEvent, member: string) => [e.owner, e.id, member].join('.')
@@ -374,7 +461,7 @@ function advance(state: State, e: GroupEvent, from: string, to: string, hash: st
       author: from,
       member: state.account,
       channel: e.channel,
-      body: e.body,
+      body: e.mls ? '🔒 MLS' : e.ballot?.[0] === 'vote' ? '✓' : e.body,
     })
     return
   }
@@ -387,7 +474,7 @@ function advance(state: State, e: GroupEvent, from: string, to: string, hash: st
     return
   }
   check((prev?.revision ?? '') === e.prior)
-  if (e.action === 'invite' || e.action === 'change') {
+  if (e.action === 'invite' || e.action === 'change' || e.action === 'details') {
     check(owner && (e.action === 'invite' ? !prev || prev.status === 'closed' : prev?.status === 'active'))
     if (prev) {
       const a = prev.space,
@@ -398,6 +485,12 @@ function advance(state: State, e: GroupEvent, from: string, to: string, hash: st
           a.description === b.description &&
           a.channels.every((c, i) => b.channels[i]?.name === c.name && b.channels[i].mode === c.mode)
       )
+    }
+    if (e.action === 'details') {
+      check(prev && prev.status === 'active' && prev.role === e.role)
+      state.distributed.set(e.owner + '.' + e.id, e.space)
+      state.links.set(k, { ...prev, space: e.space })
+      return
     }
     state.distributed.set(e.owner + '.' + e.id, e.space)
     state.links.set(k, {
@@ -443,7 +536,7 @@ function advance(state: State, e: GroupEvent, from: string, to: string, hash: st
       author: from,
       member,
       channel: channel.name,
-      body: e.body,
+      body: e.mls ? '🔒 MLS' : e.ballot?.[0] === 'vote' ? '✓' : e.body,
       hash,
     })
     return
@@ -501,7 +594,7 @@ export function incomingInvitations(p: Profile) {
 export function authorize(p: Profile, to: string, e: GroupEvent) {
   spacePayload(e)
   check(!p.blocked?.includes(to) && groupPeer(p, to, e))
-  if (e.action === 'invite' || e.action === 'change') {
+  if (e.action === 'invite' || e.action === 'change' || e.action === 'details') {
     const own = directory(p).spaces.find((s) => sameSpace(s, e))
     check(own && JSON.stringify(metadata(own)) === JSON.stringify(metadata(e.space)))
   }

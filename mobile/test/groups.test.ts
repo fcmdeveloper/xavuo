@@ -497,3 +497,173 @@ test('five identities recover two roster pages out of order after an encrypted r
   assert.equal(restored.peers?.length, 1)
   assert.equal(rosterPlan(second.a, s).length, 6)
 })
+
+import { detailsPlan } from '../src/groups.ts'
+import { tally } from '../src/polls.ts'
+import { room, propose, enroll, sealPost, openPost, archive, restoreHistory } from '../src/epochs.ts'
+import { validPersona } from '../src/social.ts'
+import { readNFTs, thumbnail, nftOwner } from '../src/nfts.ts'
+import { recent } from '../src/recent.ts'
+
+test('bounded recent history pages preserve the anchor when new messages arrive', () => {
+  const data = Array.from({ length: 62 }, (_, i) => ({ hash: String(i) }))
+  const first = recent(data)
+  assert.equal(first.items[0].hash, '38')
+  assert.equal(first.items.length, 24)
+  const older = recent([...data, { hash: '62' }], first.older)
+  assert.equal(older.items[0].hash, '14')
+  assert.equal(older.items.at(-1)?.hash, '62')
+  assert.equal(recent(data, older.older).older, undefined)
+  assert.deepEqual(recent([]).items, [])
+})
+test('NFT ownership is paged on a single validated ledger and never follows a URI', async () => {
+  const { a, b } = await joined()
+  const token = {
+    NFTokenID: 'A'.repeat(64),
+    Issuer: b.account,
+    URI: Buffer.from('ipfs://unused').toString('hex'),
+  }
+  const page = {
+    validated: true,
+    ledger_index: 10,
+    account: a.account,
+    account_nfts: [token],
+    marker: 'next',
+  }
+  let n = 0
+  const tokens = await readNFTs(
+    async (method, args) => {
+      assert.equal(method, 'account_nfts')
+      assert.equal((args as { ledger_index: number }).ledger_index, 10)
+      return ++n === 1
+        ? page
+        : { ...page, marker: undefined, account_nfts: [token, { ...token, NFTokenID: 'B'.repeat(64) }] }
+    },
+    a.account,
+    10
+  )
+  assert.equal(tokens.length, 2)
+  assert.equal(tokens[0].image, undefined)
+  assert.equal(nftOwner(a.account, 'p' + token.NFTokenID), a.account)
+  const img =
+    'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII='
+  assert.equal(thumbnail(Buffer.from(img).toString('hex')), img)
+  for (const bad of [
+    { account: b.account },
+    { validated: false },
+    { ledger_index: 11 },
+    { account_nfts: [{ ...token, NFTokenID: 'short' }] },
+    {},
+  ])
+    await assert.rejects(readNFTs(async () => ({ ...page, ...bad }), a.account, 10))
+  const persona = { name: 'Lake', bio: '', avatar: 0, nft: 'p' + token.NFTokenID }
+  assert.equal(validPersona(persona), true)
+  assert.equal(validPersona({ ...persona, nft: 'https://unused' }), false)
+  const q = await prepare(a, card(b), { kind: 'profile', value: persona }, rng, 3, 103, '10')
+  assert.ok(!q.blob.includes(Buffer.from(persona.nft).toString('hex').toUpperCase()))
+})
+test('owner shares changes only with outdated members, resumes without changing permissions or roster', async () => {
+  const { a, b, c, s } = await three()
+  const updated = addChannel(a, s, { name: 'Route', mode: 'talk' })
+  const profile = setSpaceIcon(updated, updated.spaces![0], 23, 'p' + 'A'.repeat(64))
+  const next = profile.spaces![0]
+  const plan = detailsPlan(profile, next)
+  assert.equal(plan.length, 2)
+  assert.ok(validPlan(profile, plan))
+  assert.throws(() => detailsPlan(b, next))
+  assert.equal(validPlan({ ...profile, blocked: [c.account] }, plan), false)
+  const dest = plan[0].to === b.account ? b : c
+  const first = await transmit(profile, dest, plan[0].event, 7)
+  assert.deepEqual(get(first.b).roster, get(dest).roster)
+  assert.equal(get(first.b).role, get(dest).role)
+  assert.equal(get(first.b).space.nft, next.nft)
+  assert.equal(get(first.b).space.avatar, 23)
+  assert.equal(get(first.b).space.channels.length, 3)
+  assert.equal(validPlan(first.a, plan), false)
+  assert.ok(validPlan(first.a, plan.slice(1)))
+  assert.equal(validPlan(setSpaceIcon(first.a, next, 1), plan.slice(1)), false)
+  const second = await transmit(first.a, dest === b ? c : b, plan[1].event, 8)
+  assert.equal(detailsPlan(second.a, next).length, 0)
+  assert.equal(rosterPlan(second.a, next).length, 0)
+  assert.equal(postPlan(second.a, next, 'Route', 'Hi', 'c'.repeat(32)).length, 2)
+})
+test('a ballot is a permitted encrypted post, with one latest vote per account and no replay inflation', async () => {
+  const { a, b, s } = await joined()
+  const entries = (p: Profile) => channelEntries(p, s, 'General', directory(p).posts)
+  const plan = postPlan(a, s, 'General', 'Where?', '1'.repeat(32), ['poll', 'Lake', 'Sea'])
+  assert.ok(validPlan(a, plan))
+  const q = await transmit(a, b, plan[0].event, 3)
+  const poll = tally(entries(q.b)).get(q.q.hash)!
+  assert.deepEqual(poll.options, ['Lake', 'Sea'])
+  const vote = (p: Profile, i: number) =>
+    postPlan(p, s, 'General', '✓', String(i + 2).repeat(32), ['vote', poll.id, i])[0].event
+  const first = await transmit(q.b, q.a, vote(q.b, 0), 4)
+  const last = await transmit(first.a, first.b, vote(first.a, 1), 5)
+  const repeated = merge(last.b, [first.row, last.row], 200)
+  const votes = tally(entries(repeated)).get(q.q.hash)!.votes
+  assert.equal(votes.size, 1)
+  assert.equal(votes.get(b.account), 1)
+  assert.throws(() => postPlan(b, s, 'News', 'No', '4'.repeat(32), ['poll', 'a', 'b']))
+  assert.throws(() => postPlan(a, s, 'General', 'No', '4'.repeat(32), ['poll', 'a', 'A']))
+  assert.throws(() => vote(b, 5))
+})
+test('signed MLS admission, ledger envelopes, removal and read-only history recovery across epochs', async () => {
+  const path = '../../experiments/groups/epochs.mjs'
+  const { operate } = await import(path)
+  const { a, b, c, s } = await three()
+  const bp = await propose(b, s, operate),
+    cp = await propose(c, s, operate)
+  const input = [room(bp, s).out, room(cp, s).out].join('\n')
+  await assert.rejects(enroll(a, s, input.slice(0, -4), operate, rng))
+  const owner = await enroll(a, s, input, operate, rng)
+  await assert.rejects(enroll(owner, s, input, operate, rng))
+  const code = room(owner, s).out!
+  assert.ok(!code.includes(room(owner, s).live!.state))
+  const member = await enroll(bp, s, code, operate, rng),
+    guest = await enroll(cp, s, code, operate, rng)
+  await assert.rejects(enroll(member, s, code, operate, rng))
+  const first = await sealPost(member, s, 'General', 'Lake 1', 'a'.repeat(32), operate)
+  assert.ok(validPlan(first.profile, first.plan))
+  assert.equal(validPlan(member, postPlan(member, s, 'General', 'No downgrade', 'b'.repeat(32))), false)
+  const sent = await transmit(first.profile, owner, first.plan[0].event, 7)
+  const received = await openPost(sent.b, s, sent.q.hash, operate)
+  assert.equal(await openPost(received, s, sent.q.hash, operate), received)
+  const delivery = await transmit(sent.a, guest, first.plan[1].event, 8)
+  const other = await openPost(delivery.b, s, delivery.q.hash, operate)
+  const list = rosterPlan(received, s, c.account)
+  const notified = await transmit(received, delivery.a, list[0].event, 9)
+  const removal = await transmit(
+    notified.a,
+    other,
+    respond(directory(notified.a).memberships.find((x) => x.member === c.account)!, 'remove'),
+    10
+  )
+  await assert.rejects(sealPost(removal.a, s, 'General', 'No', 'c'.repeat(32), operate))
+  const rotated = await enroll(removal.a, s, '', operate, rng, true)
+  const commit = room(rotated, s).out!
+  const survivor = await enroll(notified.b, s, commit, operate, rng, true)
+  await assert.rejects(enroll(removal.b, s, commit, operate, rng, true))
+  await assert.rejects(enroll(survivor, s, commit, operate, rng, true))
+  const second = await sealPost(rotated, s, 'General', 'Lake 2', 'd'.repeat(32), operate)
+  const next = await transmit(second.profile, survivor, second.plan[0].event, 11)
+  const opened = await openPost(next.b, s, next.q.hash, operate)
+  await assert.rejects(
+    operate({
+      ...room(other, s).live,
+      op: 'open',
+      me: c.account,
+      sender: a.account,
+      wire: (second.plan[0].event as any).body,
+    })
+  )
+  const backup = await archive(opened, s, rng)
+  const restored = restoreHistory(b, s, backup)
+  assert.equal(room(restored, s).live, undefined)
+  assert.equal(Object.keys(room(restored, s).history!).length, 2)
+  assert.ok(JSON.stringify(restored.rooms).includes('Lake 2'))
+  assert.deepEqual(restoreHistory(restored, s, backup).rooms, restored.rooms)
+  assert.deepEqual(restoreHistory(opened, s, backup).rooms, opened.rooms)
+  assert.throws(() => restoreHistory(c, s, backup))
+  assert.throws(() => restoreHistory(b, { ...s, id: 'b'.repeat(32) }, backup))
+  assert.throws(() => restoreHistory(b, s, backup.slice(0, -12)))
+})

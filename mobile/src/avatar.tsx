@@ -1,3 +1,4 @@
+import { NFTChoice, VerifiedAvatar } from './NFTChoice'
 import { shades, dark, light } from './avatars'
 import { themes } from './brand'
 import React, { useContext, useEffect, useRef, useState } from 'react'
@@ -9,7 +10,25 @@ import type { Tr } from './workspace'
 import type { Persona, Profile } from './core'
 import { avatars, validPersona, conversations, short } from './social'
 
-export function Avatar({ index, size = 52 }: { index: number; size?: number }) {
+export function Avatar({
+  index,
+  size = 52,
+  nft,
+  account,
+}: {
+  index: number
+  size?: number
+  nft?: string
+  account?: string
+}) {
+  const fallback = <SymbolIcon index={index} size={size} />
+  return account && nft ? (
+    <VerifiedAvatar key={account + nft} token={nft} account={account} fallback={fallback} size={size} />
+  ) : (
+    fallback
+  )
+}
+function SymbolIcon({ index, size }: { index: number; size: number }) {
   const c = useContext(Colors)
   const ink = (c.background === themes.dark.background ? dark : light)[Math.floor(index / 10)] ?? c.accent,
     bg = c.surface
@@ -193,7 +212,8 @@ export function ProfileEditor({
   const [name, setName] = useState(p.persona?.name ?? ''),
     [bio, setBio] = useState(p.persona?.bio ?? ''),
     [avatar, pick] = useState(p.persona?.avatar ?? 0)
-  const value = { name: name.trim(), bio: bio.trim(), avatar }
+  const [nft, selectNFT] = useState(p.persona?.nft)
+  const value = { name: name.trim(), bio: bio.trim(), avatar, ...(nft ? { nft } : {}) }
   const [choosing, show] = useState(false)
   const appear = useRef(new Animated.Value(1)).current
   useEffect(() => {
@@ -210,7 +230,7 @@ export function ProfileEditor({
     return (
       <Rise style={{ gap: 14 }}>
         <View style={row}>
-          <Avatar index={avatar} />
+          <Avatar account={p.account} nft={nft} index={avatar} />
           <T w={2} style={{ flex: 1 }}>
             {value.name}
           </T>
@@ -228,7 +248,12 @@ export function ProfileEditor({
               onPress={() => choose(peer.pin)}
               style={{ ...row, padding: 12, borderRadius: 16, backgroundColor: c.surface }}
             >
-              <Avatar index={persona?.avatar ?? parseInt(peer.pin.slice(0, 2), 16) % 6} size={42} />
+              <Avatar
+                nft={persona?.nft}
+                account={address}
+                index={persona?.avatar ?? parseInt(peer.pin.slice(0, 2), 16) % 6}
+                size={42}
+              />
               <View style={{ flex: 1, gap: 3 }}>
                 <T w={2} limit={1}>
                   {name}
@@ -259,9 +284,19 @@ export function ProfileEditor({
             ],
           }}
         >
-          <Avatar index={avatar} size={100} />
+          <Avatar account={p.account} nft={nft} index={avatar} size={100} />
         </Animated.View>
-        <IconChoice profile t={t} value={avatar} pick={pick} busy={busy} />
+        <IconChoice
+          profile
+          t={t}
+          value={nft ? undefined : avatar}
+          pick={(x) => {
+            selectNFT(undefined)
+            pick(x)
+          }}
+          busy={busy}
+        />
+        <NFTChoice account={p.account} value={nft} t={t} onPick={selectNFT} busy={busy} />
       </View>
       <Input
         accessibilityLabel={t('displayName')}

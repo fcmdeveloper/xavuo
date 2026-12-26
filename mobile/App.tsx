@@ -59,6 +59,7 @@ import {
 import { Editor, List, Tabs, type Tab } from './src/workspace'
 import { Avatar, ProfileEditor } from './src/avatar'
 import type { Destination } from './src/inbox'
+import { recoverNotes } from './src/vaultLedger'
 import { VaultShelf, VaultRoom, type Room } from './src/vaultRoom'
 import { Community, SpaceShelf, type Target } from './src/community'
 import { Chat } from './src/chat'
@@ -582,21 +583,30 @@ function Client() {
   const canPull =
     page === 'network' ||
     page === 'profile' ||
-    (!!profile?.keys && ((page === 'home' && tab !== 'notes') || page === 'circle' || page === 'chat'))
+    (!!profile?.keys && (page === 'home' || page === 'circle' || page === 'chat'))
   const pull = canPull ? (
     <RefreshControl
       refreshing={page === 'network' ? net.seq === 0 : pulling}
       tintColor={c.accent}
       colors={[c.accent]}
       progressBackgroundColor={c.surface}
-      accessibilityLabel={t('sync')}
+      accessibilityLabel={t(page === 'home' && tab === 'notes' ? 'vaultSync' : 'sync')}
       enabled={!busy || pulling}
       onRefresh={() => {
         if (pulling || busy) return
         if (page === 'network') return net.refresh()
         setPulling(true)
         if (page === 'profile') refreshWallet((x) => x + 1)
-        else void refreshMessages().finally(() => setPulling(false))
+        else if (page === 'home' && tab === 'notes') {
+          const session = key.current
+          void job(async (active) => {
+            if (!session || !latest.current?.keys) return
+            const current = latest.current
+            const found = await recoverNotes(current, active)
+            if (active() && found.profile !== current) await store(found.profile, session, active)
+            if (active()) fail(found.coverage.gap ? 'gap' : found.coverage.origin ? 'synced' : 'partial')
+          }, 'readFailure').finally(() => setPulling(false))
+        } else void refreshMessages().finally(() => setPulling(false))
       }}
     />
   ) : undefined
@@ -1588,7 +1598,12 @@ function Client() {
                 style={{ ...row, paddingVertical: 8 }}
                 onPress={() => go('editIdentity')}
               >
-                <Avatar index={profile.persona?.avatar ?? 0} size={72} />
+                <Avatar
+                  account={profile.account}
+                  nft={profile.persona?.nft}
+                  index={profile.persona?.avatar ?? 0}
+                  size={72}
+                />
                 <View style={{ flex: 1, gap: 5 }}>
                   <T size={22} w={2} limit={1}>
                     {profile.persona?.name || 'XAVUO'}
@@ -1779,6 +1794,7 @@ function Client() {
                 p={profile}
                 t={t}
                 enter={(target) => {
+                  if (busy) return
                   revision.current++
                   enterRoom(target)
                   go('vault')
@@ -1943,7 +1959,12 @@ function Client() {
                               {page === 'home' && (
                                 <Touch label={t('profile')} onPress={() => go('profile')}>
                                   {profile?.persona ? (
-                                    <Avatar index={profile.persona.avatar} size={38} />
+                                    <Avatar
+                                      account={profile.account}
+                                      nft={profile.persona?.nft}
+                                      index={profile.persona.avatar}
+                                      size={38}
+                                    />
                                   ) : (
                                     <Icon name="contacts" />
                                   )}

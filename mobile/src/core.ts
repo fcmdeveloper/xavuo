@@ -11,7 +11,7 @@ export type Words = { mnemonic: string; passphrase: string }
 export type Item = { title: string; body: string }
 export type Card = { account: string; signing: string; encryption: string }
 export type Peer = { card: Card; pin: string }
-export type Persona = { name: string; bio: string; avatar: number }
+export type Persona = { nft?: string; name: string; bio: string; avatar: number }
 export type SocialEvent =
   | import('./groups.ts').GroupEvent
   | { kind: 'request' }
@@ -58,6 +58,7 @@ export type Profile = {
   walletColor?: number
   chatStyle?: { color?: number; pattern: number }
   idleMinutes?: import('./inactivity.ts').Delay
+  rooms?: Record<string, import('./epochs.ts').Room>
   spaces?: import('./groups.ts').Space[]
   vaults?: import('./vault.ts').Vault[]
   trustJob?: import('./trust.ts').TrustJob

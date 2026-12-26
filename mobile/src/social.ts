@@ -1,3 +1,4 @@
+import { validNFT } from './nfts.ts'
 import { markRead } from './unread.ts'
 import { parseSpace, spacePayload } from './groups.ts'
 import { hex, utf8 } from '@scure/base'
@@ -14,7 +15,13 @@ const clean = (x: unknown, max: number) =>
   !/[\x00-\x1f\x7f-\x9f\u061c\u200b\u200e\u200f\u2028-\u202e\u2066-\u2069\ufeff]/u.test(x) &&
   utf8.encode(utf8.decode(x)) === x
 export function validPersona(v: Persona) {
-  return clean(v.name, 32) && !!v.name && clean(v.bio, 100) && validIcon(v.avatar)
+  return (
+    clean(v.name, 32) &&
+    !!v.name &&
+    clean(v.bio, 100) &&
+    validIcon(v.avatar) &&
+    (v.nft === undefined || validNFT(v.nft))
+  )
 }
 // Only these fields can leave the vault. All variants occupy the same space.
 export function encodeEvent(event: SocialEvent) {
@@ -34,7 +41,7 @@ export function encodeEvent(event: SocialEvent) {
     raw = JSON.stringify(['edit', event.previous, event.text])
   } else if (event.kind === 'profile' && validPersona(event.value)) {
     const { name, bio, avatar } = event.value
-    raw = JSON.stringify(['profile', name, bio, avatar])
+    raw = JSON.stringify(['profile', name, bio, avatar, ...(event.value.nft ? [event.value.nft] : [])])
   } else throw Error('Event')
   return raw + ' '.repeat(640 - utf8.decode(raw).length)
 }
@@ -42,7 +49,7 @@ export function readLetter(p: Profile, peer: Peer, from: string, to: string, fra
   const { id, text, structured } = open(p, peer, from, to, frame)
   if (!structured) return { id, text }
   const values = JSON.parse(text)
-  const [kind, name, bio, avatar] = values
+  const [kind, name, bio, avatar, nft] = values
   const event: SocialEvent =
     kind === 'space'
       ? parseSpace(values)
@@ -52,7 +59,7 @@ export function readLetter(p: Profile, peer: Peer, from: string, to: string, fra
           ? { kind, message: name }
           : kind === 'edit'
             ? { kind, previous: name, text: bio }
-            : { kind, value: { name, bio, avatar } }
+            : { kind, value: { name, bio, avatar, ...(nft === undefined ? {} : { nft }) } }
   if (encodeEvent(event) !== text) throw Error('Event encoding')
   return { id, text: '', event }
 }
@@ -128,7 +135,7 @@ export function dismiss(p: Profile, request: Invitation, block = false): Profile
 export const receivesRequests = (p: Profile) => !!p.keys && (p.listening ?? !!p.peers?.length)
 export const short = (s: string) => s.slice(0, 7) + '…' + s.slice(-6)
 export function samePersona(a: Persona | undefined, b: Persona | undefined) {
-  return !!a && !!b && a.name === b.name && a.bio === b.bio && a.avatar === b.avatar
+  return !!a && !!b && a.name === b.name && a.bio === b.bio && a.avatar === b.avatar && a.nft === b.nft
 }
 
 // Public ledger validation is not a receipt from the other device.

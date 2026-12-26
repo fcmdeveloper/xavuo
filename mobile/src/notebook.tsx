@@ -1,4 +1,4 @@
-import { DialogContext } from './dialog'
+import { DialogContext, toneColor } from './dialog'
 import { ActivityInput } from './ui'
 import React, { useContext, useEffect, useRef, useState } from 'react'
 import { View, ScrollView, Keyboard, Switch } from 'react-native'
@@ -8,6 +8,8 @@ import { entropy } from './device'
 import { draftWriter } from './draft'
 import {
   append,
+  backed,
+  noteStatus,
   blankNote,
   putVault,
   folders,
@@ -42,6 +44,7 @@ function when(time: number) {
   )
 }
 export function BookList({
+  job,
   t,
   v,
   books,
@@ -54,6 +57,7 @@ export function BookList({
 }: {
   t: Tr
   v: Vault
+  job?: Profile['vaultJob']
   books: Notebook[]
   open: (book: Notebook) => void
   create: () => void
@@ -67,6 +71,7 @@ export function BookList({
     [mode, filter] = useState<(typeof filters)[number]>('all')
   const [folder, pick] = useState(''),
     [expanded, toggle] = useState(false)
+  const show = useContext(DialogContext)
   const paths = folders(books)
   const rows = filterNotes(books, query, mode, folder)
   return (
@@ -83,6 +88,24 @@ export function BookList({
             </T>
           </View>
         </View>
+        <Touch
+          disabled={busy}
+          label={t('vaultTools')}
+          onPress={() =>
+            show(
+              t('vaultTools'),
+              undefined,
+              [
+                { text: t('vaultExport'), icon: 'lock', onPress: exportVault },
+                { text: t('vaultRecover'), icon: 'recover', onPress: backup },
+                { text: t('cancel'), style: 'cancel' },
+              ],
+              'info'
+            )
+          }
+        >
+          <Icon name="menu" />
+        </Touch>
         <Touch
           label={t('notesNew')}
           disabled={busy}
@@ -182,12 +205,14 @@ export function BookList({
           <T w={2} size={19}>
             {t('emptyVault')}
           </T>
-          <Button label={t('notesNew')} disabled={busy} onPress={create} icon="plus" />
         </Rise>
       ) : !rows.length ? (
         <T color={c.muted}>{t('noMatches')}</T>
       ) : null}
       {rows.map((book, i) => {
+        const status = noteStatus(book, v.id, job)
+        const color =
+          status === 'noteOnChain' ? c.accent : status === 'noteLocal' ? c.muted : toneColor(c, 'warning')
         const x = book.heads[0],
           conflict = book.heads.length > 1
         return (
@@ -207,7 +232,6 @@ export function BookList({
                 <T w={2} size={18} limit={2} style={{ flex: 1 }}>
                   {x.title || t('untitled')}
                 </T>
-                {x.entry.hash && <Icon name="check" size={17} color={c.accent} />}
               </View>
               {!!x.body && (
                 <T color={c.muted} limit={2} size={15}>
@@ -222,6 +246,16 @@ export function BookList({
                   </T>
                 </View>
               )}
+              <View style={{ ...row, gap: 5 }}>
+                <Icon
+                  name={status === 'noteOnChain' ? 'check' : status === 'noteLocal' ? 'lock' : 'time'}
+                  size={15}
+                  color={color}
+                />
+                <T color={color} size={13} w={1} style={{ flex: 1 }}>
+                  {t(status)}
+                </T>
+              </View>
               {conflict && (
                 <T w={2} color={c.accent}>
                   {t('conflict')}
@@ -242,8 +276,6 @@ export function BookList({
           </Rise>
         )
       })}
-      <Button label={t('vaultExport')} disabled={busy} onPress={exportVault} icon="lock" alt />
-      <Button label={t('vaultRecover')} disabled={busy} onPress={backup} icon="recover" alt />
     </>
   )
 }
@@ -455,6 +487,7 @@ export function VersionList({
   publish: (x: Version) => void
 }) {
   const c = useContext(Colors)
+  const show = useContext(DialogContext)
   const conflict = book.heads.length > 1
   const versions = [...book.heads, ...book.versions.filter((x) => !book.heads.includes(x))]
   return (
@@ -494,18 +527,34 @@ export function VersionList({
                 .filter(Boolean)
                 .join(' · ')}
             </T>
-            {x.entry.hash ? (
-              <T size={14} color={c.accent}>
-                {t('latestBackup')} · #{x.entry.ledger}
-              </T>
+            {backed(x.entry) ? (
+              <Touch
+                label={t('noteOnChain')}
+                onPress={() =>
+                  show(
+                    t('noteOnChain'),
+                    <T select>{'#' + x.entry.ledger + '\n\n' + x.entry.hash}</T>,
+                    [],
+                    'info'
+                  )
+                }
+                style={{ ...row, gap: 6 }}
+              >
+                <Icon name="check" size={15} color={c.accent} />
+                <T size={14} color={c.accent} style={{ flex: 1 }}>
+                  {t('noteOnChain')} · #{x.entry.ledger}
+                </T>
+                <Icon name="info" color={c.accent} size={17} />
+              </Touch>
             ) : (
               <T size={13} color={c.muted}>
-                {t('device')} · {size} / {memoLimit} B
+                {t(p.vaultJob?.vault === v.id && p.vaultJob.record === x.id ? 'pending' : 'noteLocal')}
               </T>
             )}
             {head &&
               !conflict &&
               !x.entry.hash &&
+              p.vaultJob?.record !== x.id &&
               (size > memoLimit ? (
                 <T size={14}>{t('tooLarge')}</T>
               ) : (

@@ -111,20 +111,6 @@ export function Chat({
   const [search, find] = useState<string>()
   const [typing, focus] = useState(false)
   const [revision, inspectRevision] = useState<ThreadEntry>()
-  const {
-    props: stream,
-    away,
-    end,
-  } = useTimeline<Entry>([address, page, search === undefined, !!revision].join('/'))
-  const count = useMemo(() => (away && address ? (unreadCounts(p).get(address) ?? 0) : 0), [p, address, away])
-  const [replacement, revise] = useState('')
-  useEffect(() => {
-    if (page === 'chat' && address && !away && search === undefined && !revision) {
-      visible(address)
-      return () => visible()
-    }
-  }, [page, address, away, search, revision, visible])
-  const menu = useMessageMenu(p, t, busy, run)
   const history = useMemo(() => {
     const saved = timeline(contactMessages(p, address))
     if (search !== undefined)
@@ -137,6 +123,28 @@ export function Chat({
     if (p.pending && p.pending.event?.kind !== 'space' && p.pending.to === address) entries.push(p.pending)
     return entries
   }, [p.letters, p.hiddenMessages, p.pending, p.trouble, address, search])
+  const {
+    props: stream,
+    items,
+    ready: opened,
+    older: earlier,
+    more,
+    away,
+    end,
+  } = useTimeline<Entry>(
+    [address, page, search === undefined, !!revision].join('/'),
+    history,
+    search !== undefined
+  )
+  const count = useMemo(() => (away && address ? (unreadCounts(p).get(address) ?? 0) : 0), [p, address, away])
+  const [replacement, revise] = useState('')
+  useEffect(() => {
+    if (page === 'chat' && address && !away && search === undefined && !revision) {
+      visible(address)
+      return () => visible()
+    }
+  }, [page, address, away, search, revision, visible])
+  const menu = useMessageMenu(p, t, busy, run)
   const keyOf = (x: Entry) => x.hash
   const last = history.at(-1)?.hash
   const before = useRef(last)
@@ -450,7 +458,12 @@ export function Chat({
         }
       },
       (event.kind === 'profile'
-        ? event.value.name + ' · ' + t(avatarNames[event.value.avatar % 10]) + '\n' + event.value.bio + '\n\n'
+        ? event.value.name +
+          ' · ' +
+          (event.value.nft ? 'NFT · ' + event.value.nft.slice(-8) : t(avatarNames[event.value.avatar % 10])) +
+          '\n' +
+          event.value.bio +
+          '\n\n'
         : '') + address
     )
   }
@@ -475,7 +488,7 @@ export function Chat({
         {label('shareProfile')}
         <Rise style={panel}>
           <View style={row}>
-            <Avatar index={p.persona.avatar} size={62} />
+            <Avatar nft={p.persona.nft} account={p.account} index={p.persona.avatar} size={62} />
             <View style={{ flex: 1, gap: 4 }}>
               {hint('profile')}
               <T w={2} size={19}>
@@ -491,7 +504,12 @@ export function Chat({
             <>
               {hint('profileHistory')}
               <View style={row}>
-                <Avatar index={contact.published.avatar} size={38} />
+                <Avatar
+                  account={p.account}
+                  nft={contact.published.nft}
+                  index={contact.published.avatar}
+                  size={38}
+                />
                 <View style={{ flex: 1 }}>
                   <T>{contact.published.name}</T>
                   {!!contact.published.bio && (
@@ -612,7 +630,7 @@ export function Chat({
         {label('details')}
         <Rise style={panel}>
           <View style={row}>
-            <Avatar index={avatar} size={62} />
+            <Avatar account={address} nft={contact?.persona?.nft} index={avatar} size={62} />
             <View style={{ flex: 1, gap: 4 }}>
               <T w={2} size={18}>
                 {contact?.name ?? short(address)}
@@ -806,7 +824,7 @@ export function Chat({
             style={{ ...row, width: '100%', justifyContent: 'flex-start' }}
           >
             <Rise key={avatar}>
-              <Avatar index={avatar} size={46} />
+              <Avatar account={address} nft={contact?.persona?.nft} index={avatar} size={46} />
             </Rise>
             <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
               <T size={17} w={2} limit={1}>
@@ -865,7 +883,7 @@ export function Chat({
             onPress={reviewProfile}
             style={{ ...row, paddingHorizontal: 18, paddingVertical: 6, backgroundColor: c.surface }}
           >
-            <Avatar index={p.persona.avatar} size={34} />
+            <Avatar nft={p.persona.nft} account={p.account} index={p.persona.avatar} size={34} />
             <T size={14} style={{ flex: 1 }} color={c.accent}>
               {t(contact.sharing)}
             </T>
@@ -875,9 +893,10 @@ export function Chat({
       ) : null}
       <ChatCanvas>
         <FlatList
-          key={search === undefined ? 'chat' : 'search'}
+          key={address + (search === undefined ? 'chat' : 'search')}
           {...stream}
-          data={history}
+          data={items}
+          style={{ flex: 1, opacity: opened ? 1 : 0 }}
           keyExtractor={keyOf}
           refreshControl={pull}
           renderItem={({ item, index }) => (
@@ -894,11 +913,13 @@ export function Chat({
               account={p.account}
               t={t}
               sending={sending}
-              animate={index === history.length - 1 && arriving === item.hash}
+              animate={opened && index === items.length - 1 && arriving === item.hash}
             />
           )}
           ListHeaderComponent={
-            search !== undefined ? (
+            earlier ? (
+              <Button alt label={t('older')} onPress={more} />
+            ) : search !== undefined ? (
               <T color={c.muted}>{history.length ? String(history.length) : t('noMatches')}</T>
             ) : (
               <View style={{ gap: 12, alignItems: 'center', paddingVertical: 14 }}>

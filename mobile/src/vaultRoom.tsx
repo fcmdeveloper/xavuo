@@ -1,6 +1,6 @@
 import { DialogContext } from './dialog'
 import React, { useContext, useEffect, useMemo, useRef, useState } from 'react'
-import { ActivityIndicator, Keyboard, ScrollView, Switch, View } from 'react-native'
+import { ActivityIndicator, RefreshControl, Keyboard, ScrollView, Switch, View } from 'react-native'
 import type { Profile } from './core'
 import { Colors, Touch, Icon, Rise } from './motion'
 import { Button, Input, Mark, T, row, spread } from './ui'
@@ -9,6 +9,7 @@ import type { Key } from './i18n'
 import { entropy, nativeStretch, VaultKeyError } from './device'
 import { fund, funded, type Active, type Save } from './transport'
 import {
+  backed,
   append,
   createOpenVault,
   openVault,
@@ -28,6 +29,7 @@ import { BookList, NoteEditor, VersionList, type Flush } from './notebook'
 export type Room = { kind: 'new' | 'recover' | 'import' } | { kind: 'open'; id: string }
 export function VaultShelf({ p, t, enter }: { p: Profile; t: Tr; enter: (room: Room) => void }) {
   const c = useContext(Colors)
+  const show = useContext(DialogContext)
   const vaults = p.vaults ?? []
   return (
     <>
@@ -35,6 +37,30 @@ export function VaultShelf({ p, t, enter }: { p: Profile; t: Tr; enter: (room: R
         <T size={30} style={{ flex: 1 }} w={2}>
           {t('notes')}
         </T>
+        {p.keys && (
+          <Touch
+            label={t('vaultTools')}
+            onPress={() =>
+              show(
+                t('vaultTools'),
+                undefined,
+                [
+                  { text: t('vaultRecover'), icon: 'recover', onPress: () => enter({ kind: 'recover' }) },
+                  { text: t('vaultImport'), icon: 'lock', onPress: () => enter({ kind: 'import' }) },
+                  {
+                    text: t('vaultAbout'),
+                    icon: 'info',
+                    onPress: () => show(t('vaults'), t('vaultIntro') + '\n\n' + t('vaultRead'), [], 'info'),
+                  },
+                  { text: t('cancel'), style: 'cancel' },
+                ],
+                'info'
+              )
+            }
+          >
+            <Icon name="menu" />
+          </Touch>
+        )}
         {p.keys && (
           <Touch
             label={t('vaultNew')}
@@ -48,25 +74,22 @@ export function VaultShelf({ p, t, enter }: { p: Profile; t: Tr; enter: (room: R
       {p.vaultJob && (
         <Button label={t('vaultPending')} onPress={() => enter({ kind: 'recover' })} icon="time" />
       )}
-      <Rise style={{ gap: 14, borderRadius: 22, padding: 20, backgroundColor: c.surface }}>
-        <View style={row}>
-          <Icon name="vault" size={32} color={c.accent} />
-          <T size={20} w={2} color={c.accent} style={{ flex: 1 }}>
-            {t('vaults')}
+      {!vaults.length && (
+        <Rise
+          style={{ gap: 12, alignItems: 'center', padding: 24, backgroundColor: c.surface, borderRadius: 22 }}
+        >
+          <Icon name="vault" size={38} color={c.accent} />
+          <T w={2}>{t('vaults')}</T>
+          <T color={c.muted} size={14}>
+            {t(p.keys ? 'vaultIntro' : 'vaultKeys')}
           </T>
-        </View>
-        <T size={14} color={c.muted}>
-          {t(p.keys ? 'vaultIntro' : 'vaultKeys')}
+        </Rise>
+      )}
+      {!!p.notes.length && (
+        <T color={c.muted}>
+          {t('device')} · {p.notes.length}
         </T>
-        {!!p.notes.length && (
-          <T size={14}>
-            {t('device')} · {p.notes.length}
-          </T>
-        )}
-        {!!p.keys && !vaults.length && (
-          <Button label={t('vaultNew')} icon="plus" onPress={() => enter({ kind: 'new' })} />
-        )}
-      </Rise>
+      )}
       {vaults.map((v, i) => (
         <Rise key={v.id} delay={Math.min(i, 4) * 50}>
           <Touch
@@ -82,19 +105,14 @@ export function VaultShelf({ p, t, enter }: { p: Profile; t: Tr; enter: (room: R
                 {v.name}
               </T>
               <T color={c.muted} size={13}>
-                {t(v.protected ? 'vaultProtected' : 'noteHistory')} · {v.records.length}
+                {t('noteHistory')} · {v.records.length} · Testnet {v.records.filter(backed).length}/
+                {v.records.length}
               </T>
             </View>
             <Icon name="go" color={c.accent} />
           </Touch>
         </Rise>
       ))}
-      {p.keys && (
-        <>
-          <Button alt icon="recover" label={t('vaultRecover')} onPress={() => enter({ kind: 'recover' })} />
-          <Button alt icon="lock" label={t('vaultImport')} onPress={() => enter({ kind: 'import' })} />
-        </>
-      )}
     </>
   )
 }
@@ -301,6 +319,19 @@ export function VaultRoom({ p, t, initial, save, active, exit, drain, backRef }:
       maxLength={128}
     />
   )
+  const [pulling, setPulling] = useState(false)
+  function refresh() {
+    if (running.current || busy || !live()) return
+    setPulling(true)
+    void run(async () => {
+      const found = await recoverNotes(p, live)
+      if (!live()) return
+      if (found.profile !== p) await save(found.profile)
+      if (live()) say(found.coverage.gap ? 'gap' : found.coverage.origin ? 'synced' : 'partial')
+    }, 'readFailure').finally(() => {
+      if (live()) setPulling(false)
+    })
+  }
   const checkPending = p.vaultJob && (
     <View style={{ gap: 12, padding: 16, backgroundColor: c.surface, borderRadius: 16 }}>
       {hint('pending')}
@@ -485,6 +516,7 @@ export function VaultRoom({ p, t, initial, save, active, exit, drain, backRef }:
       )
     return (
       <BookList
+        job={p.vaultJob}
         t={t}
         v={v}
         books={books}
@@ -532,7 +564,7 @@ export function VaultRoom({ p, t, initial, save, active, exit, drain, backRef }:
           </T>
         </View>
       </View>
-      {(busy || notice) && (
+      {!pulling && (busy || notice) && (
         <View style={{ ...row, paddingHorizontal: 22, paddingVertical: 6 }}>
           {busy && <ActivityIndicator color={c.accent} />}
           <T color={c.accent} size={14} style={{ flex: 1 }}>
@@ -540,7 +572,22 @@ export function VaultRoom({ p, t, initial, save, active, exit, drain, backRef }:
           </T>
         </View>
       )}
-      <ScrollView key={page} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 22 }}>
+      <ScrollView
+        key={page}
+        refreshControl={
+          page === 'list' || page === 'versions' || page === 'recover' ? (
+            <RefreshControl
+              accessibilityLabel={t('vaultSync')}
+              refreshing={pulling}
+              tintColor={c.accent}
+              colors={[c.accent]}
+              onRefresh={refresh}
+            />
+          ) : undefined
+        }
+        keyboardShouldPersistTaps="handled"
+        contentContainerStyle={{ padding: 22 }}
+      >
         <Rise style={{ gap: 16 }}>{screen()}</Rise>
       </ScrollView>
     </View>

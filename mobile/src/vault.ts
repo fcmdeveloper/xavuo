@@ -20,6 +20,16 @@ export type Content = {
 }
 export type Version = Content & { note: string; parents: string[]; time: number; id: string; entry: Snapshot }
 export type Notebook = { note: string; versions: Version[]; heads: Version[] }
+// A transaction awaiting consensus must never mark the current note as backed up.
+export function backed(x: Snapshot) {
+  return !!x.hash && /^[A-F0-9]{64}$/.test(x.hash) && Number.isSafeInteger(x.ledger) && x.ledger! > 0
+}
+export function noteStatus(book: Notebook, vault: string, job?: Profile['vaultJob']) {
+  if (book.heads.every((x) => backed(x.entry))) return 'noteOnChain'
+  if (job?.vault === vault && book.heads.some((x) => x.id === job.record)) return 'pending'
+  if (book.versions.some((x) => backed(x.entry))) return book.heads.length > 1 ? 'notePartial' : 'noteOlder'
+  return 'noteLocal'
+}
 export const blankNote: Content = {
   title: '',
   body: '',
@@ -93,9 +103,40 @@ function decrypt(key: Uint8Array, data: Uint8Array, aad: Uint8Array) {
   check(data.length >= 28)
   return gcm(key, data.subarray(0, 12), aad).decrypt(data.subarray(12))
 }
+// Bind a local epoch archive to the restored identity and one space. No live MLS state.
+export async function wrapEpoch(p: Profile, id: string, data: string, entropy: Entropy) {
+  const label = 'mls-archive/v1/' + id,
+    key = root(p, label),
+    plain = bytes(data)
+  try {
+    return base64.encode(await encrypt(key, plain, context(p, label), entropy))
+  } finally {
+    key.fill(0)
+    plain.fill(0)
+  }
+}
+export function unwrapEpoch(p: Profile, id: string, box: string) {
+  const label = 'mls-archive/v1/' + id,
+    key = root(p, label)
+  try {
+    const plain = decrypt(key, base64.decode(box), context(p, label))
+    try {
+      return utf8.encode(plain)
+    } finally {
+      plain.fill(0)
+    }
+  } finally {
+    key.fill(0)
+  }
+}
 const vaultAAD = (p: Profile, v: Pick<Vault, 'id' | 'name' | 'protected'>) =>
   context(p, JSON.stringify([v.id, v.name, v.protected]))
-export async function createVault(p: Profile, name: string, password: string, entropy: Entropy): Promise<Vault> {
+export async function createVault(
+  p: Profile,
+  name: string,
+  password: string,
+  entropy: Entropy
+): Promise<Vault> {
   const { vault, key } = await createOpenVault(p, name, password, entropy, portableStretch)
   key.fill(0)
   return vault

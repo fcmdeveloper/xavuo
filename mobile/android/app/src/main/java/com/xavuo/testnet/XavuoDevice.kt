@@ -56,8 +56,12 @@ class XavuoDevice(private val app: ReactApplicationContext) : ReactContextBaseJa
   private var lab: WebView? = null
 
   // Load the packaged document in a secure origin, with all network and file access denied.
-  // No JavaScript interface is installed. Only a fixed completion status is read.
-  @ReactMethod fun mlsCheck(p: Promise) {
+  @ReactMethod fun mlsCheck(p: Promise) = startMLS(null,p)
+  @ReactMethod fun mls(input: String, p: Promise) {
+    if (input.length !in 1..180000 || !input.matches(Regex("[a-zA-Z0-9+/]+=*"))) { p.resolve(false); return }
+    startMLS(input,p)
+  }
+  private fun startMLS(input: String?, p: Promise) {
     app.runOnUiQueueThread {
       if (lab != null || app.currentActivity == null) {
         p.resolve(false)
@@ -65,7 +69,7 @@ class XavuoDevice(private val app: ReactApplicationContext) : ReactContextBaseJa
       }
       val handler = android.os.Handler(android.os.Looper.getMainLooper())
       val deadline = android.os.SystemClock.elapsedRealtime() + 20000
-      fun finish(ok: Boolean) {
+      fun finish(ok: Any) {
         lab?.destroy()
         lab = null
         p.resolve(ok)
@@ -84,7 +88,8 @@ class XavuoDevice(private val app: ReactApplicationContext) : ReactContextBaseJa
         view.webViewClient = object : WebViewClient() {
           override fun shouldOverrideUrlLoading(view: WebView, request: android.webkit.WebResourceRequest) = true
         }
-        view.loadDataWithBaseURL("https://appassets.androidplatform.net/", html, "text/html", "utf-8", null)
+        val page = if (input == null) html else html.replace("<title>", "<meta name=mls content='$input'><title>")
+        view.loadDataWithBaseURL("https://appassets.androidplatform.net/", page, "text/html", "utf-8", null)
         handler.postDelayed(object : Runnable {
           override fun run() {
             if (lab !== view) return
@@ -92,6 +97,11 @@ class XavuoDevice(private val app: ReactApplicationContext) : ReactContextBaseJa
             if (status == "mls-ok" || status == "mls-failed" || status == "mls-unavailable" ||
               android.os.SystemClock.elapsedRealtime() >= deadline || !TestnetAlerts.visible) {
               finish(status == "mls-ok")
+            } else if (status == "mls-done" && input != null) {
+              view.evaluateJavascript("globalThis.xavuoResult") { raw ->
+                if (lab === view) finish(if (TestnetAlerts.visible) raw.trim('"') else false)
+              }
+              handler.postDelayed({ if (lab === view) finish(false) }, 3000)
             } else handler.postDelayed(this,200)
           }
         },200)

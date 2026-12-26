@@ -12,13 +12,23 @@ import UserNotifications
 final class XavuoDevice: NSObject {
   @objc static func requiresMainQueueSetup() -> Bool { false }
   private var lab: WKWebView?
-  // Fixed bundled diagnostic only. No credentials, parameters, remote navigation or JS bridge.
+  @objc func mls(_ input: String, resolver resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
+    guard !input.isEmpty, input.utf8.count <= 180000, Data(base64Encoded: input)?.base64EncodedString() == input else { resolve(false); return }
+    startMLS(input, resolve)
+  }
   @objc func mlsCheck(_ resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
+    startMLS(nil, resolve)
+  }
+  private func startMLS(_ input: String?, _ resolve: @escaping RCTPromiseResolveBlock) {
     DispatchQueue.main.async {
       guard self.lab == nil, let url = Bundle.main.url(forResource: "MLSCheck", withExtension: "html"),
             UIApplication.shared.applicationState == .active else { resolve(false); return }
       let configuration = WKWebViewConfiguration()
       configuration.websiteDataStore = .nonPersistent()
+      if let input = input {
+        let script = WKUserScript(source: "globalThis.xavuoInput='\(input)'", injectionTime: .atDocumentStart, forMainFrameOnly: true)
+        configuration.userContentController.addUserScript(script)
+      }
       let view = WKWebView(frame: .zero, configuration: configuration)
       self.lab = view
       let deadline = ProcessInfo.processInfo.systemUptime + 20
@@ -29,6 +39,15 @@ final class XavuoDevice: NSObject {
           view.stopLoading()
           self.lab = nil
           resolve(status == "mls-ok")
+          return
+        }
+        if status == "mls-done", input != nil {
+          view.evaluateJavaScript("globalThis.xavuoResult") { result, _ in
+            view.stopLoading()
+            self.lab = nil
+            guard let value = result as? String, UIApplication.shared.applicationState == .active else { resolve(false); return }
+            resolve(value)
+          }
           return
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { poll() }

@@ -1,3 +1,4 @@
+import { checkOutgoing } from './epochs.ts'
 import { authorize, groupPeer, directory, sameSpace } from './groups.ts'
 import { base64, hex } from '@scure/base'
 import { sha512 } from '@noble/hashes/sha2.js'
@@ -190,7 +191,14 @@ export async function prepare(
     const last = conversations(p).find((x) => x.address === peer.card.account)?.published
     if (samePersona(text.value, last)) throw Error('Profile already validated')
   }
-  if (typeof text !== 'string' && text.kind === 'space') authorize(p, peer.card.account, text)
+  if (typeof text !== 'string' && text.kind === 'space') {
+    authorize(p, peer.card.account, text)
+    if (text.action === 'post') {
+      const space = directory(p).spaces.find((s) => sameSpace(s, text))
+      if (!space) throw Error('Space')
+      checkOutgoing(p, space, text)
+    }
+  }
   const content = typeof text === 'string' ? { text } : { event: text }
   const { frame, id } =
     typeof text === 'string'
@@ -377,6 +385,7 @@ export function merge(p: Profile, rows: any[], upper: number) {
         if (letter.event.action === 'roster') rosterChanged = true
         if (
           letter.event.action === 'post' &&
+          letter.event.ballot?.[0] !== 'vote' &&
           letter.to === p.account &&
           p.coverage &&
           letter.ledger > p.coverage.high

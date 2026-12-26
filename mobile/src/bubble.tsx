@@ -183,7 +183,12 @@ export function Bubble({
             )}
             {item.event?.kind === 'profile' && (
               <View style={row}>
-                <Avatar index={item.event.value.avatar} size={42} />
+                <Avatar
+                  nft={item.event.value.nft}
+                  account={own ? account : valid ? item.from : undefined}
+                  index={item.event.value.avatar}
+                  size={42}
+                />
                 <View style={{ flexShrink: 1 }}>
                   <T color={fg} size={12}>
                     {t('profileEvent')}

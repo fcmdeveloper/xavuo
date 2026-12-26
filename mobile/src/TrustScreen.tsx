@@ -248,6 +248,14 @@ export function TrustScreen({
               />
             </>
           )}
+          <View style={row}>
+            <T style={{ flex: 1 }} w={2}>
+              {t('lineLimit')}
+            </T>
+            <Touch label={t('lineLimit')} onPress={() => show(t('lineLimit'), t('lineHelp'), [], 'info')}>
+              <Icon name="info" color={c.accent} />
+            </Touch>
+          </View>
           <Input
             accessibilityLabel={t('lineLimit')}
             value={limit}

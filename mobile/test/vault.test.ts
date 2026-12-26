@@ -21,6 +21,7 @@ import {
   packedSize,
   putVault,
   randomId,
+  noteStatus,
   readVersions,
   ref,
   unpack,
@@ -136,6 +137,10 @@ test('concurrent versions remain separate until an explicit merge, stale writes 
 test('only owner-signed validated no-option AccountSet records restore and drafts stay local', async () => {
   const { p, v, id, key, words } = await setup()
   const first = await prepareNote(p, v.id, ref(v.records[0]), rng, 1, 100, '10')
+  const book = readVersions(p, v, key)[0]
+  assert.equal(noteStatus(book, v.id), 'noteLocal')
+  assert.equal(noteStatus(book, v.id, first), 'pending')
+  assert.equal(noteStatus(book, v.id, { ...first, vault: 'other' }), 'noteLocal')
   const tx = decode(first.blob)
   assert.deepEqual(Object.keys(tx).sort(), [
     'Account',
@@ -154,6 +159,11 @@ test('only owner-signed validated no-option AccountSet records restore and draft
   assert.ok(validated)
   const backed = integrate(p, validated).vaults![0]
   const draft = await append(p, backed, key, id, { ...note, body: 'offline' }, [ref(v.records[0])], rng)
+  assert.equal(noteStatus(readVersions(p, backed, key)[0], v.id), 'noteOnChain')
+  assert.equal(noteStatus(readVersions(p, draft, key)[0], v.id), 'noteOlder')
+  const edited = readVersions(p, draft, key)[0]
+  assert.equal(noteStatus({ ...edited, heads: edited.versions }, v.id), 'notePartial')
+  assert.equal(noteStatus(edited, v.id, { ...first, record: edited.heads[0].id }), 'pending')
   const final = await append(p, draft, key, id, { ...note, body: 'Published' }, [ref(draft.records[1])], rng)
   const second = await prepareNote(putVault(p, final), v.id, ref(final.records[2]), rng, 2, 103, '100')
   const clean = await identify(words)
@@ -454,7 +464,11 @@ test('a near-limit encrypted profile reopens and exports its full version histor
   const session = { key: randomBytes(32), proof: 'x'.repeat(160) }
   const words = generate(await rng())
   const p = await identify(words)
-  for (const [fill, length] of [['x', 100], ['x', 5000], ['界', 5000]] as const) {
+  for (const [fill, length] of [
+    ['x', 100],
+    ['x', 5000],
+    ['界', 5000],
+  ] as const) {
     let vault = await createVault(p, 'Bench', '', rng)
     const key = await openVault(p, vault, '')
     const id = await randomId(rng)
@@ -489,7 +503,10 @@ test('a near-limit encrypted profile reopens and exports its full version histor
     const books = readVersions(clean, restored, opened)
     opened.fill(0)
     assert.equal(books.length, 1)
-    assert.deepEqual(books[0].heads.map((x) => x.body), bodies.slice(-1))
+    assert.deepEqual(
+      books[0].heads.map((x) => x.body),
+      bodies.slice(-1)
+    )
     assert.deepEqual(books[0].versions.map((x) => x.body).sort(), bodies.sort())
     t.diagnostic(`${length} × ${fill}, ${bodies.length} revisions, ${Buffer.byteLength(last)} profile bytes`)
   }

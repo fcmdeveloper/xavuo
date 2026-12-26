@@ -292,7 +292,11 @@ export function Inbox({
                         }}
                       >
                         <Rise key={persona?.avatar ?? 'default'}>
-                          <Avatar index={persona?.avatar ?? parseInt(peer.pin.slice(0, 2), 16) % 6} />
+                          <Avatar
+                            account={address}
+                            nft={persona?.nft}
+                            index={persona?.avatar ?? parseInt(peer.pin.slice(0, 2), 16) % 6}
+                          />
                         </Rise>
                         <View style={{ flex: 1, gap: 5 }}>
                           <View style={{ ...spread, gap: 6 }}>

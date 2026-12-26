@@ -6,6 +6,7 @@ import { base64, utf8 } from '@scure/base'
 import { encodeProfile, decodeProfile, type Profile, type Session } from './core'
 
 const native = NativeModules.XavuoDevice as {
+  mls(input: string): Promise<string | false>
   copyAddress(address: string): Promise<boolean>
   requestBadge(): Promise<boolean>
   hasTones(): Promise<boolean>
@@ -276,4 +277,10 @@ export async function changePin(
 export async function copyAddress(account: string) {
   if (!isValidClassicAddress(account)) throw Error()
   await native.copyAddress(account)
+}
+
+export const runMLS: import('./epochs').Worker = async (q) => {
+  const value = await native.mls(base64.encode(utf8.decode(JSON.stringify(q))))
+  if (typeof value !== 'string') throw Error('MLS unavailable')
+  return JSON.parse(utf8.encode(base64.decode(value)))
 }

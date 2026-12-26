@@ -1,3 +1,7 @@
+import { MLSPanel } from './MLSPanel'
+import { runMLS } from './device'
+import { room, openPost, sealPost, remembered } from './epochs'
+import { ballotOf, tally, summary } from './polls'
 import { useMessageMenu } from './messageMenu'
 import { groupCounts } from './unread'
 import { distribute, validPlan } from './distribution'
@@ -8,6 +12,7 @@ import { View, Keyboard, NativeModules, ScrollView } from 'react-native'
 import { Colors, Icon, Touch, Rise } from './motion'
 import { T, UnreadBadge, Button, Input, row, spread } from './ui'
 import {
+  detailsPlan,
   addChannel,
   addSpace,
   authorize,
@@ -20,6 +25,7 @@ import {
   listed,
   postPlan,
   rosterPlan,
+  type Ballot,
   type Delivery,
   respond,
   roles,
@@ -34,6 +40,7 @@ import type { Key } from './i18n'
 import type { Tr } from './workspace'
 import { send, sync, type Active, type Save } from './transport'
 import { Pulse } from './bubble'
+import { NFTChoice } from './NFTChoice'
 import { Avatar, IconChoice } from './avatar'
 import { GroupThread } from './groupThread'
 import type { InboxState } from './watch'
@@ -135,7 +142,8 @@ function RotationLab({ t, disabled }: { t: Tr; disabled: boolean }) {
 
 function SpaceIcon({ space, size = 46 }: { space: Space; size?: number }) {
   const c = useContext(Colors)
-  if (space.avatar !== undefined) return <Avatar index={space.avatar} size={size} />
+  if (space.avatar !== undefined)
+    return <Avatar nft={space.nft} account={space.owner} index={space.avatar} size={size} />
   return (
     <View
       style={{
@@ -439,8 +447,13 @@ export function Community({
   const queued = p.groupQueue
   const paused = queued?.length && !p.pending && sameSpace(queued[0].event, s) ? queued : undefined
   const selected = links.find((x) => x.member === address)
+  const mls = room(p, s)
+  const updates = owner ? detailsPlan(p, s) : []
+
   const activeLinks = links.filter((x) => x.status === 'active' && !p.blocked?.includes(x.member))
   const currentChannel = s.channels.find((x) => x.name === channel) ?? s.channels[0]
+  const entries = channelEntries(p, s, currentChannel.name, posts)
+  const polls = tally(entries)
   const routes = channelRoutes(p, s, currentChannel.name, links)
   const memberRole = owner ? 'owner' : (self?.role ?? 'reader')
   const body = drafts.get(currentChannel.name) ?? ''
@@ -454,17 +467,49 @@ export function Community({
   function confirmPlan(key: Key, plan: Delivery[], quick = false) {
     const start = () => {
       report(undefined)
-      run(async (active, save, current) => {
-        await distribute(current, plan, entropy, active, save, () => {
-          if (plan[0].event.action === 'post' && !paused) compose('')
-        })
-      }, 'gPaused')
+      run(
+        async (active, save, current) => {
+          const e = plan[0].event
+          let deliveries = plan
+          if (e.action === 'post' && !e.ballot && !e.mls && mls.live) {
+            if (!s || !e.batch || room(current, s).live?.state !== mls.live.state)
+              throw Error('MLS session changed')
+            const sealed = await sealPost(current, s, e.channel, e.body, e.batch, runMLS)
+            if (!active()) return
+            if (
+              plan.length !== sealed.plan.length ||
+              plan.some((x, i) => x.to !== sealed.plan[i].to || x.event.prior !== sealed.plan[i].event.prior)
+            )
+              throw Error('Changed')
+            current = sealed.profile
+            deliveries = sealed.plan
+            await save(current)
+            if (!active()) return
+          }
+          await distribute(current, deliveries, entropy, active, save, () => {
+            if (plan[0].event.action === 'post' && !plan[0].event.ballot && !paused) compose('')
+          })
+        },
+        mls.live && plan[0].event.action === 'post' && !plan[0].event.mls && !plan[0].event.ballot
+          ? 'mlsProblem'
+          : 'gPaused'
+      )
     }
     if (quick) return start()
     const e = plan[0].event
     const detail = [
       s!.name,
-      e.action === 'post' ? '# ' + e.channel + '\n' + e.body : t('gLimits'),
+      e.action === 'post'
+        ? '# ' + e.channel + '\n' + (e.mls ? '🔒 MLS' : summary(e.ballot, e.body, polls))
+        : e.action === 'details'
+          ? [
+              t('shareChanges'),
+              e.space.channels.map((ch) => '# ' + ch.name).join(' · '),
+              e.space.nft?.slice(1),
+            ]
+              .filter(Boolean)
+              .join('\n')
+          : t('gLimits'),
       ...new Set(
         plan.map(
           ({ to, event }) =>
@@ -483,13 +528,18 @@ export function Community({
       },
     ])
   }
-  async function publish() {
-    if (!s || !canSend || !body.trim()) return
+  async function publish(value = body, ballot?: Ballot) {
+    if (!s || !canSend || !value.trim()) return
+    Keyboard.dismiss()
     try {
       const batch = await randomId(entropy)
       if (!mounted.current) return
-      const plan = postPlan(p, s, currentChannel.name, body.trim(), batch)
-      confirmPlan('gSend', plan, !!p.quickSend)
+      const plan = postPlan(p, s, currentChannel.name, value.trim(), batch, ballot)
+      confirmPlan(
+        ballot?.[0] === 'vote' ? 'pollVote' : ballot ? 'pollNew' : 'gSend',
+        plan,
+        !ballot && !!p.quickSend
+      )
     } catch {
       report('gError')
     }
@@ -719,7 +769,7 @@ export function Community({
                 <IconChoice
                   t={t}
                   busy={busy}
-                  value={s.avatar}
+                  value={s.nft ? undefined : s.avatar}
                   pick={(value) => {
                     run(async (active, save, current) => {
                       await save(setSpaceIcon(current, s, value))
@@ -730,6 +780,28 @@ export function Community({
                       }
                     }, 'gError')
                   }}
+                />
+              )}
+              {owner && (
+                <NFTChoice
+                  t={t}
+                  busy={busy}
+                  value={s.nft}
+                  account={p.account}
+                  onPick={(nft) =>
+                    run(async (active, save, current) => {
+                      await save(setSpaceIcon(current, s, s.avatar ?? 0, nft))
+                      if (active()) report('gSaved')
+                    }, 'gError')
+                  }
+                />
+              )}
+              <MLSPanel key={s.id} p={p} s={s} t={t} busy={!canSend} run={run} />
+              {updates.length > 0 && (
+                <Button
+                  label={t('shareChanges') + ' · ' + updates.length}
+                  disabled={!canSend}
+                  onPress={() => confirmPlan('shareChanges', updates)}
                 />
               )}
               {owner && <View style={{ ...row, gap: 8 }}>{tabs}</View>}
@@ -900,7 +972,19 @@ export function Community({
         </ScrollView>
       </>
     )
-  const entries = channelEntries(p, s, currentChannel.name, posts)
+  const locked = new Set<string>()
+  const visibleEntries = entries
+    .filter((x) => ballotOf(x)?.[0] !== 'vote' || !('ledger' in x))
+    .map((x) => {
+      const e = x.event
+      if (e?.kind !== 'space' || e.action !== 'post') return x
+      if (e.ballot?.[0] === 'vote') return { ...x, event: { ...e, body: t('pollVote') } }
+      if (!e.mls) return x
+      const text = remembered(p, s, e, 'from' in x ? x.from : p.account)
+      if (!text && 'ledger' in x && x.from !== p.account) locked.add(x.hash)
+      return { ...x, event: { ...e, body: '🔒 MLS' + (text ? '\n' + text : '') } }
+    })
+
   const empty = activeLinks.length
     ? 'gShared'
     : links.some((x) => x.status === 'invited')
@@ -971,7 +1055,17 @@ export function Community({
         t={t}
         person={person}
         count={counts.get(currentChannel.name) ?? 0}
-        messages={entries}
+        messages={visibleEntries}
+        mls={!!mls.live || !!mls.history}
+        locked={locked}
+        openMLS={(hash) =>
+          run(async (active, save, current) => {
+            const next = await openPost(current, s, hash, runMLS)
+            if (active()) await save(next)
+          }, 'mlsProblem')
+        }
+        polls={polls}
+        ballot={publish}
         space={s}
         routes={routes}
         empty={self?.roster && self.roster.parts.length !== self.roster.pages ? undefined : empty}

@@ -22,5 +22,6 @@ RCT_EXTERN_METHOD(watchActivity:(NSString *)address high:(nonnull NSNumber *)hig
 RCT_EXTERN_METHOD(demoAlert:(NSString *)label count:(nonnull NSNumber *)count sound:(BOOL)sound resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
 RCT_EXTERN_METHOD(hasTones:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
 RCT_EXTERN_METHOD(alertTone:(nonnull NSNumber *)choice)
+RCT_EXTERN_METHOD(mls:(NSString *)input resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
 RCT_EXTERN_METHOD(mlsCheck:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
 @end
