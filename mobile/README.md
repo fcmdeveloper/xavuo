@@ -30,7 +30,7 @@ Con **Avisos en segundo plano** activado, la app intenta terminar la sincronizac
 
 En las pruebas físicas de `baf6cbb` se confirmó en ambos equipos la solicitud biométrica al volver, el símbolo quieto y la animación de éxito una sola vez. La prueba local de avisos funcionó. Los mensajes reales aparecieron al desbloquear, sin aviso previo. Este resultado motivó añadir la escucha breve.
 
-Con la versión `a99c454`, tanto el iPhone como el Android mostraron el aviso de un mensaje real de Testnet mientras XAVUO estaba en segundo plano. La prueba partió de la lista sincronizada y se envió el texto de prueba en los primeros cinco segundos tras salir, sin forzar el cierre. Queda por medir la entrega de avisos después de una suspensión prolongada.
+Con la versión `a99c454`, el iPhone mostró el aviso de un mensaje real de Testnet en segundo plano. En Android se envió el mensaje enseguida y se esperó más de 20 segundos sin recibir el aviso. El APK carecía de `ACCESS_NETWORK_STATE`, [obligatorio para programar tareas con requisito de red al apuntar a Android 14 o posterior](https://developer.android.com/about/versions/14/behavior-changes-14). Al fallar la programación, también se perdía la configuración de la escucha breve. Queda por medir la entrega después de una suspensión prolongada.
 
 ### Pruebas manuales de acceso y avisos en la versión `f667da1`
 

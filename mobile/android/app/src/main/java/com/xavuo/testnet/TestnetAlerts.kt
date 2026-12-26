@@ -21,6 +21,7 @@ import org.json.JSONObject
 
 internal object TestnetAlerts {
   private const val id = 701
+  const val handoffMs = 20_000L
   private const val channel = "testnet.activity"
   private const val quiet = "testnet.count"
   private val handler = Handler(Looper.getMainLooper())
@@ -36,8 +37,8 @@ internal object TestnetAlerts {
     transition?.stop()
     if (store(app).contains("account")) {
       transition = ActivityProbe(app,true) {}
-      transition?.start()
-      schedule(app,60000)
+      // The short stream and the scheduled catch-up must survive each other's failures.
+      try { transition?.start() } finally { schedule(app,handoffMs) }
     }
   }
   private var demo: Runnable? = null
@@ -51,23 +52,24 @@ internal object TestnetAlerts {
     if (!sound) stream.setSound(null, null)
     manager.createNotificationChannel(stream)
     val current = manager.getNotificationChannel(stream.id)
-    return manager.areNotificationsEnabled() && current.importance != NotificationManager.IMPORTANCE_NONE && current.canShowBadge()
+    return manager.areNotificationsEnabled() && current.importance != NotificationManager.IMPORTANCE_NONE
   }
-  fun show(app: Context, count: Int, label: String, sound: Boolean = false, test: Boolean = false) {
+  fun show(app: Context, count: Int, label: String, sound: Boolean = false, test: Boolean = false): Boolean {
     val manager = app.getSystemService(NotificationManager::class.java)
     if (!test) {
       demo?.let { handler.removeCallbacks(it) }
       demo = null
       manager.cancel(7)
     }
-    if (count <= 0) { manager.cancel(6); return }
-    if (!available(app, sound)) return
-    val launch = app.packageManager.getLaunchIntentForPackage(app.packageName) ?: return
+    if (count <= 0) { manager.cancel(6); return true }
+    if (!available(app, sound)) return false
+    val launch = app.packageManager.getLaunchIntentForPackage(app.packageName) ?: return false
     val open = PendingIntent.getActivity(app, 6, launch, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     manager.notify(if (test) 7 else 6, Notification.Builder(app, if (sound) channel else quiet)
       .setSmallIcon(com.xavuo.testnet.R.drawable.ic_message).setContentTitle("XAVUO Testnet")
       .setContentText(label).setNumber(count).setVisibility(Notification.VISIBILITY_SECRET)
       .setOnlyAlertOnce(!sound).setContentIntent(open).build())
+    return true
   }
   fun preview(app: Context, label: String, sound: Boolean) {
     check(available(app,sound))
@@ -95,10 +97,9 @@ internal object TestnetAlerts {
     if (old != address) edit.clear()
     check(edit.putString("account",address).putLong("high",high).putInt("count",count)
       .putBoolean("sound",sound).putString("label",label).commit())
-    if (old == null || !visible) {
-      try { schedule(app,60000) }
-      catch (error: Exception) { prefs.edit().clear().commit(); throw error }
-    }
+    // Scheduling can fail independently of the permission to listen. Keep the
+    // opt-in snapshot for the short WebSocket and report the error to Settings.
+    if (old != address || !visible) schedule(app,handoffMs)
   }
 }
 
@@ -144,7 +145,7 @@ private class ActivityProbe(val app: Context, val follow: Boolean, val done: () 
     val address = prefs.getString("account",null) ?: return false
     val high = prefs.getLong("high",0)
     if (high <= 0 || TestnetAlerts.visible) return false
-    val duration = if(follow) 20000L else 16000L
+    val duration = if(follow) TestnetAlerts.handoffMs else 16000L
     deadline = android.os.SystemClock.elapsedRealtime() + duration
     main.postDelayed(timeout,duration)
     socket = client.newWebSocket(Request.Builder().url("wss://s.altnet.rippletest.net:51233").build(),
@@ -218,9 +219,9 @@ private class ActivityProbe(val app: Context, val follow: Boolean, val done: () 
                 if (!TestnetAlerts.visible && prefs.getString("account",null)==address &&
                     prefs.getLong("high",0)==high && newest>prefs.getLong("notified",0)) {
                   runCatching {
-                    TestnetAlerts.show(app,prefs.getInt("count",0)+seen.size,
+                    val posted = TestnetAlerts.show(app,prefs.getInt("count",0)+seen.size,
                       prefs.getString("label",null) ?: "XAVUO",prefs.getBoolean("sound",false))
-                    prefs.edit().putLong("notified",newest).apply()
+                    if (posted) prefs.edit().putLong("notified",newest).apply()
                   }
                 }
                 finish()
