@@ -1,12 +1,12 @@
 import { selected as currentNetwork } from './realms'
 import React, { useContext, useEffect, useMemo, useState } from 'react'
-import { ScrollView, View } from 'react-native'
+import { View } from 'react-native'
 import { DialogContext, type Action } from './dialog'
 import { T } from './ui'
 import { Detail } from './ActivityScreen'
 import { loadMessageActivity, type Activity } from './activity'
 import { send, type Save, type Active } from './transport'
-import { entropy } from './device'
+import { copyMessage, entropy } from './device'
 import { hideKey, hideMessage, canAcknowledge, readIndex, short, type ThreadEntry } from './social'
 import type { Letter, Profile } from './core'
 import type { Key } from './i18n'
@@ -62,19 +62,17 @@ export function useMessageMenu(p: Profile, t: Tr, busy: boolean, run: Job) {
       )
     const e = item.event
     const body = e?.kind === 'space' && e.action === 'post' ? e.body : item.text
-    if (
-      !concealed &&
-      !own &&
-      !p.pending &&
-      !p.trustJob &&
-      !p.vaultJob &&
-      !p.groupQueue?.length &&
-      canAcknowledge(p, item.hash, item.from)
-    ) {
+    if (!concealed && !own && canAcknowledge(p, item.hash, item.from)) {
       actions.push({
-        text: t('notifyRead'),
-        icon: 'check',
-        onPress: () =>
+        text: t(
+          p.pending?.event?.kind === 'read' && p.pending.event.message === item.hash
+            ? 'readPending'
+            : 'notifyRead'
+        ),
+        icon: 'doubleCheck',
+        onPress: () => {
+          if (p.pending || p.trustJob || p.paymentJob || p.publicJob || p.vaultJob || p.groupQueue?.length)
+            return dialog(t('notifyRead'), t('readBusy'), [], 'info')
           dialog(t('notifyRead'), t('readHelp') + '\n\n' + item.from, [
             { text: t('cancel'), style: 'cancel' },
             {
@@ -86,7 +84,8 @@ export function useMessageMenu(p: Profile, t: Tr, busy: boolean, run: Job) {
                   await send(current, peer, { kind: 'read', message: item.hash }, entropy, active, save)
                 }, 'netError'),
             },
-          ]),
+          ])
+        },
       })
     }
     if (receipt)
@@ -103,17 +102,9 @@ export function useMessageMenu(p: Profile, t: Tr, busy: boolean, run: Job) {
       })
     if (!concealed && body)
       actions.push({
-        text: t('selectText'),
+        text: t('copyMessage'),
         icon: 'copy',
-        onPress: () =>
-          dialog(
-            t('selectText'),
-            <ScrollView style={{ flexShrink: 1 }}>
-              <T select>{body}</T>
-            </ScrollView>,
-            [],
-            'info'
-          ),
+        onPress: () => void copyMessage(body).catch(() => dialog(t('copyError'))),
       })
     const deliveries =
       own && e?.kind === 'space' && e.action === 'post' && e.batch

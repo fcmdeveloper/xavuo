@@ -86,6 +86,8 @@ export type Profile = {
   groupQueue?: (import('./groups.ts').Delivery & { hash?: string })[]
   alerts?: { tone?: number; sound?: boolean; badge?: boolean; background?: boolean }
   quickSend?: boolean
+  autoReadAfter?: number
+  readCandidates?: string[]
   pending?: Pending
   account: string
   pin: string

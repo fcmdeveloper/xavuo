@@ -14,6 +14,7 @@ const native = NativeModules.XavuoDevice as {
   sendMove(host: string, port: number, packet: string): Promise<boolean>
   scanMLS(): Promise<string | null>
   mls(input: string): Promise<string | false>
+  copyMessage(text: string): Promise<boolean>
   copyAddress(address: string): Promise<boolean>
   requestBadge(): Promise<boolean>
   hasTones(): Promise<boolean>
@@ -288,6 +289,10 @@ export async function changePin(
       if (!attempted) await retire(proof).catch(() => {})
     }
   }
+}
+
+export async function copyMessage(text: string) {
+  if (!text || text.length > 4096 || !(await native.copyMessage(text))) throw Error('Copy failed')
 }
 
 export async function copyAddress(account: string) {

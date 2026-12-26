@@ -45,7 +45,7 @@ import type { Key } from './i18n'
 
 import { BackupFields, readyWords } from './backup'
 import { useTimeline } from './useTimeline'
-import { useOutbox, OutboxLane } from './OutboxLane'
+import { useOutbox, OutboxLane, OutboxContext } from './OutboxLane'
 import { directText, recipient } from './outbox'
 import { Bubble, Pulse, type Entry } from './bubble'
 import { reconstruct, Mismatch } from './recovery'
@@ -62,6 +62,7 @@ type Props = {
   t: Tr
   busy: boolean
   visible: (address?: string) => void
+  onSeen: (hashes: string[]) => void
   inbox: InboxState
   error?: Key
   run: (task: Task, error: Key) => Promise<void>
@@ -84,6 +85,7 @@ export function Chat({
   exit,
   pull,
   visible,
+  onSeen,
   p,
   t,
   busy,
@@ -150,8 +152,20 @@ export function Chat({
         search
       )
     const entries: Entry[] = saved
-    if (p.trouble && p.trouble.event?.kind !== 'space' && p.trouble.to === address) entries.push(p.trouble)
-    if (p.pending && p.pending.event?.kind !== 'space' && p.pending.to === address) entries.push(p.pending)
+    if (
+      p.trouble &&
+      p.trouble.event?.kind !== 'space' &&
+      p.trouble.event?.kind !== 'read' &&
+      p.trouble.to === address
+    )
+      entries.push(p.trouble)
+    if (
+      p.pending &&
+      p.pending.event?.kind !== 'space' &&
+      p.pending.event?.kind !== 'read' &&
+      p.pending.to === address
+    )
+      entries.push(p.pending)
     return entries
   }, [p.letters, p.hiddenMessages, p.pending, p.trouble, address, search])
   const {
@@ -175,6 +189,35 @@ export function Chat({
       return () => visible()
     }
   }, [page, address, away, search, revision, visible])
+  const { enabled } = useContext(OutboxContext)
+  const viewability = useRef({ itemVisiblePercentThreshold: 65 }).current
+  const [inView, setInView] = useState<string[]>([])
+  const observe = useRef(({ viewableItems }: { viewableItems: { item: Entry }[] }) => {
+    setInView(viewableItems.flatMap(({ item }) => ('ledger' in item && !item.event ? [item.hash] : [])))
+  }).current
+  // Exclude the hidden initial scroll, search, overlays and other screens.
+  const shown =
+    enabled &&
+    opened &&
+    page === 'chat' &&
+    search === undefined &&
+    !revision &&
+    !p.mainnet &&
+    p.autoReadAfter &&
+    p.readCandidates?.length
+      ? inView
+          .filter(
+            (hash) =>
+              p.readCandidates?.includes(hash) &&
+              items.some((x) => x.hash === hash && 'ledger' in x && x.from === address && !x.event)
+          )
+          .join(',')
+      : ''
+  useEffect(() => {
+    if (!shown) return
+    const timer = setTimeout(() => onSeen(shown.split(',')), 650)
+    return () => clearTimeout(timer)
+  }, [shown, onSeen])
   const menu = useMessageMenu(p, t, busy, run)
   const keyOf = (x: Entry) => x.hash
   const last = history.at(-1)?.hash
@@ -1000,6 +1043,8 @@ export function Chat({
           key={address + (search === undefined ? 'chat' : 'search')}
           {...stream}
           data={items}
+          viewabilityConfig={viewability}
+          onViewableItemsChanged={observe}
           style={{ flex: 1, opacity: opened ? 1 : 0 }}
           keyExtractor={keyOf}
           ListFooterComponent={
@@ -1099,11 +1144,13 @@ export function Chat({
           <T color={c.muted}>{t('contactBlocked')}</T>
         ) : (
           <>
-            {pending && (pending.to !== address || pending.event?.kind === 'space') && (
-              <T color={c.muted} size={13}>
-                {t('pending')} · {short(pending.to)}
-              </T>
-            )}
+            {pending &&
+              pending.event?.kind !== 'read' &&
+              (pending.to !== address || pending.event?.kind === 'space') && (
+                <T color={c.muted} size={13}>
+                  {t('pending')} · {short(pending.to)}
+                </T>
+              )}
             {trouble?.text && !text && (
               <Touch label={t('retryText')} onPress={() => compose(trouble.text!)}>
                 <T color={c.accent}>{t('retryText')}</T>

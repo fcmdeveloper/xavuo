@@ -47,6 +47,7 @@ export function T({
   color,
   style,
   select = false,
+  maxFontSizeMultiplier,
   limit,
 }: React.PropsWithChildren<{
   size?: number
@@ -54,12 +55,14 @@ export function T({
   color?: string
   style?: TextStyle
   select?: boolean
+  maxFontSizeMultiplier?: number
   limit?: number
 }>) {
   const c = useContext(Colors)
   return (
     <Text
       selectable={select}
+      maxFontSizeMultiplier={maxFontSizeMultiplier}
       numberOfLines={limit}
       style={[
         {

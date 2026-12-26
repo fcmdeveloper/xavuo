@@ -146,6 +146,7 @@ export function Bubble({
   const hhmm = time
     ? [time.getHours(), time.getMinutes()].map((n) => String(n).padStart(2, '0')).join(':') + ' · '
     : ''
+  const double = valid && read && !caption
   const label = valid
     ? hhmm +
       t(read && !caption ? (own ? 'readByPeer' : 'readSent') : 'valid') +
@@ -269,7 +270,11 @@ export function Bubble({
             </Pressable>
           )}
           <Animated.View style={{ transform: [{ scale: stamp }] }}>
-            <Icon name={valid ? 'check' : trouble ? 'close' : 'time'} size={15} color={fg} />
+            <Icon
+              name={double ? 'doubleCheck' : valid ? 'check' : trouble ? 'close' : 'time'}
+              size={double ? 19 : 15}
+              color={fg}
+            />
           </Animated.View>
           <T size={12} color={fg} w={1} style={{ flexShrink: 1 }}>
             {label}

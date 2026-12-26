@@ -58,6 +58,7 @@ const paths = {
   groups: 'M9 12a4 4 0 1 0 0-8 4 4 0 1 0 0 8ZM2 20a7 5 0 0 1 14 0M16.5 4a4 4 0 0 1 0 8M18 15.5q4 1 4 4.5',
   plus: 'M5 12h14M12 5v14',
   check: 'M4 12l5 5L20 6',
+  doubleCheck: 'M1 12l5 5L17 6M11 16l1 1L23 6',
   settings:
     'M3 6h4m4 0h10M3 12h10m4 0h4M3 18h6m4 0h8M11 6a2 2 0 1 1-4 0 2 2 0 1 1 4 0Zm6 6a2 2 0 1 1-4 0 2 2 0 1 1 4 0Zm-4 6a2 2 0 1 1-4 0 2 2 0 1 1 4 0Z',
   close: 'M6 6l12 12M6 18 18 6',

@@ -87,7 +87,8 @@ import { Community, SpaceShelf, type Target } from './src/community'
 import { Chat } from './src/chat'
 import { watch, type InboxState } from './src/watch'
 import { InsufficientFunds, HighFee } from './src/cost'
-import { funded, fund, sync, type Active } from './src/transport'
+import { automaticPeer } from './src/receipts'
+import { funded, fund, sync, send, network, type Active } from './src/transport'
 import { ConnectionGuide } from './src/ConnectionGuide'
 import { WordGuide, RecoveryGuide } from './src/WordGuide'
 import { prepareQuiz } from './src/wordCheck'
@@ -150,7 +151,9 @@ function Client({ restart }: { restart: () => void }) {
     [mode, theme] = useState(0)
 
   const system = useColorScheme(),
-    small = useWindowDimensions().height < 760
+    { height, fontScale } = useWindowDimensions(),
+    small = height < 760,
+    brandScale = Math.min(fontScale, 1.25)
   const palette = themes[mode === 2 ? (system === 'light' ? 'light' : 'dark') : mode === 1 ? 'light' : 'dark']
 
   const [motion, mute] = useState(false),
@@ -738,6 +741,87 @@ function Client({ restart }: { restart: () => void }) {
     })
   )
   const running = useRef<number | undefined>(undefined)
+  const savingReceipt = useRef(false)
+  const [viewed, setViewed] = useState<string[]>([])
+  const viewedMessages = useCallback((hashes: string[]) => {
+    setViewed((prev) => {
+      const all = new Set([...prev, ...hashes])
+      return all.size === prev.length ? prev : [...all]
+    })
+  }, [])
+  useEffect(() => {
+    setViewed([])
+  }, [profile?.account, profile?.autoReadAfter, networkName])
+  // Background work never takes the foreground job lock. Yield to any user
+  // operation before signing and invalidate concurrent history snapshots on save.
+  const sendingRead = useRef(false)
+  const [readTurn, advanceRead] = useState(0)
+  useEffect(() => {
+    const session = key.current
+    if (
+      !session ||
+      !profile ||
+      busy ||
+      !foreground ||
+      shield ||
+      dialog ||
+      !viewed.length ||
+      !profile.autoReadAfter ||
+      profile.mainnet ||
+      sendingRead.current
+    )
+      return
+    const hash = viewed.find((h) => automaticPeer(profile, h))
+    if (!hash) return
+    let cancelled = false
+    const timer = setTimeout(async () => {
+      const snapshot = latest.current
+      if (snapshot !== profile || sendingRead.current) return
+      const peer = automaticPeer(snapshot, hash)
+      if (!peer) return
+      let version = revision.current
+      let saved = false
+      const active = () =>
+        key.current === session &&
+        !locking.current &&
+        AppState.currentState === 'active' &&
+        (saved ||
+          (!cancelled &&
+            version === revision.current &&
+            running.current === undefined &&
+            latest.current === snapshot &&
+            !editingQueue.current))
+      if (!active()) return
+      sendingRead.current = true
+      try {
+        await send(snapshot, peer, { kind: 'read', message: hash }, entropy, active, async (next) => {
+          if (!active()) throw Error('Interrupted')
+          version = ++revision.current
+          savingReceipt.current = true
+          try {
+            await store(next, session, active)
+            saved = true
+          } finally {
+            savingReceipt.current = false
+          }
+        })
+      } catch {
+        if (active() && !saved) {
+          // No automatic loop on insufficient funds or network errors.
+          setViewed((list) => list.filter((h) => h !== hash))
+          fail('readFailed')
+        }
+      } finally {
+        sendingRead.current = false
+        if (saved) setViewed((list) => list.filter((h) => h !== hash))
+        advanceRead((n) => n + 1)
+      }
+    }, 250)
+    return () => {
+      cancelled = true
+      clearTimeout(timer)
+    }
+  }, [profile, busy, foreground, shield, dialog, viewed, readTurn])
   const monitoring =
     !!profile?.keys &&
     (!!profile.peers?.length || !!profile.listening) &&
@@ -755,7 +839,8 @@ function Client({ restart }: { restart: () => void }) {
       async () => {
         const snapshot = latest.current,
           version = revision.current
-        const active = () => enabled() && version === revision.current && running.current === undefined
+        const active = () =>
+          enabled() && version === revision.current && !savingReceipt.current && running.current === undefined
         if (!snapshot || !active()) return 'idle'
         const result = await sync(snapshot, active)
         if (!active() || latest.current !== snapshot) return 'idle'
@@ -1994,6 +2079,43 @@ function Client({ restart }: { restart: () => void }) {
                       },
                       'quickWarn'
                     )}
+                  {!profile.mainnet &&
+                    !!profile.keys &&
+                    preference(
+                      'autoRead',
+                      !!profile.autoReadAfter,
+                      (enabled) => {
+                        if (!enabled)
+                          return update((p) => ({
+                            ...p,
+                            autoReadAfter: undefined,
+                            readCandidates: undefined,
+                          }))
+                        const session = key.current
+                        showDialog(t('autoRead'), t('autoReadHelp'), [
+                          { text: t('cancel'), style: 'cancel' },
+                          {
+                            text: t('enableRead'),
+                            onPress: () => {
+                              if (!session || key.current !== session || latest.current !== profile) return
+                              void job(async (active) => {
+                                const high = await network(active, async (_, seq) => seq, true)
+                                await store(
+                                  (p) => {
+                                    if (p.mainnet || walletId(p) !== walletId(profile))
+                                      throw Error('Wallet changed')
+                                    return { ...p, autoReadAfter: high, readCandidates: undefined }
+                                  },
+                                  session,
+                                  active
+                                )
+                              }, 'netError')
+                            },
+                          },
+                        ])
+                      },
+                      'autoReadHelp'
+                    )}
                   <ChatStyles t={t} busy={busy} save={(chatStyle) => update((p) => ({ ...p, chatStyle }))} />
                 </>
               )}
@@ -2225,6 +2347,7 @@ function Client({ restart }: { restart: () => void }) {
               onHidden={() => go('home')}
               pull={pull}
               visible={visible}
+              onSeen={viewedMessages}
               p={profile}
               destination={destination}
               inbox={inbox}
@@ -2473,12 +2596,15 @@ function Client({ restart }: { restart: () => void }) {
                                   accent: palette === themes.light ? themes.dark.background : palette.accent,
                                 }}
                               >
-                                <Mark width={48} />
+                                <Mark width={48 * brandScale} />
                               </Colors.Provider>
-                              <View>
+                              {/* The visible X occupies 62% of its viewBox. Align the ink of both lines. */}
+                              <View style={{ transform: [{ translateY: -2.5 * brandScale }] }}>
                                 <T
                                   w={2}
                                   size={24}
+                                  maxFontSizeMultiplier={1.25}
+                                  style={{ lineHeight: 26, includeFontPadding: false }}
                                   color={palette === themes.light ? themes.dark.background : palette.accent}
                                 >
                                   xavuo.
@@ -2502,6 +2628,8 @@ function Client({ restart }: { restart: () => void }) {
                                     }
                                     w={2}
                                     size={12}
+                                    maxFontSizeMultiplier={1.25}
+                                    style={{ lineHeight: 15, includeFontPadding: false }}
                                   >
                                     XRPL {page === 'locked' ? '' : networkName}
                                   </T>

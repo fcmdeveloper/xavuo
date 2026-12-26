@@ -170,6 +170,45 @@ test('persist before submit, ambiguous response, restart, identical retry, valid
   assert.equal(failed.profile.pending, undefined)
   assert.equal(failed.profile.letters?.length, 0)
   assert.equal(blobs.length, 2)
+
+  await t.test('live sync admits one automatic receipt, preserves the next text and confirms both ends', async () => {
+    const { automaticPeer } = await import('../src/receipts.ts')
+    const { readIndex } = await import('../src/social.ts')
+    const { directText, editOutbox, head, reconcileQueue } = await import('../src/outbox.ts')
+    rows = [row, row]
+    failure = false
+    const sender = parseCode(publicCode(mine(a)))
+    const recipient = {
+      ...pair(b, sender),
+      autoReadAfter: 400,
+      coverage: { low: 1, high: 400, gap: false, origin: true },
+    }
+    assert.equal((await sync(recipient, active, false, 'rebuild')).profile.readCandidates, undefined)
+    const received = (await sync(recipient, active)).profile
+    const contact = automaticPeer(received, pending.hash)
+    assert.ok(contact)
+    assert.equal(blobs.length, 2)
+    const text = directText(received, contact, 'Next')
+    await send(received, contact, { kind: 'read', message: pending.hash }, random, active, async (next) => {
+      saved = reconcileQueue(editOutbox(received, { add: text }), next)
+      assert.ok(!saved.readCandidates?.includes(pending.hash))
+      assert.equal(head(saved, a.account), undefined)
+      saved = restore(encodeProfile(saved, session, await random()))
+    })
+    const receipt = saved.pending!
+    assert.equal(blobs.length, 3)
+    assert.equal(automaticPeer(saved, pending.hash), undefined)
+    assert.equal(readIndex(reopened).size, 0)
+    seq++
+    const confirmed = { ...row, ledger_index: seq, hash: receipt.hash, tx_json: decode(receipt.blob) }
+    rows = [confirmed, confirmed]
+    const delivered = (await sync(saved, active)).profile
+    assert.equal(head(delivered, a.account)?.text, 'Next')
+    assert.equal(automaticPeer(delivered, pending.hash), undefined)
+    const original = (await sync(reopened, active)).profile
+    for (const end of [delivered, original]) assert.equal(readIndex(end).get(pending.hash)?.hash, receipt.hash)
+    assert.equal(blobs.length, 3)
+  })
 })
 
 test('locking after persistence leaves a recoverable signed message and prevents submission', async (t) => {

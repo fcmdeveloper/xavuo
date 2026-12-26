@@ -172,6 +172,16 @@ final class XavuoDevice: NSObject {
     return Data(out)
   }
 
+  @objc func copyMessage(_ text: String, resolver resolve: @escaping RCTPromiseResolveBlock,
+                         rejecter reject: @escaping RCTPromiseRejectBlock) {
+    guard !text.isEmpty, text.utf16.count <= 4096 else { reject("COPY", "Invalid text", nil); return }
+    DispatchQueue.main.async {
+      UIPasteboard.general.setItems([["public.utf8-plain-text": text]],
+                                    options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(120)])
+      resolve(true)
+    }
+  }
+
   @objc func copyAddress(_ address: String, resolver resolve: @escaping RCTPromiseResolveBlock,
                          rejecter reject: @escaping RCTPromiseRejectBlock) {
     guard address.range(of: "^r[1-9A-HJ-NP-Za-km-z]{24,34}$", options: .regularExpression) != nil

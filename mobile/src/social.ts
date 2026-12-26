@@ -94,7 +94,13 @@ export function setHidden(p: Profile, address: string, hidden: boolean): Profile
   const next = new Set(p.hiddenPeers)
   if (hidden) next.add(address)
   else next.delete(address)
-  return { ...(hidden ? markRead(p, address) : p), hiddenPeers: [...next] }
+  if (!hidden) return { ...p, hiddenPeers: [...next] }
+  const from = new Set(p.letters?.filter((x) => x.from === address).map((x) => x.hash))
+  return {
+    ...markRead(p, address),
+    hiddenPeers: [...next],
+    readCandidates: p.readCandidates?.filter((h) => !from.has(h)),
+  }
 }
 
 export function link(p: Profile, peer: Peer, expected?: string): Profile {
@@ -179,6 +185,7 @@ export function toggleBlock(p: Profile, address: string): Profile {
   return {
     ...markRead(p, address),
     groupUnread: p.groupUnread?.filter((h) => !removed.has(h)),
+    readCandidates: p.readCandidates?.filter((h) => !removed.has(h)),
     blocked: [...blocked, address],
   }
 }
@@ -258,6 +265,7 @@ export function hideMessage(p: Profile, item: ThreadEntry, hide: boolean): Profi
     hiddenMessages: [...hidden],
     unread: p.unread?.filter((h) => h !== item.hash),
     groupUnread: p.groupUnread?.filter((h) => h !== item.hash),
+    readCandidates: p.readCandidates?.filter((h) => h !== item.hash),
   }
 }
 export function canEdit(previous: string, text: string) {

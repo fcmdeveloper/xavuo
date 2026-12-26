@@ -10,6 +10,7 @@ import {
   type Changes,
   type PublicIdentity,
 } from './publicProfile.ts'
+import { trackReceipts } from './receipts.ts'
 import { validPlan } from './validPlan.ts'
 import { requireCollection, CollectionError } from './nfts.ts'
 import type { GroupEvent } from './groups.ts'
@@ -343,6 +344,10 @@ export async function send(
     const pending = await prepare(p, peer, text, entropy, self.sequence, self.ledger, fee, call, active)
     check(active)
     const next = { ...p, pending, trouble: p.trouble?.to === pending.to ? undefined : p.trouble }
+    if (pending.event?.kind === 'read') {
+      const message = pending.event.message
+      next.readCandidates = p.readCandidates?.filter((hash) => hash !== message)
+    }
     await save(next)
     check(active)
     // A timeout is indeterminate. The persisted signed bytes are the sole retry candidate.
@@ -603,6 +608,7 @@ export async function sync(
         next = { ...next, trouble: { to, id, text, event, hash, state: outcome } }
       }
       check(active)
+      if (mode === 'latest') next = trackReceipts(p, next)
       return { profile: next, outcome, more: batch.more, pages: batch.pages }
     },
     !retry

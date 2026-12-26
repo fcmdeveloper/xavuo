@@ -1,5 +1,21 @@
 export const languages = ['English', 'Español', 'Deutsch']
 export const strings = {
+  readBusy: [
+    'Wait for the pending transaction to finish before confirming a read.',
+    'Espera a que termine la operación pendiente para confirmar la lectura.',
+    'Warte, bis die laufende Transaktion abgeschlossen ist.',
+  ],
+  autoRead: [
+    'Automatic read receipts',
+    'Confirmaciones de lectura automáticas',
+    'Automatische Lesebestätigungen',
+  ],
+  autoReadHelp: [
+    'When you view a new direct message in Testnet, the sender gets an encrypted read receipt. Each receipt costs 1 drop plus up to 100 drops in fees. Addresses, time and amount are public. Applies only to this wallet. You can always confirm manually by holding a message.',
+    'Cuando veas un mensaje directo nuevo en Testnet, el autor recibirá una confirmación cifrada. Cada aviso cuesta 1 drop más hasta 100 drops de comisión. Las direcciones, la hora y el importe son públicos. Solo se aplica a esta billetera. También puedes mantener pulsado un mensaje para confirmar su lectura.',
+    'Beim Ansehen einer neuen Direktnachricht im Testnet erhält der Absender eine verschlüsselte Lesebestätigung. Jede kostet 1 Drop und bis zu 100 Drops Gebühr. Adressen, Zeit und Betrag sind öffentlich. Gilt nur für diese Wallet. Halte eine Nachricht gedrückt, um manuell zu bestätigen.',
+  ],
+  enableRead: ['Enable for this wallet', 'Activar para esta billetera', 'Für diese Wallet aktivieren'],
   chatAlias: ['Private nickname', 'Alias privado', 'Privater Spitzname'],
   aliasRemove: ['Remove nickname', 'Quitar alias', 'Spitznamen entfernen'],
   aliasLocal: [
@@ -704,7 +720,7 @@ export const strings = {
   readSent: ['Read receipt sent', 'Lectura notificada', 'Lesen bestätigt'],
   readPending: ['Sending read receipt', 'Notificando lectura', 'Lesebestätigung ausstehend'],
   readFailed: ['Read receipt not sent', 'Lectura sin notificar', 'Lesebestätigung fehlgeschlagen'],
-  selectText: ['Select text', 'Seleccionar texto', 'Text auswählen'],
+  copyMessage: ['Copy message', 'Copiar mensaje', 'Nachricht kopieren'],
   jumpLatest: ['Jump to last message', 'Ir al último mensaje', 'Zur letzten Nachricht'],
   newMessages: ['New messages', 'Mensajes nuevos', 'Neue Nachrichten'],
   checkBackup: ['Check recovery', 'Comprobar recuperación', 'Wiederherstellung prüfen'],

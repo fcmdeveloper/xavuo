@@ -384,6 +384,16 @@ class XavuoDevice(private val app: ReactApplicationContext) : ReactContextBaseJa
     try { p.resolve(task()) } catch (_: Exception) { p.reject("DEVICE", "Local storage unavailable") }
   }
 
+  @ReactMethod fun copyMessage(text: String, p: Promise) = runSafe(p) {
+    require(text.length in 1..4096)
+    val clip = android.content.ClipData.newPlainText("XAVUO", text)
+    clip.description.extras = android.os.PersistableBundle().apply {
+      putBoolean("android.content.extra.IS_SENSITIVE", true)
+    }
+    checkNotNull(app.getSystemService(android.content.ClipboardManager::class.java)).setPrimaryClip(clip)
+    true
+  }
+
   @ReactMethod fun copyAddress(address: String, p: Promise) = runSafe(p) {
     require(address.matches(Regex("r[1-9A-HJ-NP-Za-km-z]{24,34}")))
     val clipboard = checkNotNull(app.getSystemService(android.content.ClipboardManager::class.java))

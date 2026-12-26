@@ -484,3 +484,49 @@ test('message audit only queries the exact validated payment and checks the seri
   ])
     await assert.rejects(messageActivity(async () => r, a.account, letter))
 })
+
+test('automatic reads are opt-in, never replay the baseline, and yield to the message queue', async () => {
+  const { trackReceipts, automaticPeer } = await import('../src/receipts.ts')
+  const { markRead } = await import('../src/unread.ts')
+  const { hideMessage, toggleBlock } = await import('../src/social.ts')
+  const { directText } = await import('../src/outbox.ts')
+  const a = await user(),
+    b = await user()
+  const initial = { ...pair(b, card(a)), coverage: { low: 1, high: 100, origin: true, gap: false } }
+  const old = await payment(a, b, 'Old', 1)
+  const first = await payment(a, b, 'One', 2)
+  const second = await payment(a, b, 'Two', 3)
+  const shared = await payment(a, b, update, 4)
+  const rows = [shared.row, second.row, first.row, old.row, first.row]
+  const baseline = { ...initial, autoReadAfter: 101 }
+  const opened = merge(baseline, rows, 105)
+  assert.equal(trackReceipts(initial, opened), opened)
+  const p = markRead(trackReceipts(baseline, opened), a.account)
+  const one = first.q.hash,
+    two = second.q.hash
+  assert.deepEqual(p.unread, [])
+  assert.deepEqual(p.readCandidates, [one, two])
+  assert.equal(automaticPeer(p, one)?.card.account, a.account)
+  assert.equal(automaticPeer(p, shared.q.hash), undefined)
+  assert.equal(automaticPeer({ ...p, mainnet: true }, one), undefined)
+  assert.equal(automaticPeer({ ...p, autoReadAfter: undefined }, one), undefined)
+  assert.equal(automaticPeer({ ...p, pending: second.q }, one), undefined)
+  assert.equal(automaticPeer({ ...p, outbox: [directText(p, card(a), 'Priority')] }, one), undefined)
+  assert.equal(automaticPeer(hideMessage(p, p.letters!.find((x) => x.hash === one)!, true), one), undefined)
+  assert.equal(automaticPeer(toggleBlock(p, a.account), one), undefined)
+  assert.equal(automaticPeer(setHidden(p, a.account, true), one), undefined)
+  const receipt = await prepare(p, card(a), { kind: 'read', message: one }, random, 5, 105, '10')
+  const row = { ...first.row, hash: receipt.hash, tx_json: decode(receipt.blob), ledger_index: 106 }
+  const after = trackReceipts(p, merge(p, [row, ...rows], 106))
+  assert.deepEqual(after.readCandidates, [two])
+  assert.equal(automaticPeer(after, one), undefined)
+  assert.equal(automaticPeer(after, two)?.card.account, a.account)
+  const sender = merge(pair(a, card(b)), [second.row], 106)
+  const edited = await payment(
+    { ...a, letters: sender.letters },
+    b,
+    { kind: 'edit', previous: two, text: 'Edited' },
+    7
+  )
+  assert.equal(trackReceipts(after, merge(after, [edited.row], 107)).readCandidates, undefined)
+})
