@@ -2153,8 +2153,8 @@ function Client() {
               busy={busy}
               run={(task, err) => {
                 const current = latest.current
-                if (key.current !== session || !current) return
-                job(
+                if (key.current !== session || !current) return Promise.resolve()
+                return job(
                   async (active) =>
                     task(
                       active,
@@ -2193,8 +2193,11 @@ function Client() {
               go('home')
             }}
             run={(task, err) => {
-              if (key.current !== session || !latest.current) return
-              job((active) => task(active, (next) => store(next, session, active), latest.current!), err)
+              if (key.current !== session || !latest.current) return Promise.resolve()
+              return job(
+                (active) => task(active, (next) => store(next, session, active), latest.current!),
+                err
+              )
             }}
           />
         )

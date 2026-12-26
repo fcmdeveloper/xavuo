@@ -56,6 +56,10 @@ La semilla de 24 palabras y la passphrase de 12 se combinan mediante [BIP39](htt
 
 Al tocar la marca, **Quiénes somos → Conexiones y privacidad** distingue el perfil cifrado en el teléfono de la información publicada en XRPL. XAVUO no opera servidores propios ni guarda una copia central de tus datos. No integra publicidad ni analítica. El panel detalla los nodos públicos, las pasarelas IPFS para NFT, el faucet opcional y las consultas de avisos locales de Testnet. Muestra los destinos y los datos que pueden ver.
 
+## Estado inmediato del mensaje
+
+En chats directos y canales, al tocar la flecha se muestra el texto en una burbuja con **Preparando envío…**. Es una vista temporal en memoria. Si cancelas o la preparación falla antes de guardar la operación, el texto sigue disponible en el editor mientras permanezcas en el chat. La vista temporal se retira cuando hay una operación pendiente. Se mantienen las confirmaciones de gasto, el cifrado, el envío único y la validación por XRPL. Una burbuja en preparación no confirma la entrega.
+
 ## Red y billeteras
 
 En **Ajustes → Red y billeteras** selecciona una sola red y una identidad. Una red vacía permite añadir una cuenta. El cambio cierra el chat y conserva por separado los contactos, la cola, las claves, el saldo consultado, el historial y las preferencias de cada billetera. Una operación ya enviada puede validarse aunque cambies de red. Se reconcilia al volver. Las cuentas inactivas no se consultan. Los avisos de fondo solo funcionan en Testnet. La interfaz identifica la red activa aunque el identificador nativo de desarrollo siga siendo el de Testnet.

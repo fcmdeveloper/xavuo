@@ -8,7 +8,7 @@ import React, { useContext, useEffect } from 'react'
 import { View, FlatList } from 'react-native'
 import { Colors, Touch, Icon, Reduced } from './motion'
 import { T, row } from './ui'
-import { Bubble, type Entry } from './bubble'
+import { PreparingBubble, Bubble, type Entry } from './bubble'
 import { Composer } from './composer'
 import { useTimeline } from './useTimeline'
 import { canPost, publication, spacePayload, type Link, type Role, type Channel } from './groups'
@@ -31,6 +31,7 @@ type Props = {
   openMLS: (hash: string, failed: () => void) => void
   mls: boolean
   messages: Entry[]
+  preparing?: string
   polls: Map<string, Poll>
   ballot: (body: string, v: Ballot) => void
   routes: Route[]
@@ -60,6 +61,7 @@ export function GroupThread({
   hasKey,
   openMLS,
   messages,
+  preparing,
   polls,
   ballot,
   routes,
@@ -140,6 +142,7 @@ export function GroupThread({
           {...props}
           style={{ flex: 1, opacity: opened ? 1 : 0 }}
           data={items}
+          ListFooterComponent={preparing ? <PreparingBubble text={preparing} t={t} group /> : undefined}
           keyExtractor={(entry) => entry.hash}
           refreshControl={pull}
           renderItem={({ item, index }) => {
@@ -187,7 +190,7 @@ export function GroupThread({
                 t={t}
                 sending={busy}
                 caption={own ? t('gYou') : 'from' in item ? person(item.from) : ''}
-                animate={opened && arriving && index === items.length - 1}
+                animate={opened && arriving && index === items.length - 1 && !(busy && own)}
               />
             )
           }}
@@ -198,7 +201,7 @@ export function GroupThread({
                   <T color={c.accent}>{t('older')}</T>
                 </Touch>
               )}
-              {!messages.length && (
+              {!messages.length && !preparing && (
                 <>
                   <Icon name={channel.mode === 'news' ? 'shield' : 'messages'} size={34} color={c.accent} />
                   <T w={2} size={20}>
@@ -253,7 +256,7 @@ export function GroupThread({
               </T>
             )}
             <View style={{ ...row, gap: 4, alignItems: 'flex-end' }}>
-              {routes.length > 0 && !text && (
+              {routes.length > 0 && !text && !preparing && (
                 <Touch
                   label={t('pollNew')}
                   disabled={!canSend}

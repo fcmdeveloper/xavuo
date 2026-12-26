@@ -44,7 +44,8 @@ import type { Key } from './i18n'
 
 import { BackupFields, readyWords } from './backup'
 import { useTimeline } from './useTimeline'
-import { Bubble, Pulse, type Entry } from './bubble'
+import { previewSlot, previewText, type Preview } from './sendPreview'
+import { PreparingBubble, Bubble, Pulse, type Entry } from './bubble'
 import { reconstruct, Mismatch } from './recovery'
 import type { InboxState } from './watch'
 
@@ -61,7 +62,7 @@ type Props = {
   visible: (address?: string) => void
   inbox: InboxState
   error?: Key
-  run: (task: Task, error: Key) => void
+  run: (task: Task, error: Key) => Promise<void>
 }
 async function scan() {
   if (Platform.OS === 'android') {
@@ -106,6 +107,8 @@ export function Chat({
   const [progress, setProgress] = useState<number>(),
     [report, setReport] = useState<{ found: number; missing: number; reached: boolean }>()
   const [sending, dispatch] = useState(false)
+  const [preview, setPreview] = useState<Preview>()
+  const [stage] = useState(() => previewSlot(setPreview))
   const peers = p.peers ?? [],
     peer = peers.find((x) => x.pin === selected) ?? peers[0]
   const address = peer?.card.account
@@ -226,7 +229,7 @@ export function Chat({
       </T>
     </Touch>
   )
-  function confirm(action: Key, detail: Key, task: Task, destination: string) {
+  function confirm(action: Key, detail: Key, task: Task, destination: string, finish?: () => void) {
     Keyboard.dismiss()
     const notice = action === 'shareProfile' || action === 'invite' ? t('warn') + '\n\n' : ''
     showDialog(
@@ -238,10 +241,12 @@ export function Chat({
           text: t(action),
           onPress: () => {
             say(undefined)
-            run(task, 'netError')
+            void run(task, 'netError').finally(finish)
           },
         },
-      ]
+      ],
+      'warning',
+      finish
     )
   }
   function inspect(useCamera: boolean) {
@@ -532,7 +537,9 @@ export function Chat({
         <View style={panel}>
           <View style={row}>
             <Icon name="lock" size={18} color={c.accent} />
-            <T size={14} w={2} style={{ flex: 1 }} color={c.accent}>{t('contactPrivacy')}</T>
+            <T size={14} w={2} style={{ flex: 1 }} color={c.accent}>
+              {t('contactPrivacy')}
+            </T>
           </View>
           {hint('recipientChat')}
           <T w={2}>{contact.name}</T>
@@ -790,14 +797,26 @@ export function Chat({
     end(!reduce)
   }
   const pending = p.pending
+  const preparing = previewText(preview, address, !!pending)
   const trouble = p.trouble?.to === address ? p.trouble : undefined
   const live = inbox === 'live' || inbox === 'catchingUp'
   const canSend =
-    !p.vaultJob && !p.trustJob && !blocked && !busy && !pending && !!text.trim() && size <= maxBytes
+    !preview &&
+    !p.paymentJob &&
+    !p.publicJob &&
+    !p.vaultJob &&
+    !p.trustJob &&
+    !blocked &&
+    !busy &&
+    !pending &&
+    !!text.trim() &&
+    size <= maxBytes
   function publish() {
     if (!canSend) return
+    const finish = stage(address, text)
+    if (!finish) return
+    goLatest()
     const deliver: Task = async (active, save, current) => {
-      goLatest()
       dispatch(true)
       try {
         await send(current, peer, text, entropy, active, async (next) => {
@@ -813,8 +832,8 @@ export function Chat({
     }
     if (p.quickSend || p.mainnet) {
       say(undefined)
-      run(deliver, 'netError')
-    } else confirm('publish', 'warn', deliver, address)
+      void run(deliver, 'netError').finally(finish)
+    } else confirm('publish', 'warn', deliver, address, finish)
   }
   return (
     <View style={{ flex: 1 }}>
@@ -921,6 +940,7 @@ export function Chat({
           data={items}
           style={{ flex: 1, opacity: opened ? 1 : 0 }}
           keyExtractor={keyOf}
+          ListFooterComponent={preparing ? <PreparingBubble text={preparing} t={t} /> : undefined}
           refreshControl={pull}
           renderItem={({ item, index }) => (
             <Bubble
@@ -936,7 +956,7 @@ export function Chat({
               account={p.account}
               t={t}
               sending={sending}
-              animate={opened && index === items.length - 1 && arriving === item.hash}
+              animate={!preview && opened && index === items.length - 1 && arriving === item.hash}
             />
           )}
           ListHeaderComponent={
@@ -962,7 +982,7 @@ export function Chat({
                   />
                 )}
                 {coverage?.gap && hint('gap')}
-                {!history.length && (
+                {!history.length && !preparing && (
                   <>
                     <T w={2} size={18} style={{ textAlign: 'center' }}>
                       {t('emptyChat')}
@@ -986,9 +1006,9 @@ export function Chat({
           borderColor: c.surface,
         }}
       >
-        {(!!error || (sending && !pending) || (busy && !sending)) && (
+        {!preparing && (!!error || (busy && !sending)) && (
           <T size={13} color={error ? toneColor(c, 'danger') : c.accent}>
-            {t(error ?? (sending ? 'encrypting' : 'wait'))}
+            {t(error ?? 'wait')}
           </T>
         )}
         {p.trustJob && hint('linePending')}
@@ -1008,7 +1028,7 @@ export function Chat({
               </Touch>
             )}
             <Composer
-              text={text}
+              text={preview ? '' : text}
               compose={compose}
               focus={(on) => {
                 focus(on)
@@ -1017,7 +1037,7 @@ export function Chat({
               limit={maxBytes}
               placeholder={t('body')}
               label={t('publish')}
-              busy={busy}
+              busy={busy || !!preview}
               canSend={canSend}
               publish={publish}
             />

@@ -12,23 +12,41 @@ export type Action = {
   onPress?: () => void
 }
 type Tone = 'info' | 'warning' | 'danger'
-type DialogSpec = { id: number; title: string; message?: React.ReactNode; actions: Action[]; tone: Tone }
-type Show = (title: string, message?: React.ReactNode, actions?: Action[], tone?: Tone) => void
+type DialogSpec = {
+  id: number
+  title: string
+  message?: React.ReactNode
+  actions: Action[]
+  tone: Tone
+  onCancel?: () => void
+}
+type Show = (
+  title: string,
+  message?: React.ReactNode,
+  actions?: Action[],
+  tone?: Tone,
+  onCancel?: () => void
+) => void
 export const DialogContext = React.createContext<Show>(() => {})
 export function useDialog() {
   const serial = useRef(0)
   const [dialog, set] = useState<DialogSpec>()
-  const show: Show = (title, message, actions = [], tone = 'warning') => {
+  const show: Show = (title, message, actions = [], tone = 'warning', onCancel) => {
     Keyboard.dismiss()
     set({
       id: ++serial.current,
+      onCancel,
       title,
       message,
       actions,
       tone: actions.some((a) => a.style === 'destructive') ? 'danger' : tone,
     })
   }
-  return { dialog, show, dismiss: () => set(undefined) }
+  function dismiss(chosen?: Action) {
+    set(undefined)
+    if (!chosen || chosen.style === 'cancel') dialog?.onCancel?.()
+  }
+  return { dialog, show, dismiss }
 }
 export function toneColor(
   c: typeof themes.dark | typeof themes.light | { background: string; accent: string },
@@ -39,7 +57,15 @@ export function toneColor(
   return tone === 'danger' ? (dark ? '#FF9697' : '#AE2636') : dark ? '#FFD183' : '#875209'
 }
 
-export function Dialog({ value, dismiss, t }: { value: DialogSpec; dismiss: () => void; t: Tr }) {
+export function Dialog({
+  value,
+  dismiss,
+  t,
+}: {
+  value: DialogSpec
+  dismiss: (chosen?: Action) => void
+  t: Tr
+}) {
   const c = useContext(Colors)
   const started = useRef(false)
   const color = toneColor(c, value.tone)
@@ -47,7 +73,7 @@ export function Dialog({ value, dismiss, t }: { value: DialogSpec; dismiss: () =
   function choose(action?: Action) {
     if (started.current) return
     started.current = true
-    dismiss()
+    dismiss(action)
     action?.onPress?.()
   }
   return (

@@ -48,6 +48,24 @@ export function Pulse({ active }: { active: boolean }) {
 }
 
 export type Entry = ThreadEntry | Pending | Trouble
+// No synthetic hash, edit menu or transaction actions before signing.
+type Preparing = { preparing: true; text: string; event?: never }
+export function PreparingBubble({ text, t, group = false }: { text: string; t: Tr; group?: boolean }) {
+  return (
+    <View accessibilityLiveRegion="polite">
+      <Bubble
+        item={{ preparing: true, text }}
+        read={false}
+        concealed={false}
+        caption={group ? t('gYou') : undefined}
+        account=""
+        t={t}
+        sending={false}
+        animate
+      />
+    </View>
+  )
+}
 export function Bubble({
   item,
   read,
@@ -60,7 +78,7 @@ export function Bubble({
   inspect,
   animate,
 }: {
-  item: Entry
+  item: Entry | Preparing
   read: boolean
   concealed: boolean
   menu?: (inspect?: (item: ThreadEntry) => void) => void
@@ -73,7 +91,7 @@ export function Bubble({
 }) {
   const c = useContext(Colors),
     reduce = useContext(Reduced)
-  const own = item.to !== account
+  const own = 'preparing' in item || item.to !== account
   const fg = own ? c.onAccent : c.text
   const valid = 'ledger' in item
   const trouble = 'state' in item
@@ -123,7 +141,7 @@ export function Bubble({
       (caption ? '' : ' #' + item.ledger)
     : trouble
       ? t(item.state)
-      : t(sending ? 'sending' : 'pending')
+      : t('preparing' in item ? 'encrypting' : sending ? 'sending' : 'pending')
   return (
     <Animated.View
       style={{
