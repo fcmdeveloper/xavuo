@@ -98,7 +98,7 @@ test('trust line review reads one ledger, rejects duplicates, high fee and insuf
   assert.equal(result.length, 2)
 })
 
-test('Testnet closure reviews one specific zero-balance line and verifies the resulting ledger state', async () => {
+test('Testnet closure reviews one specific zero-balance line and verifies the resulting ledger state', async (t) => {
   const p = await user()
   const before = {
     account: rlusd.issuer,
@@ -185,4 +185,67 @@ test('Testnet closure reviews one specific zero-balance line and verifies the re
   lines = []
   await assert.rejects(quote())
   assert.equal(await check(), 'lineClosed')
+
+  await t.test(
+    'a deposit during authentication cancels closure before a signature is submitted',
+    async (subtest) => {
+      const original = globalThis.WebSocket
+      subtest.after(() => {
+        globalThis.WebSocket = original
+      })
+      let saved = false
+      const submissions: string[] = []
+      globalThis.WebSocket = class {
+        readyState = 1
+        onopen!: () => void
+        onmessage!: (event: any) => void
+        constructor() {
+          queueMicrotask(() => this.onopen())
+        }
+        close() {}
+        async send(raw: string) {
+          const r = JSON.parse(raw)
+          if (r.command === 'submit') submissions.push(r.tx_blob)
+          const result =
+            r.command === 'server_info'
+              ? { info: { network_id: 1, validated_ledger: { seq: 210, age: 1 }, complete_ledgers: '1-210' } }
+              : r.command === 'submit'
+                ? {}
+                : await read(r.command, r)
+          this.onmessage({ data: JSON.stringify({ id: r.id, type: 'response', status: 'success', result }) })
+        }
+      } as any
+      lines = [before]
+      const store = async (next: typeof p) => {
+        assert.equal(next.trustJob?.hash, job.hash)
+        assert.equal(submissions.length, 0)
+        saved = true
+      }
+      await assert.rejects(
+        openLine(
+          p,
+          q,
+          () => true,
+          store,
+          async () => {
+            lines = [{ ...before, balance: '0.01' }]
+            return true
+          }
+        ),
+        /Line changed/
+      )
+      assert.equal(saved, false)
+      assert.equal(submissions.length, 0)
+      lines = [before]
+      await openLine(
+        p,
+        q,
+        () => true,
+        store,
+        async () => true
+      )
+      assert.ok(saved)
+      assert.deepEqual(submissions, [blob])
+    }
+  )
 })

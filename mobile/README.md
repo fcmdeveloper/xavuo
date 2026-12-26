@@ -2,9 +2,17 @@
 
 **Cliente experimental sin auditoría.** Testnet es la red inicial. Los laboratorios, el faucet, la gestión de grupos, los respaldos en XRPL y la creación de líneas de confianza siguen en Testnet. La compilación normal permite consultar direcciones públicas de Mainnet. La firma en Mainnet queda desactivada por defecto.
 
-## Solicitudes de pago en el chat · Testnet
+## Pagos en el chat · Testnet
 
-1. Abre un chat directo con un contacto verificado. Toca el icono de recibo junto a **⋮** o entra en **⋮ → Solicitar pago**.
+### Enviar directamente
+
+En un chat directo, toca el icono de recibo junto a **⋮** y elige **Enviar pago**. El destinatario queda fijado al contacto verificado. Elige XRP o RLUSD, indica el importe y un concepto opcional. Pulsa **Revisar pago**, comprueba la red, las direcciones, el activo y la comisión, y autoriza con PIN o biometría. Para pagar una solicitud pendiente, abre su propia tarjeta. Un envío independiente deja las solicitudes intactas.
+
+Un pago directo usa un solo Payment con el importe elegido más la comisión de red, sin coste de transporte adicional. La etiqueta pública XVP1 identifica el tipo de Memo. El concepto viaja cifrado y firmado junto con el activo, el importe y la secuencia. El comprobante se reconstruye en ambos chats a partir de esa misma transacción validada y del importe realmente entregado. Si se interrumpe la conexión, vuelve al recibo para comprobar el hash pendiente. El cliente no repite el envío automáticamente.
+
+### Solicitar un pago
+
+1. Abre un chat directo con un contacto verificado. Toca el icono de recibo junto a **⋮** o entra en **⋮ → Pagos en el chat → Solicitar pago**.
 2. Elige XRP o RLUSD, introduce un importe positivo con hasta seis decimales y añade un concepto opcional de hasta 80 caracteres. La vigencia empieza al validarse la solicitud y puede ser de un minuto, una hora, 24 horas o siete días. Revisa la cuenta y el coste antes de confirmar.
 3. Quien recibe la solicitud puede tocar la tarjeta y elegir **Revisar pago**. Revisa el activo, el importe, las direcciones y la comisión. Pagar requiere PIN o biometría incluso con el envío inmediato de mensajes activado. Para RLUSD ambas cuentas necesitan una línea de confianza con el [emisor de Testnet publicado por Ripple](https://docs.ripple.com/products/stablecoin/developer-resources/rlusd-on-the-xrpl). Se comprueba el saldo del pagador y la capacidad de recepción.
 4. Abre la misma tarjeta para ver el estado y el comprobante. Si la conexión se interrumpe, usa **Actualizar estado del pago**. La comprobación consulta el historial sin volver a enviar fondos.
@@ -19,7 +27,17 @@ El cliente reconstruye la solicitud original y revisa el historial al preparar e
 
 La vigencia y la prevención de duplicados se aplican en el cliente. Un pago firmado a tiempo puede validarse fuera de plazo y queda identificado como tal. Evita confirmar simultáneamente desde varios dispositivos con la misma billetera. Si el resultado sigue pendiente, verifica el historial antes de iniciar otra transferencia.
 
+### Saldo y líneas de confianza
+
+Para recargar una dirección de Testnet con XRP, el [faucet de XRPL](https://xrpl.org/resources/dev-tools/xrp-faucets) ofrece **Refill wallet**. El [faucet de RLUSD](https://tryrlusd.com/faq) requiere una billetera compatible conectada para XRPL nativo. XAVUO carece de ese conector. Mantén las frases de la billetera fuera del sitio web.
+
+En **Mi identidad → Líneas de confianza**, el límite indica cuánto saldo estás dispuesto a mantener por pagos de ese activo y emisor. El campo es obligatorio. Abrir la línea deja el saldo a cero hasta recibir tokens.
+
+En Testnet, **Cerrar línea** permite revisar una línea ordinaria sin saldo y poner su límite a cero mediante un [TrustSet](https://xrpl.org/docs/references/protocol/transactions/types/trustset) público. Se requiere PIN o biometría. La app vuelve a comprobar el estado y la comisión antes de firmar y consulta la línea tras la validación. Una línea puede permanecer en [XRPL](https://xrpl.org/docs/references/protocol/ledger-data/ledger-entry-types/ripplestate) por los ajustes del otro participante. El cliente excluye configuraciones especiales como Default Ripple activo, congelación local o calidades personalizadas. No se garantiza liberar una reserva.
+
 ### Validación en Testnet
+
+Se confirmó una solicitud pagada en XRP con comprobante en iPhone y Android. Las pruebas locales cubren además pagos directos en ambos activos con respuestas de red simuladas, recuperación tras pérdida de respuesta, alteraciones de importe y cierre de líneas de saldo cero. También comprueban que si la red ya refleja un depósito al terminar la autenticación, se cancela el cierre antes de firmar. El estado del ledger aún puede cambiar entre la última consulta y la validación.
 
 Con dos cuentas efímeras se validaron cuatro operaciones con 40 drops de comisión total. La solicitud de XRP se registró en el ledger 819736 y el pago de 2 drops en el 819741. Ambos participantes obtuvieron el mismo comprobante. El cliente bloqueó el segundo intento, el pago de la solicitud de RLUSD del 819745 sin línea de confianza y el de la solicitud del 819749 tras vencer. La liquidación de RLUSD se verificó con transacciones firmadas y respuestas simuladas en pruebas locales. Falta validarla con saldo del emisor en Testnet.
 
@@ -153,7 +171,7 @@ La pantalla de bienvenida presenta el símbolo aprobado, la marca y el acceso pa
 
 En **Mi identidad → Actividad en XRPL** puedes consultar [account_tx](https://xrpl.org/docs/references/http-websocket-apis/public-api-methods/account-methods/account_tx), filtrar las páginas cargadas y revisar cada operación, sus Memos en hexadecimal y el JSON. La consulta conserva el nodo y el intervalo de ledgers de la primera página. El historial disponible depende del nodo. Para pagos validados, el valor entregado procede de los [metadatos](https://xrpl.org/docs/references/protocol/transactions/metadata). Las direcciones, las comisiones y los datos cifrados son públicos.
 
-**Líneas de confianza** consulta [account_lines](https://xrpl.org/docs/references/http-websocket-apis/public-api-methods/account-methods/account_lines). **Recibir RLUSD** fija el [emisor de Ripple para XRPL Testnet](https://docs.ripple.com/products/stablecoin/developer-resources/rlusd-on-the-xrpl). Para otra moneda revisa el emisor y el límite. Abrir una línea requiere revisar y confirmar un [TrustSet](https://xrpl.org/docs/references/protocol/transactions/types/trustset). La app calcula de forma conservadora una reserva adicional y limita la comisión a 100 drops. La operación es pública y no transfiere tokens. Los pagos comerciales y la firma con billeteras externas quedan fuera de esta versión.
+**Líneas de confianza** consulta [account_lines](https://xrpl.org/docs/references/http-websocket-apis/public-api-methods/account-methods/account_lines). **Recibir RLUSD** fija el [emisor de Ripple para XRPL Testnet](https://docs.ripple.com/products/stablecoin/developer-resources/rlusd-on-the-xrpl). Para otra moneda revisa el emisor y el límite. Abrir una línea requiere revisar y confirmar un [TrustSet](https://xrpl.org/docs/references/protocol/transactions/types/trustset). La app calcula de forma conservadora una reserva adicional y limita la comisión a 100 drops. La operación es pública y no transfiere tokens. La firma con billeteras externas queda fuera de esta versión.
 
 ### Al salir de la app
 
@@ -431,7 +449,7 @@ El contenedor nativo adapta el alto de React a los márgenes del teclado en pant
 
 ### Cierre de la fase 4 en Testnet
 
-Se completó la prueba de concepto de mensajería y contactos con el cliente `dbe513d`. Las transferencias entre usuarios y los pagos comerciales quedan aplazados. Los Payments de este ensayo se usaron exclusivamente como transporte de mensajes cifrados en XRPL Testnet.
+Se completó la prueba de concepto de mensajería y contactos con el cliente `dbe513d`. En aquella versión se aplazaron las transferencias entre usuarios y los pagos comerciales. Los Payments de este ensayo se usaron exclusivamente como transporte de mensajes cifrados en XRPL Testnet.
 
 | Entorno | Resultado comprobado |
 | --- | --- |
