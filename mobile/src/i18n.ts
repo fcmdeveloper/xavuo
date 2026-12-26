@@ -1,5 +1,66 @@
 export const languages = ['English', 'Español', 'Deutsch']
 export const strings = {
+  wordGuide: [
+    'Type each phrase in order. Separate words with spaces. Leave out numbers and commas.',
+    'Escribe cada frase en orden. Separa las palabras con espacios, sin números ni comas.',
+    'Wörter in der richtigen Reihenfolge mit Leerzeichen eingeben. Zahlen und Kommas weglassen.',
+  ],
+  firstWords: ['Your 24 test words', 'Tus 24 palabras de prueba', 'Deine 24 Testwörter'],
+  secondWords: ['Your 12 additional words', 'Tus 12 palabras adicionales', 'Deine 12 zusätzlichen Wörter'],
+  live: ['Live sync', 'En vivo', 'Live'],
+  catchingUp: ['Catching up…', 'Actualizando…', 'Wird aktualisiert…'],
+  reconnecting: ['Reconnecting…', 'Reconectando…', 'Verbindung wird aufgebaut…'],
+  encrypting: ['Preparing send…', 'Preparando envío…', 'Versand wird vorbereitet…'],
+  sending: ['Sending…', 'Enviando…', 'Wird gesendet…'],
+  restoreChat: ['Rescan history', 'Volver a consultar el historial', 'Verlauf erneut abrufen'],
+  older: ['Load older messages', 'Cargar mensajes anteriores', 'Ältere Nachrichten laden'],
+  gap: [
+    'Earlier ledgers unavailable on this node',
+    'El nodo no cubre el historial anterior',
+    'Ältere Ledger auf diesem Knoten nicht verfügbar',
+  ],
+  reached: ['Account creation reached', 'Se alcanzó la creación de la cuenta', 'Kontoerstellung erreicht'],
+  range: ['Checked ledgers', 'Ledgers consultados', 'Geprüfte Ledger'],
+  details: ['Chat details', 'Detalles del chat', 'Chatdetails'],
+  receipt: [
+    'Validation confirms inclusion on Testnet. It does not indicate delivery or reading.',
+    'La validación confirma la inclusión en Testnet. La entrega y la lectura siguen sin confirmarse.',
+    'Validierung bestätigt nur die Aufnahme ins Testnet. Empfang und Lesen sind unbestätigt.',
+  ],
+  retryText: ['Edit message', 'Editar mensaje', 'Nachricht bearbeiten'],
+  syncHelp: [
+    'Messages sync while the app is unlocked.',
+    'Los mensajes se sincronizan con la app desbloqueada.',
+    'Nachrichten werden bei entsperrter App synchronisiert.',
+  ],
+  emptyChat: [
+    'Start a private test conversation',
+    'Inicia una conversación de prueba',
+    'Testunterhaltung starten',
+  ],
+  newMessages: ['New messages', 'Mensajes nuevos', 'Neue Nachrichten'],
+  checkBackup: ['Check recovery', 'Comprobar recuperación', 'Wiederherstellung prüfen'],
+  backupHelp: [
+    'Rebuild this chat in memory with both test phrases and the verified public contact. Your saved profile stays intact.',
+    'Reconstruye este chat en memoria con tus dos frases de prueba y el contacto público verificado. Tu perfil guardado se conserva.',
+    'Chat mit beiden Testwortfolgen und dem geprüften öffentlichen Kontakt im Speicher rekonstruieren. Das gespeicherte Profil bleibt erhalten.',
+  ],
+  recovered: ['Messages recovered', 'Mensajes recuperados', 'Wiederhergestellte Nachrichten'],
+  missing: [
+    'Saved messages missing from the scan',
+    'Mensajes guardados que faltan en la consulta',
+    'Fehlende gespeicherte Nachrichten',
+  ],
+  readFailure: [
+    'Could not verify history. Retry when connected.',
+    'No se pudo verificar el historial. Reintenta con conexión.',
+    'Verlauf konnte nicht geprüft werden. Bei Verbindung erneut versuchen.',
+  ],
+  noBackup: [
+    'Both phrases must match this identity.',
+    'Las dos frases deben coincidir con esta identidad.',
+    'Beide Wortfolgen müssen zur Identität passen.',
+  ],
   direct: ['Encrypted chat', 'Chat cifrado', 'Verschlüsselter Chat'],
   enable: ['Enable messaging', 'Activar mensajería', 'Nachrichten aktivieren'],
   old: [

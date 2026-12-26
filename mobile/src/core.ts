@@ -20,9 +20,23 @@ export type Letter = {
   hash: string
   ledger: number
   sequence: number
+  index?: number
+  date?: number
 }
-export type Pending = { blob: string; hash: string; to: string; sequence: number; last: number; id: string }
+export type Pending = {
+  blob: string
+  hash: string
+  to: string
+  sequence: number
+  last: number
+  id: string
+  text?: string
+}
+export type Coverage = { low: number; high: number; origin: boolean; gap: boolean }
+export type Trouble = { to: string; id: string; text?: string; hash: string; state: 'failed' | 'expired' }
 export type Profile = {
+  coverage?: Coverage
+  trouble?: Trouble
   keys?: Keys
   peers?: Peer[]
   letters?: Letter[]

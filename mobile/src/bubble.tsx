@@ -1,0 +1,148 @@
+import React, { useContext, useEffect, useRef } from 'react'
+import { Animated, View, Easing } from 'react-native'
+import { Colors, Reduced, Icon } from './motion'
+import { T, row } from './ui'
+import type { Tr } from './workspace'
+import type { Letter, Pending, Trouble } from './core'
+
+export function Pulse({ active }: { active: boolean }) {
+  const c = useContext(Colors),
+    reduce = useContext(Reduced)
+  const glow = useRef(new Animated.Value(0)).current
+  useEffect(() => {
+    glow.setValue(0)
+    if (reduce || !active) return
+    const anim = Animated.loop(
+      Animated.timing(glow, {
+        toValue: 1,
+        duration: 1700,
+        easing: Easing.out(Easing.quad),
+        useNativeDriver: true,
+        isInteraction: false,
+      })
+    )
+    anim.start()
+    return () => anim.stop()
+  }, [active, reduce, glow])
+  return (
+    <View style={{ width: 14, height: 14, alignItems: 'center', justifyContent: 'center' }}>
+      {active && !reduce && (
+        <Animated.View
+          style={{
+            position: 'absolute',
+            width: 8,
+            height: 8,
+            borderRadius: 4,
+            backgroundColor: c.accent,
+            opacity: glow.interpolate({ inputRange: [0, 1], outputRange: [0.52, 0] }),
+            transform: [{ scale: glow.interpolate({ inputRange: [0, 1], outputRange: [1, 2.3] }) }],
+          }}
+        />
+      )}
+      <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: active ? c.accent : c.muted }} />
+    </View>
+  )
+}
+
+export type Entry = Letter | Pending | Trouble
+export function Bubble({
+  item,
+  account,
+  t,
+  sending,
+  animate,
+}: {
+  item: Entry
+  account: string
+  t: Tr
+  sending: boolean
+  animate: boolean
+}) {
+  const c = useContext(Colors),
+    reduce = useContext(Reduced)
+  const own = item.to !== account
+  const fg = own ? c.onAccent : c.text
+  const valid = 'ledger' in item
+  const trouble = 'state' in item
+  const arrival = useRef(new Animated.Value(reduce || !animate ? 1 : 0)).current
+  const stamp = useRef(new Animated.Value(1)).current
+  const wasPending = useRef(!valid)
+  useEffect(() => {
+    if (reduce) {
+      arrival.setValue(1)
+      return
+    }
+    const move = Animated.spring(arrival, {
+      toValue: 1,
+      damping: 17,
+      stiffness: 170,
+      mass: 0.8,
+      useNativeDriver: true,
+      isInteraction: false,
+    })
+    move.start()
+    return () => move.stop()
+  }, [arrival, reduce])
+  useEffect(() => {
+    if (!valid || !wasPending.current || reduce) return
+    wasPending.current = false
+    stamp.setValue(0.3)
+    const anim = Animated.spring(stamp, {
+      toValue: 1,
+      damping: 9,
+      stiffness: 240,
+      useNativeDriver: true,
+      isInteraction: false,
+    })
+    anim.start()
+    return () => {
+      anim.stop()
+      stamp.setValue(1)
+    }
+  }, [stamp, valid, reduce])
+  const time = valid && item.date ? new Date((item.date + 946684800) * 1000) : null
+  const hhmm = time
+    ? [time.getHours(), time.getMinutes()].map((n) => String(n).padStart(2, '0')).join(':') + ' · '
+    : ''
+  const label = valid
+    ? hhmm + t('valid') + ' #' + item.ledger
+    : trouble
+      ? t(item.state)
+      : t(sending ? 'sending' : 'pending')
+  return (
+    <Animated.View
+      style={{
+        alignSelf: own ? 'flex-end' : 'flex-start',
+        maxWidth: '90%',
+        marginVertical: 5,
+        paddingHorizontal: 15,
+        paddingVertical: 11,
+        borderRadius: 20,
+        borderBottomLeftRadius: own ? 20 : 5,
+        borderBottomRightRadius: own ? 5 : 20,
+        backgroundColor: own ? c.accent : c.surface,
+        gap: 6,
+        opacity: arrival.interpolate({ inputRange: [0, 1], outputRange: [0, 1], extrapolate: 'clamp' }),
+        transform: [
+          { translateX: arrival.interpolate({ inputRange: [0, 1], outputRange: [own ? 22 : -22, 0] }) },
+          { translateY: arrival.interpolate({ inputRange: [0, 1], outputRange: [12, 0] }) },
+          { scale: arrival.interpolate({ inputRange: [0, 1], outputRange: [0.92, 1] }) },
+        ],
+      }}
+    >
+      {!!item.text && (
+        <T select color={fg}>
+          {item.text}
+        </T>
+      )}
+      <View style={{ ...row, gap: 5, alignSelf: own ? 'flex-end' : 'flex-start' }}>
+        <Animated.View style={{ transform: [{ scale: stamp }] }}>
+          <Icon name={valid ? 'check' : trouble ? 'close' : 'time'} size={15} color={fg} />
+        </Animated.View>
+        <T size={12} color={fg} w={1} style={{ flexShrink: 1 }}>
+          {label}
+        </T>
+      </View>
+    </Animated.View>
+  )
+}

@@ -17,7 +17,8 @@ test('persist before submit, ambiguous response, restart, identical retry, valid
     seq = 400,
     sequence = 6,
     rows: any[] = []
-  let blobs: string[] = []
+  const blobs: string[] = []
+  let failure = false
   const real = globalThis.WebSocket
   t.after(() => {
     globalThis.WebSocket = real
@@ -46,7 +47,13 @@ test('persist before submit, ambiguous response, restart, identical retry, valid
           }
           break
         case 'account_tx':
-          result = { validated: true, account, transactions: rows }
+          result = {
+            validated: true,
+            account,
+            ledger_index_min: 1,
+            ledger_index_max: seq,
+            transactions: rows,
+          }
           break
         case 'fee':
           result = { drops: { open_ledger_fee: '10' } }
@@ -58,6 +65,15 @@ test('persist before submit, ambiguous response, restart, identical retry, valid
           result = { engine_result: 'tesSUCCESS' }
           break
         case 'tx':
+          if (failure) {
+            result = {
+              validated: true,
+              hash: saved.pending?.hash,
+              ledger_index: 405,
+              meta: { TransactionResult: 'tecUNFUNDED_PAYMENT' },
+            }
+            break
+          }
           return this.onmessage({
             data: JSON.stringify({ id, type: 'response', status: 'error', error: 'txnNotFound' }),
           })
@@ -112,6 +128,15 @@ test('persist before submit, ambiguous response, restart, identical retry, valid
   sequence = 7
   assert.equal((await sync(saved, active, true)).outcome, 'pending')
   sequence = 6
-  assert.equal((await sync(saved, active, true)).outcome, 'expired')
+  const expired = await sync(saved, active, true)
+  assert.equal(expired.outcome, 'expired')
+  assert.equal(expired.profile.trouble?.text, 'test')
+  assert.equal(expired.profile.pending, undefined)
+  failure = true
+  const failed = await sync(saved, active)
+  assert.equal(failed.outcome, 'failed')
+  assert.equal(failed.profile.trouble?.hash, pending.hash)
+  assert.equal(failed.profile.pending, undefined)
+  assert.equal(failed.profile.letters?.length, 0)
   assert.equal(blobs.length, 2)
 })

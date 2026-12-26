@@ -20,6 +20,9 @@ import { generate, identify, type Profile, type Session, type Words } from './sr
 import { hasProfile, entropy, unlock, persist, tap, preferences } from './src/device'
 import { Editor, List, Tabs, type Tab } from './src/workspace'
 import { Chat } from './src/chat'
+import { watch, type InboxState } from './src/watch'
+import { sync, type Active } from './src/transport'
+import { BackupFields, readyWords } from './src/backup'
 
 type Page =
   | 'start'
@@ -67,6 +70,26 @@ function Client() {
     [idx, edit] = useState(-1)
   const [profile, setProfile] = useState<Profile>(),
     [pending, preview] = useState<Profile>()
+  const latest = useRef<Profile | undefined>(undefined)
+  const [inbox, showInbox] = useState<InboxState>('checking')
+  const writes = useRef(Promise.resolve())
+  const revision = useRef(0)
+  function adopt(next?: Profile) {
+    latest.current = next
+    setProfile(next)
+  }
+  // A manual operation supersedes a stale history read. Finish any native
+  // atomic write already in progress before writing another snapshot.
+  async function store(next: Profile, session: Session, active: Active) {
+    const save = writes.current.then(async () => {
+      if (!active() || key.current !== session) throw Error()
+      await persist(next, session, active)
+      if (!active() || key.current !== session) throw Error()
+      adopt(next)
+    })
+    writes.current = save.catch(() => {})
+    return save
+  }
   const [words, backup] = useState<Words>(initial),
     [step, advance] = useState(0)
   const [digits, input] = useState(''),
@@ -112,7 +135,7 @@ function Client() {
     const current = ++epoch.current
     key.current?.key.fill(0)
     key.current = undefined
-    setProfile(undefined)
+    adopt(undefined)
     wipe()
     working(false)
     go('start')
@@ -187,10 +210,56 @@ function Client() {
     return () => sub.remove()
   })
   const running = useRef<number | undefined>(undefined)
+  const monitoring =
+    !!profile?.keys && !!profile.peers?.length && !busy && (page === 'chat' || page === 'home')
+  useEffect(() => {
+    const session = key.current,
+      account = latest.current?.account
+    if (!monitoring || !session || !account) return
+    let closed = false
+    const enabled = () => !closed && key.current === session
+    const stop = watch(
+      account,
+      enabled,
+      async () => {
+        const snapshot = latest.current,
+          version = revision.current
+        const active = () => enabled() && version === revision.current && running.current === undefined
+        if (!snapshot || !active()) return 'idle'
+        const result = await sync(snapshot, active)
+        if (!active() || latest.current !== snapshot) return 'idle'
+        const next = result.profile
+        const growth = (next.letters?.length ?? 0) - (snapshot.letters?.length ?? 0)
+        const changed =
+          growth > 0 ||
+          snapshot.pending !== next.pending ||
+          !snapshot.coverage ||
+          snapshot.coverage.low !== next.coverage?.low ||
+          snapshot.coverage.origin !== next.coverage?.origin ||
+          snapshot.coverage.gap !== next.coverage?.gap ||
+          result.more
+        if (changed) {
+          try {
+            await store(next, session, active)
+          } catch {
+            return 'storage'
+          }
+          if (active() && growth > 0 && haptic && snapshot.coverage && !result.more) tap(true)
+        } else if (next.coverage?.high !== snapshot.coverage?.high) adopt(next)
+        return next.pending ? 'pending' : result.more ? 'again' : 'idle'
+      },
+      showInbox
+    )
+    return () => {
+      closed = true
+      stop()
+    }
+  }, [monitoring, profile?.account, haptic])
   async function job(task: (active: () => boolean) => Promise<void>, message: Key = 'storage') {
     if (busy || running.current === epoch.current) return
     const before = epoch.current
     running.current = before
+    revision.current++
     const active = () => before === epoch.current
     working(true)
     fail(undefined)
@@ -246,7 +315,7 @@ function Client() {
           attempts.current = 0
           wait.current = 0
           key.current = next.session
-          setProfile(next.profile)
+          adopt(next.profile)
           createdNow(page === 'pin')
           wipe()
           go('success')
@@ -454,21 +523,11 @@ function Client() {
           <>
             {title('restore')}
             {info('local')}
-            {(['mnemonic', 'passphrase'] as const).map((k, i) => (
-              <Input
-                key={k}
-                accessibilityLabel={t(i ? 'pass' : 'seed')}
-                value={words[k]}
-                onChangeText={(value) => backup({ ...words, [k]: value })}
-                placeholder={t(i ? 'pass' : 'seed')}
-                maxLength={512}
-                multiline
-              />
-            ))}
+            <BackupFields words={words} change={backup} t={t} />
             <Button
               label={t('next')}
               icon="go"
-              disabled={busy || !words.mnemonic || !words.passphrase}
+              disabled={busy || !readyWords(words)}
               onPress={() => setup(true)}
             />
           </>
@@ -601,19 +660,23 @@ function Client() {
           session && (
             <Chat
               p={profile}
+              inbox={inbox}
+              error={error}
               t={t}
               busy={busy}
               run={(task, err) => {
-                if (key.current !== session) return
+                const current = latest.current
+                if (key.current !== session || !current) return
                 job(
                   async (active) =>
-                    task(active, async (next) => {
-                      if (!active()) throw Error()
-                      await persist(next, session, active)
-                      if (!active()) throw Error()
-                      setProfile(next)
-                      if (haptic) tap(true)
-                    }),
+                    task(
+                      active,
+                      async (next) => {
+                        await store(next, session, active)
+                        if (haptic && active()) tap(true)
+                      },
+                      current
+                    ),
                   err
                 )
               }}
@@ -649,10 +712,9 @@ function Client() {
                 const session = key.current
                 if (!session) return
                 job(async (active) => {
-                  const next = { ...profile, [tab]: items }
-                  await persist(next, session)
+                  const next = { ...latest.current!, [tab]: items }
+                  await store(next, session, active)
                   if (active()) {
-                    setProfile(next)
                     go('home')
                     if (haptic) tap(true)
                   }
@@ -721,29 +783,33 @@ function Client() {
                   )}
                 </View>
               )}
-              <ScrollView
-                key={page + tab}
-                contentContainerStyle={{ flexGrow: 1 }}
-                keyboardShouldPersistTaps="handled"
-              >
-                <Rise
-                  style={{
-                    flexGrow: 1,
-                    gap: 18,
-                    paddingHorizontal: 24,
-                    paddingBottom: 20,
-                    paddingTop: top ? 4 : 20,
-                  }}
+              {page === 'chat' ? (
+                <View style={{ flex: 1 }}>{screen()}</View>
+              ) : (
+                <ScrollView
+                  key={page + tab}
+                  contentContainerStyle={{ flexGrow: 1 }}
+                  keyboardShouldPersistTaps="handled"
                 >
-                  {loaded && osReduced !== undefined && screen()}
-                  {!password && error && (
-                    <T color={c.accent} style={{ textAlign: 'center' }}>
-                      {t(error)}
-                    </T>
-                  )}
-                  {!password && busy && <T style={{ textAlign: 'center' }}>{t('wait')}</T>}
-                </Rise>
-              </ScrollView>
+                  <Rise
+                    style={{
+                      flexGrow: 1,
+                      gap: 18,
+                      paddingHorizontal: 24,
+                      paddingBottom: 20,
+                      paddingTop: top ? 4 : 20,
+                    }}
+                  >
+                    {loaded && osReduced !== undefined && screen()}
+                    {!password && error && (
+                      <T color={c.accent} style={{ textAlign: 'center' }}>
+                        {t(error)}
+                      </T>
+                    )}
+                    {!password && busy && <T style={{ textAlign: 'center' }}>{t('wait')}</T>}
+                  </Rise>
+                </ScrollView>
+              )}
               {page === 'home' && <Tabs tab={tab} set={select} t={t} />}
             </KeyboardAvoidingView>
           </SafeAreaView>

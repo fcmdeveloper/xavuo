@@ -4,9 +4,10 @@ import { encode, encodeForSigning } from 'ripple-binary-codec'
 import { deriveAddress, deriveKeypair, generateSeed, sign } from 'ripple-keypairs'
 import { ledger, nodes, type Profile, type Peer, type Pending, type Letter } from './core.ts'
 import { seal, open, type Entropy } from './envelope.ts'
+import { history, type Range } from './history.ts'
 
 export type Active = () => boolean
-type Request = (cmd: string, params?: object) => Promise<any>
+export type Request = (cmd: string, params?: object) => Promise<any>
 const uint = (x: unknown): x is number => Number.isSafeInteger(x) && Number(x) > 0 && Number(x) <= 0xffffffff
 const hash = (blob: string) => hex.encode(sha512(hex.decode('54584e00' + blob)).subarray(0, 32)).toUpperCase()
 const check = (active: Active) => {
@@ -43,7 +44,15 @@ function connect(endpoint: string, active: Active) {
             if (command === 'tx' && data.error === 'txnNotFound') return resolve(null)
             return fail()
           }
-          resolve(current === 1 ? ledger(e.data) : data.result)
+          if (current !== 1) return resolve(data.result)
+          const high = ledger(e.data)
+          const ranges: string[] = data.result.info.complete_ledgers.split(',')
+          for (const range of ranges) {
+            if (!/^\d+(-\d+)?$/.test(range)) continue
+            const [low, end = low] = range.split('-').map(Number)
+            if (uint(low) && uint(end) && low <= high && end >= high) return resolve({ low, high })
+          }
+          fail()
         } catch {
           fail()
         }
@@ -56,17 +65,21 @@ function connect(endpoint: string, active: Active) {
 }
 
 // Fail over only before starting the operation. Never repeat a write implicitly.
-export async function network<T>(active: Active, task: (call: Request, seq: number) => Promise<T>) {
+export async function network<T>(
+  active: Active,
+  task: (call: Request, seq: number, range: Range) => Promise<T>,
+  readOnly = false
+) {
   for (const endpoint of nodes) {
     check(active)
     const socket = connect(endpoint, active)
     let verified = false
     try {
-      const seq = await socket.call('server_info')
+      const range: Range = await socket.call('server_info')
       verified = true
-      return await task(socket.call, seq)
+      return await task(socket.call, range.high, range)
     } catch (error) {
-      if (verified) throw error
+      if (verified && !readOnly) throw error
     } finally {
       socket.close()
     }
@@ -148,7 +161,7 @@ export async function prepare(
       Memos: [{ Memo: { MemoData: hex.encode(frame).toUpperCase() } }],
     }
     const blob = encode({ ...tx, TxnSignature: sign(encodeForSigning(tx), pair.privateKey) })
-    return { blob, hash: hash(blob), id, sequence, last: seq + 12, to: peer.card.account }
+    return { blob, hash: hash(blob), id, sequence, last: seq + 12, to: peer.card.account, text }
   } finally {
     transport.fill(0)
   }
@@ -170,7 +183,7 @@ export async function send(
     check(active)
     const pending = await prepare(p, peer, text, entropy, self.sequence, self.ledger, fee)
     check(active)
-    const next = { ...p, pending }
+    const next = { ...p, pending, trouble: p.trouble?.to === pending.to ? undefined : p.trouble }
     await save(next)
     check(active)
     // A timeout is indeterminate. The persisted signed bytes are the sole retry candidate.
@@ -209,7 +222,12 @@ export function accept(p: Profile, r: any, upper: number): Letter | undefined {
     const { DeliverMax, ...fields } = tx
     if (hash(encode({ ...fields, Amount: DeliverMax ?? tx.Amount })) !== r.hash) return
     const message = open(p, peer, from, to, hex.decode(data))
-    return { ...message, from, to, ledger: r.ledger_index, sequence: tx.Sequence, hash: r.hash }
+    const index =
+      Number.isSafeInteger(r.meta.TransactionIndex) && r.meta.TransactionIndex >= 0
+        ? r.meta.TransactionIndex
+        : undefined
+    const date = uint(tx.date) ? tx.date : undefined
+    return { ...message, from, to, ledger: r.ledger_index, sequence: tx.Sequence, hash: r.hash, index, date }
   } catch {
     return
   }
@@ -224,61 +242,61 @@ export function merge(p: Profile, rows: any[], upper: number) {
     if (!letters.some((x) => x.hash === letter.hash || (x.from === letter.from && x.id === letter.id)))
       letters.push(letter)
   }
-  letters.sort((a, b) => a.ledger - b.ledger || a.sequence - b.sequence)
+  letters.sort(
+    (a, b) =>
+      a.ledger - b.ledger ||
+      (a.index ?? 0) - (b.index ?? 0) ||
+      a.sequence - b.sequence ||
+      a.hash.localeCompare(b.hash)
+  )
   return { ...p, pending, letters }
 }
 
-export async function sync(p: Profile, active: Active, retry = false) {
-  return network(active, async (call, seq) => {
-    const info = await account(call, p.account, seq)
-    if (!info) throw Error('Unfunded')
-    const upper = info.ledger
-    let next = p,
-      marker: unknown
-    for (let page = 0; page < 5; page++) {
-      const batch = await call('account_tx', {
-        account: p.account,
-        ledger_index_min: -1,
-        ledger_index_max: upper,
-        binary: false,
-        forward: false,
-        limit: 20,
-        marker,
-      })
-      if (
-        batch.account !== p.account ||
-        batch.validated !== true ||
-        !Array.isArray(batch.transactions) ||
-        batch.transactions.length > 200
-      )
-        throw Error('History')
-      next = merge(next, batch.transactions, upper)
-      marker = batch.marker
-      if (!marker) break
-    }
-    const queued = next.pending
-    let outcome: 'pending' | 'expired' | 'failed' | 'synced' = queued ? 'pending' : 'synced'
-    if (queued) {
-      if (hash(queued.blob) !== queued.hash) throw Error()
-      const record = await call('tx', { transaction: queued.hash, binary: false })
-      if (record?.validated === true && record.hash === queued.hash && uint(record.ledger_index)) {
-        if (record.meta?.TransactionResult === 'tesSUCCESS') {
-          next = merge(next, [record], record.ledger_index)
-          if (!next.pending) outcome = 'synced'
-        } else if (/^tec[A-Z_]+$/.test(record.meta?.TransactionResult)) {
-          next = { ...next, pending: undefined }
-          outcome = 'failed'
-        }
-      } else if (record === null && info.sequence === queued.sequence) {
-        if (upper > queued.last) {
-          next = { ...next, pending: undefined }
-          outcome = 'expired'
-        } else if (retry) {
-          check(active)
-          await call('submit', { tx_blob: queued.blob, fail_hard: true })
+export async function sync(
+  p: Profile,
+  active: Active,
+  retry = false,
+  mode: 'latest' | 'older' | 'rebuild' = 'latest'
+) {
+  return network(
+    active,
+    async (call, seq, range) => {
+      const info = await account(call, p.account, seq)
+      if (!info) throw Error('Unfunded')
+      const upper = info.ledger
+      const batch = await history(call, p, range, mode, active)
+      check(active)
+      let next: Profile = { ...merge(p, batch.rows, seq), coverage: batch.coverage }
+      const queued = next.pending
+      let outcome: 'pending' | 'expired' | 'failed' | 'synced' = queued ? 'pending' : 'synced'
+      if (queued) {
+        if (hash(queued.blob) !== queued.hash) throw Error()
+        const record = await call('tx', { transaction: queued.hash, binary: false })
+        if (record?.validated === true && record.hash === queued.hash && uint(record.ledger_index)) {
+          if (record.meta?.TransactionResult === 'tesSUCCESS') {
+            next = merge(next, [record], record.ledger_index)
+            if (!next.pending) outcome = 'synced'
+          } else if (/^tec[A-Z_]+$/.test(record.meta?.TransactionResult)) {
+            next = { ...next, pending: undefined }
+            outcome = 'failed'
+          }
+        } else if (record === null && info.sequence === queued.sequence) {
+          if (upper > queued.last) {
+            next = { ...next, pending: undefined }
+            outcome = 'expired'
+          } else if (retry) {
+            check(active)
+            await call('submit', { tx_blob: queued.blob, fail_hard: true })
+          }
         }
       }
-    }
-    return { profile: next, outcome, more: !!marker }
-  })
+      if (queued && (outcome === 'failed' || outcome === 'expired')) {
+        const { to, id, text, hash } = queued
+        next = { ...next, trouble: { to, id, text, hash, state: outcome } }
+      }
+      check(active)
+      return { profile: next, outcome, more: batch.more, pages: batch.pages }
+    },
+    !retry
+  )
 }

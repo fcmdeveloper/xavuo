@@ -58,7 +58,8 @@ export function pair(p: Profile, peer: Peer) {
   route(p, peer)
   const peers = p.peers ?? []
   if (peers.some((x) => x.card.account === peer.card.account)) throw Error()
-  return { ...p, peers: [peer, ...peers] }
+  // A previously unknown contact can have older messages hidden by the previous scan.
+  return { ...p, coverage:undefined, peers: [peer, ...peers] }
 }
 function route(p: Profile, peer: Peer) {
   const self = mine(p)

@@ -17,10 +17,29 @@ La pantalla de bienvenida presenta el símbolo aprobado, la marca y el acceso pa
 2. En cada teléfono usa Activar cuenta Testnet y confirma la solicitud si necesitas fondos. La app comprueba el estado de la cuenta y solicita al faucet de XRPL que financie la dirección pública. Espera la validación antes de enviar.
 3. Escanea el QR del otro teléfono. Comprueba su huella completa en persona y confirma. Para el segundo escaneo vuelve a Mi QR público en el teléfono ya vinculado. El QR solo contiene la cuenta y las claves públicas. También puedes introducir ese código manualmente. El lector usa AVFoundation o ZXing en el dispositivo. Se rechazan los contactos duplicados y la sustitución de claves.
 4. Elige el contacto, escribe texto sintético y comprueba la dirección antes de confirmar. Cada envío usa un Payment de 1 drop y una comisión máxima de 100 drops, con caducidad tras 12 ledgers. El límite es de 712 bytes UTF-8 para un único Memo. La prueba usa cuentas Testnet activadas en ambos extremos.
-5. Pulsa Sincronizar mensajes en el receptor y responde. La validación identifica el ledger que incluyó la transacción. No acredita lectura. Si un envío queda pendiente, sincroniza primero. El reintento verifica el hash, la secuencia y el vencimiento antes de reenviar exactamente los mismos bytes. Solo se admite una transacción pendiente por perfil. Si hay conflicto de secuencia, se conserva hasta aclarar el resultado.
-6. Vuelve a sincronizar para comprobar la deduplicación. Las dos frases y una nueva verificación del contacto permiten descifrar los mensajes disponibles en una instalación limpia. La consulta recorre hasta cinco páginas recientes de `account_tx` solicitando 20 registros por página. La pantalla muestra los últimos 40 mensajes del contacto. La cobertura histórica depende del nodo y de los reinicios de Testnet. La recuperación excluye borradores, notas, contactos y la cola local.
+5. Con la app desbloqueada, abre el chat en ambos teléfonos. Envía desde uno y comprueba en el otro que el mensaje aparece sin pulsar el control de sincronización. Si estás leyendo mensajes anteriores, pulsa **Mensajes nuevos** para volver al final. En el encabezado, toca la dirección o los tres puntos para abrir los detalles, cambiar de contacto o acceder a **Mi QR público**.
+6. Interrumpe la conexión después de confirmar un envío de prueba y vuelve a conectar. La aplicación debe reconciliar el pago pendiente y mostrar una sola burbuja. Solo si sigue pendiente puedes confirmar un reintento de la misma transacción. Evita repetir el texto como un nuevo envío.
 
-**Resultado de la prueba manual con la versión `d8496b4`.** Se confirmó el envío, la recepción y la visualización de mensajes del chat cifrado entre un iPhone y un dispositivo Android físicos en XRPL Testnet. La recuperación desde una instalación limpia y los reintentos tras un corte siguen pendientes de comprobación en teléfonos físicos.
+### Qué significan los estados
+
+| Estado | Comprobación |
+| --- | --- |
+| Preparando envío | Se consultan ambas cuentas y la comisión. Se cifra y firma en el dispositivo. |
+| Enviando | La transacción ya se guardó cifrada antes de intentar transmitirla. |
+| Esperando validación | El resultado se consulta por historial y hash, incluso al volver a abrir la app. Un corte puede dejar el resultado indeterminado. |
+| Validado | El nodo indica `tesSUCCESS` en un ledger validado. Se comprueban el hash, el importe, la ruta y el mensaje autenticado. La entrega y la lectura siguen sin confirmarse. |
+| Caducado o fallido | Se conserva el último texto fallido en el perfil para poder editarlo. Un nuevo envío requiere otra confirmación. Si la secuencia es ambigua se mantiene el pago pendiente. |
+
+La aplicación se suscribe a la cuenta de transporte desde el inicio desbloqueado y el chat. [Las notificaciones de XRPL](https://xrpl.org/docs/references/http-websocket-apis/public-api-methods/subscription-methods/subscribe) solo activan consultas. Se consulta también al reconectar, cada 45 segundos durante la escucha y con mayor frecuencia si hay una transacción pendiente. Al salir de esas pantallas o bloquear la sesión, se detiene la escucha. La sincronización automática solo lee. El nodo puede relacionar la IP con la cuenta. Sin notificaciones externas en segundo plano.
+
+### Recuperar y comprobar el historial
+
+- En **Detalles del chat → Comprobar recuperación**, escribe ambas frases de prueba. La comprobación deriva una identidad nueva en memoria y coteja su huella antes de consultar la red. Usa la tarjeta pública del contacto verificado, sin cargar las claves o mensajes guardados para descifrar. Compara los hashes recuperados con los guardados para indicar faltantes. El perfil existente se conserva.
+- Para una instalación limpia en otro equipo, usa **Recuperar identidad**, introduce ambas frases, compara la huella y establece un PIN local. Vuelve a verificar la tarjeta del contacto desde su QR o código público. Las frases por sí solas no reconstruyen la lista de contactos. Los pagos sin validar, borradores, notas y alias locales quedan fuera de la recuperación.
+- El historial se consulta en intervalos de ledgers. Los registros más recientes aparecen primero al recuperar. Usa **Cargar mensajes anteriores** al inicio del chat para avanzar hacia atrás o **Volver a consultar el historial** para reiniciar el recorrido conservando la caché. La app distingue el inicio de la cuenta, los intervalos pendientes y las lagunas de cobertura. El historial disponible depende del nodo y de los reinicios de Testnet.
+- Cada tramo solicita páginas de 30 operaciones. Los marcadores se usan dentro del mismo nodo y se vuelve a leer un ledger partido entre páginas. Hay límites de 12 páginas y 600 operaciones por tramo y 32 tramos por comprobación independiente. El perfil local cifrado conserva su límite de 1 MiB.
+
+**Resultado de la prueba manual con la versión `d8496b4`.** Se confirmó el envío, la recepción y la visualización de mensajes del chat cifrado entre un iPhone y un dispositivo Android físicos en XRPL Testnet. La validación de esa versión corresponde al flujo manual. La sincronización automática, el cierre durante un envío y la recuperación en equipos físicos requieren una prueba separada.
 
 ### Interoperabilidad y límites
 

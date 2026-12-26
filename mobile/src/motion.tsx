@@ -31,6 +31,9 @@ export function useReduced() {
 }
 
 const paths = {
+  arrowUp:'M12 20V4M5 11l7-7 7 7',
+  time:'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 7v5l3 2',
+  more:'M5 12h.2M12 12h.2M19 12h.2',
   back: 'M14 5l-7 7 7 7',
   go: 'M4 12h16m-7-7 7 7-7 7',
   recover: 'M3 11a9 9 0 1 1 2 7M3 5v6h6M12 7v5l3 2',

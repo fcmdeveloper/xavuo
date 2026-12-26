@@ -80,7 +80,8 @@ export function List({ tab, profile, t, edit, chat }: Props & { chat: () => void
               </T>
             </View>
             <T color={c.muted} size={14}>
-              {profile.pending ? t('pending') : profile.peers?.length ? t('networkHelp') : t('linkHelp')}
+              {profile.pending ? t('pending') : profile.peers?.length ? t('syncHelp') : t('linkHelp')}
+              {!!profile.letters?.length && ' · '+profile.letters.length}
             </T>
             <Button label={t('direct')} icon="go" onPress={chat} />
           </Rise>
