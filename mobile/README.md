@@ -60,6 +60,12 @@ En **Grupos → Probar rotación de claves**, cada teléfono ejecuta una prueba 
 
 En un ensayo acotado de XRPL Testnet, los ledgers 811450 y 811453 validaron dos anuncios sintéticos MLS de 334 bytes por Memo. Cada operación usó 1 drop de transporte y 10 de comisión. Dos lectores pudieron abrir el primer anuncio recuperado del buzón. Después de retirar a uno y rotar las claves, solo el lector que permaneció pudo abrir el segundo. El alta y el cambio de época se procesaron en memoria. La bienvenida de tres participantes superó el límite de un Memo. Se ensayó su fragmentación local. Queda pendiente integrar MLS en las conversaciones de ambos clientes con almacenamiento de estado por época, distribución de cambios, recuperación y difusión al grupo completo.
 
+### Ensayo con dos dispositivos en Testnet
+
+Se creó un grupo privado en iOS y se aceptó en Android como lector. El invitado pudo consultar el canal sin escribir. El propietario añadió un canal de debate y uno de anuncios y actualizó al invitado a miembro. Android pudo escribir en el debate y solo leer los anuncios. Una publicación del debate enviada desde Android apareció una vez en iOS.
+
+La invitación inicial se encontró al abrir Grupos en Android sin recibir aviso. La actualización `0bb88b1` añadió el indicador y los avisos de invitaciones. Tras actualizar sin desinstalar, ambos teléfonos conservaron el grupo y mostraron **Rotación verificada** en el laboratorio local. El ensayo de rotación se ejecutó independientemente en cada teléfono.
+
 ## Notas y bóvedas privadas en Testnet
 
 Usa datos ficticios. La primera entrega admite texto plano. **Guardar en el teléfono y respaldar en Testnet son acciones separadas.**

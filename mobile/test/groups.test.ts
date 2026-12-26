@@ -174,3 +174,33 @@ test('only verified incoming offers count once until response or cancellation', 
   assert.equal(hex.slice(34, 38), '0001')
   assert.equal(hex.length, 1894)
 })
+
+test('a private group and a reverse community recover independently after removing an admin', async () => {
+  const { a, b, s } = await fixture()
+  const group: Space = { ...s, kind: 'group', channels: [s.channels[0]] }
+  const inv = await transmit({ ...a, spaces: [group] }, b, grant(group, 'reader'), 1)
+  const ok = await transmit(inv.b, inv.a, respond(get(inv.b), 'accept'), 2)
+  const talk = addChannel(ok.b, group, { name: 'Routes', mode: 'talk' })
+  const full = addChannel(talk, talk.spaces![0], s.channels[1])
+  const update = await transmit(full, ok.a, grant(full.spaces![0], 'member', get(full)), 3)
+  const post = await transmit(update.b, update.a, publication(get(update.b), 'Routes', 'One'), 4)
+  const admin = await transmit(post.b, post.a, grant(full.spaces![0], 'admin', get(post.b)), 5)
+  const stale = publication(get(admin.b), 'News', 'Late')
+  authorize(admin.b, a.account, stale)
+  const remove = await transmit(admin.a, admin.b, respond(get(admin.a), 'remove'), 6)
+  assert.throws(() => authorize(remove.b, a.account, stale))
+  // Even identical space identifiers are scoped to the verified owner.
+  const community = { ...s, owner: b.account }
+  const reverse = await transmit(addSpace(remove.b, community), remove.a, grant(community, 'member'), 7)
+  const events = [reverse, remove, admin, post, update, ok, inv, post, inv].map((x) => x.row)
+  const recovered = (p: Profile) => merge({ ...p, spaces: [], letters: [] }, events, 200)
+  const owner = recovered(a),
+    member = recovered(b)
+  assert.deepEqual(directory(owner).spaces, [full.spaces![0], community])
+  assert.deepEqual(directory(member).spaces, [community])
+  assert.deepEqual(incomingInvitations(owner), [reverse.q.hash])
+  assert.deepEqual(incomingInvitations(member), [])
+  assert.equal(directory(owner).posts.length, 1)
+  assert.throws(() => authorize(member, a.account, stale))
+  assert.deepEqual(directory(merge(owner, events, 200)), directory(owner))
+})
