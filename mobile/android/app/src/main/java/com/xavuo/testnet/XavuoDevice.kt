@@ -1,9 +1,5 @@
 package com.xavuo.testnet.keyprobe
 
-import android.app.Notification
-import android.app.NotificationChannel
-import android.app.NotificationManager
-import android.app.PendingIntent
 import android.hardware.biometrics.BiometricPrompt
 import android.media.AudioManager
 import android.media.ToneGenerator
@@ -44,9 +40,14 @@ class XavuoDevice(private val app: ReactApplicationContext) : ReactContextBaseJa
 
   init {
     app.addLifecycleEventListener(object: LifecycleEventListener {
-      override fun onHostPause() { auth?.cancel(); scanner?.dismiss() }
+      override fun onHostPause() {
+        auth?.cancel()
+        scanner?.dismiss()
+        TestnetAlerts.visible = false
+        runCatching { TestnetAlerts.schedule(app, 60000) }
+      }
       override fun onHostDestroy() { scanner?.dismiss() }
-      override fun onHostResume() {}
+      override fun onHostResume() { TestnetAlerts.visible = true }
     })
   }
 
@@ -230,22 +231,18 @@ class XavuoDevice(private val app: ReactApplicationContext) : ReactContextBaseJa
     }
   }
 
-  @ReactMethod fun badge(count: Int, label: String) {
-    runCatching {
-      val manager = app.getSystemService(NotificationManager::class.java)
-      if (count <= 0) manager.cancel(6)
-      else if (manager.areNotificationsEnabled()) {
-        val channel = NotificationChannel("unread", "XAVUO Testnet", NotificationManager.IMPORTANCE_LOW)
-        channel.setShowBadge(true)
-        channel.setSound(null, null)
-        manager.createNotificationChannel(channel)
-        val launch = app.packageManager.getLaunchIntentForPackage(app.packageName) ?: return
-        val open = PendingIntent.getActivity(app, 6, launch, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        manager.notify(6, Notification.Builder(app, channel.id)
-          .setSmallIcon(com.xavuo.testnet.R.drawable.ic_message).setContentTitle("XAVUO Testnet")
-          .setContentText(label).setNumber(count).setVisibility(Notification.VISIBILITY_SECRET)
-          .setOnlyAlertOnce(true).setContentIntent(open).build())
-      }
+  @ReactMethod fun requestBadge(p: Promise) = runSafe(p) { TestnetAlerts.available(app,false) }
+  @ReactMethod fun badge(count: Int, label: String, announce: Boolean) {
+    app.runOnUiQueueThread { runCatching { TestnetAlerts.show(app,count,label) } }
+  }
+  @ReactMethod fun watchActivity(address: String, high: Double, count: Int, sound: Boolean, label: String, p: Promise) {
+    app.runOnUiQueueThread {
+      runSafe(p) { TestnetAlerts.configure(app,address,high.toLong(),count,sound,label); true }
+    }
+  }
+  @ReactMethod fun demoAlert(label: String, count: Int, sound: Boolean, p: Promise) {
+    app.runOnUiQueueThread {
+      runSafe(p) { TestnetAlerts.preview(app,label,sound); true }
     }
   }
   @ReactMethod fun alertTone() {

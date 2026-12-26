@@ -189,15 +189,31 @@ final class XavuoDevice: NSObject {
 
   @objc func requestBadge(_ resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
     let center = UNUserNotificationCenter.current()
-    center.requestAuthorization(options: [.badge]) { _, _ in
-      center.getNotificationSettings { settings in resolve(settings.badgeSetting == .enabled) }
+    center.requestAuthorization(options: [.badge, .alert, .sound]) { _, _ in
+      center.getNotificationSettings { settings in resolve(settings.badgeSetting == .enabled && settings.alertSetting == .enabled) }
     }
   }
-  @objc func badge(_ count: NSNumber, label: String) {
-    if #available(iOS 16.0, *) {
-      UNUserNotificationCenter.current().setBadgeCount(count.intValue, withCompletionHandler: { _ in })
-    } else {
-      DispatchQueue.main.async { UIApplication.shared.applicationIconBadgeNumber = count.intValue }
+  @objc func badge(_ count: NSNumber, label: String, announce: Bool) {
+    DispatchQueue.main.async {
+      TestnetAlerts.shared.update(count: count.intValue, label: label, announce: announce)
+    }
+  }
+  @objc func watchActivity(_ address: String, high: NSNumber, count: NSNumber, sound: Bool, label: String,
+                           resolver resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
+    DispatchQueue.main.async {
+      do {
+        try TestnetAlerts.shared.configure(address, high: high.intValue, unread: count.intValue, sound: sound, label: label)
+        resolve(true)
+      } catch { reject("ALERTS", "Refresh unavailable", nil) }
+    }
+  }
+  @objc func demoAlert(_ label: String, count: NSNumber, sound: Bool,
+                       resolver resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
+    Task {
+      do {
+        try await TestnetAlerts.shared.notify(label: label, count: count.intValue + 1, sound: sound, demo: true)
+        resolve(true)
+      } catch { reject("ALERTS", "Notifications unavailable", nil) }
     }
   }
 

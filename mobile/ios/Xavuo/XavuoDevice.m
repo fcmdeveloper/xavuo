@@ -13,6 +13,8 @@ RCT_EXTERN_METHOD(hasBio:(NSString *)identifier resolver:(RCTPromiseResolveBlock
 RCT_EXTERN_METHOD(clearBio:(NSString *)identifier resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
 RCT_EXTERN_METHOD(biometric:(NSString *)identifier value:(NSString *)value title:(NSString *)title cancel:(NSString *)cancel resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
 RCT_EXTERN_METHOD(requestBadge:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
-RCT_EXTERN_METHOD(badge:(nonnull NSNumber *)count label:(NSString *)label)
+RCT_EXTERN_METHOD(badge:(nonnull NSNumber *)count label:(NSString *)label announce:(BOOL)announce)
+RCT_EXTERN_METHOD(watchActivity:(NSString *)address high:(nonnull NSNumber *)high count:(nonnull NSNumber *)count sound:(BOOL)sound label:(NSString *)label resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
+RCT_EXTERN_METHOD(demoAlert:(NSString *)label count:(nonnull NSNumber *)count sound:(BOOL)sound resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
 RCT_EXTERN_METHOD(alertTone)
 @end

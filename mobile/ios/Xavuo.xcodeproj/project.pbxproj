@@ -11,6 +11,7 @@
 		13B07FBF1A68108700A75B9A /* Images.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 13B07FB51A68108700A75B9A /* Images.xcassets */; };
 		761780ED2CA45674006654EE /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 761780EC2CA45674006654EE /* AppDelegate.swift */; };
 		761780EF2CA45674006654EF /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 761780EE2CA45674006654EF /* SceneDelegate.swift */; };
+		A10E0098FAC4100B47F97FD1 /* TestnetAlerts.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10E0098FAC4100B47F97FD2 /* TestnetAlerts.swift */; };
 		81AB9BB82411601600AC10FF /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 81AB9BB72411601600AC10FF /* LaunchScreen.storyboard */; };
 		B00000000000000000000000 /* DeviceKey.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000000 /* DeviceKey.swift */; };
 		B00000000000000000000001 /* XavuoDevice.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000001 /* XavuoDevice.swift */; };
@@ -32,6 +33,7 @@
 		5DCACB8F33CDC322A6C60F78 /* libPods-Xavuo.a */ = {isa = PBXFileReference; explicitFileType = archive.ar; includeInIndex = 0; path = "libPods-Xavuo.a"; sourceTree = BUILT_PRODUCTS_DIR; };
 		761780EC2CA45674006654EE /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AppDelegate.swift; path = Xavuo/AppDelegate.swift; sourceTree = "<group>"; };
 		761780EE2CA45674006654EF /* SceneDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = SceneDelegate.swift; path = Xavuo/SceneDelegate.swift; sourceTree = "<group>"; };
+		A10E0098FAC4100B47F97FD2 /* TestnetAlerts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = TestnetAlerts.swift; path = Xavuo/TestnetAlerts.swift; sourceTree = "<group>"; };
 		81AB9BB72411601600AC10FF /* LaunchScreen.storyboard */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = file.storyboard; name = LaunchScreen.storyboard; path = Xavuo/LaunchScreen.storyboard; sourceTree = "<group>"; };
 		A00000000000000000000000 /* DeviceKey.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = DeviceKey.swift; path = ../../experiments/native/ios/DeviceKey.swift; sourceTree = "<group>"; };
 		A00000000000000000000001 /* XavuoDevice.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = XavuoDevice.swift; path = Xavuo/XavuoDevice.swift; sourceTree = "<group>"; };
@@ -61,6 +63,7 @@
 				13B07FB51A68108700A75B9A /* Images.xcassets */,
 				761780EC2CA45674006654EE /* AppDelegate.swift */,
 				761780EE2CA45674006654EF /* SceneDelegate.swift */,
+				A10E0098FAC4100B47F97FD2 /* TestnetAlerts.swift */,
 				A00000000000000000000002 /* XavuoDevice.m */,
 				A00000000000000000000001 /* XavuoDevice.swift */,
 				A00000000000000000000000 /* DeviceKey.swift */,
@@ -276,6 +279,7 @@
 			files = (
 				761780ED2CA45674006654EE /* AppDelegate.swift in Sources */,
 				761780EF2CA45674006654EF /* SceneDelegate.swift in Sources */,
+				A10E0098FAC4100B47F97FD1 /* TestnetAlerts.swift in Sources */,
 				B00000000000000000000002 /* XavuoDevice.m in Sources */,
 				B00000000000000000000001 /* XavuoDevice.swift in Sources */,
 				B00000000000000000000000 /* DeviceKey.swift in Sources */,

@@ -6,7 +6,9 @@ import { encodeProfile, decodeProfile, type Profile, type Session } from './core
 const native = NativeModules.XavuoDevice as {
   requestBadge(): Promise<boolean>
   alertTone(): void
-  badge(count: number, label: string): void
+  badge(count: number, label: string, announce: boolean): void
+  watchActivity(address: string, high: number, count: number, sound: boolean, label: string): Promise<boolean>
+  demoAlert(label: string, count: number, sound: boolean): Promise<boolean>
   hasBio(id: string): Promise<boolean>
   clearBio(id: string): Promise<boolean>
   biometric(id: string, value: string, title: string, cancel: string): Promise<string>
@@ -74,14 +76,23 @@ export async function unlock(code: string, create?: Profile) {
 }
 
 export const alertTone = () => native.alertTone()
-export const badge = (count: number, label: string) => native.badge(count, label)
+export const badge = (count: number, label: string, announce = false) => native.badge(count, label, announce)
+export const demoAlert = (label: string, count: number, sound: boolean) =>
+  native.demoAlert(label, count, sound)
+export const watchActivity = (p: Profile | undefined, label: string) => {
+  if (!p?.alerts?.badge || !p.alerts.background || !p.coverage?.high)
+    return native.watchActivity('', 0, 0, false, '')
+  return native.watchActivity(p.account, p.coverage.high, p.unread?.length ?? 0, !!p.alerts.sound, label)
+}
 export async function requestBadge() {
-  if (Platform.OS === 'ios') return native.requestBadge()
-  return (
-    Number(Platform.Version) < 33 ||
-    (await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS)) ===
+  if (
+    Platform.OS === 'android' &&
+    Number(Platform.Version) >= 33 &&
+    (await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS)) !==
       PermissionsAndroid.RESULTS.GRANTED
   )
+    return false
+  return native.requestBadge()
 }
 const slot = (proof: string) => proof.split('.')[0]
 export async function hasBio() {

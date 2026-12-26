@@ -68,7 +68,7 @@ export type Profile = {
   peers?: Peer[]
   letters?: Letter[]
   unread?: string[]
-  alerts?: { sound?: boolean; badge?: boolean }
+  alerts?: { sound?: boolean; badge?: boolean; background?: boolean }
   quickSend?: boolean
   pending?: Pending
   account: string

@@ -5,6 +5,7 @@ import {
   BackHandler,
   StatusBar,
   KeyboardAvoidingView,
+  Linking,
   Platform,
   ScrollView,
   Switch,
@@ -18,6 +19,7 @@ import { themes } from './src/brand'
 import { strings, languages, type Key } from './src/i18n'
 import { Button, T, Input, PinDots, Mark, center, row, spread, useNetwork } from './src/ui'
 import { generate, identify, type Profile, type Session, type Words } from './src/core'
+import { unlockGate } from './src/autoUnlock'
 import { Balance } from './src/balance'
 import { markRead } from './src/unread'
 import {
@@ -27,6 +29,8 @@ import {
   alertTone,
   badge,
   requestBadge,
+  demoAlert,
+  watchActivity,
   hasProfile,
   entropy,
   unlock,
@@ -103,6 +107,10 @@ function Client() {
   const [destination, chooseChat] = useState<Destination>({})
   const [inbox, showInbox] = useState<InboxState>('checking')
   const [biometric, setBio] = useState(false)
+  const [gate] = useState(unlockGate)
+  const [foreground, setForeground] = useState(AppState.currentState === 'active')
+  const [reveal, setReveal] = useState(false)
+  const [autoPrompt, setAutoPrompt] = useState(false)
   const reading = useRef<string | undefined>(undefined)
   const [visibleChat, viewChat] = useState<string>()
   const visible = useCallback((address?: string) => {
@@ -110,22 +118,46 @@ function Client() {
     viewChat(address)
   }, [])
   const unread = profile?.unread?.length ?? 0
-  const previous = useRef<number | undefined>(undefined)
+  const previous = useRef<{ account: string; count: number } | undefined>(undefined)
+  const [refreshProblem, setRefreshProblem] = useState(false)
   useEffect(() => {
-    if (
-      profile &&
-      previous.current !== undefined &&
-      unread > previous.current &&
+    if (!profile) {
+      previous.current = undefined
+      return
+    }
+    const announce =
+      previous.current?.account === profile.account &&
+      unread > previous.current.count &&
       AppState.currentState === 'active'
-    ) {
+    if (announce) {
       if (profile.alerts?.sound) alertTone()
       if (haptic) tap(true)
     }
-    previous.current = profile ? unread : undefined
-  }, [unread, !!profile, haptic, profile?.alerts?.sound])
+    previous.current = { account: profile.account, count: unread }
+    if (profile.alerts?.badge) badge(unread, t('unread') + ' · ' + unread, announce)
+  }, [unread, profile?.account, profile?.alerts?.badge, language])
   useEffect(() => {
-    if (profile?.alerts?.badge) badge(unread, unread + ' ' + t('unread'))
-  }, [profile?.account, profile?.alerts?.badge, unread, language])
+    if (!profile) return
+    let alive = true
+    watchActivity(profile, t('activityLabel'))
+      .then(() => {
+        if (alive) setRefreshProblem(!!profile.alerts?.background && !profile.coverage?.high)
+      })
+      .catch(() => {
+        if (alive) setRefreshProblem(true)
+      })
+    return () => {
+      alive = false
+    }
+  }, [
+    profile?.account,
+    profile?.alerts?.background,
+    profile?.alerts?.badge,
+    profile?.alerts?.sound,
+    profile?.alerts?.background ? profile?.coverage?.high : 0,
+    unread,
+    language,
+  ])
   const writes = useRef(Promise.resolve())
   const revision = useRef(0)
   function adopt(next?: Profile) {
@@ -186,6 +218,10 @@ function Client() {
     fail(undefined)
     advance(0)
   }
+  function lockNow() {
+    gate.stop()
+    lock()
+  }
   function lock() {
     if (locking.current) return
     const flush = drain.current
@@ -221,20 +257,20 @@ function Client() {
     key.current = undefined
     visible()
     setBio(false)
-    hasBio()
-      .then((enabled) => {
-        if (current === epoch.current) setBio(enabled)
-      })
-      .catch(() => {})
+    setAutoPrompt(false)
+    setReveal(false)
     adopt(undefined)
     chooseChat({})
     wipe()
     working(false)
     go('start')
     select('messages')
-    hasProfile()
-      .then((exists) => {
-        if (current === epoch.current) go(exists ? 'locked' : 'welcome')
+    Promise.all([hasProfile(), hasBio().catch(() => false)])
+      .then(([exists, enabled]) => {
+        if (current !== epoch.current) return
+        setBio(enabled)
+        setAutoPrompt(exists && enabled && gate.pending())
+        go(exists ? 'locked' : 'welcome')
       })
       .catch(() => {
         if (current === epoch.current) go('fault')
@@ -242,8 +278,13 @@ function Client() {
   }
   useEffect(() => {
     lock()
+    setForeground(AppState.currentState === 'active')
     const sub = AppState.addEventListener('change', (state) => {
-      if (state === 'background') lock()
+      setForeground(state === 'active')
+      if (state === 'background') {
+        gate.background()
+        lock()
+      }
     })
     return () => {
       sub.remove()
@@ -253,14 +294,29 @@ function Client() {
   }, [])
   useEffect(() => {
     if (!profile && !words.mnemonic && !pending) return
-    const timer = setTimeout(lock, 300000)
+    const timer = setTimeout(lockNow, 300000)
     return () => clearTimeout(timer)
   }, [!!profile, !!words.mnemonic, !!pending])
+  // The system biometric sheet can still obscure the scene after authentication.
+  // Mount the unlock animation only once the app is visible; time it from that render.
   useEffect(() => {
-    if (page !== 'success') return
+    if (page !== 'success' || !foreground) {
+      setReveal(false)
+      return
+    }
+    const timer = setTimeout(
+      () => {
+        if (AppState.currentState === 'active') setReveal(true)
+      },
+      reduced ? 0 : 220
+    )
+    return () => clearTimeout(timer)
+  }, [page, foreground, reduced])
+  useEffect(() => {
+    if (page !== 'success' || !foreground || !reveal) return
     const timer = setTimeout(() => go('home'), reduced ? 450 : 1550)
     return () => clearTimeout(timer)
-  }, [page, reduced])
+  }, [page, foreground, reveal, reduced])
   function back() {
     if (busy) return
     fail(undefined)
@@ -490,6 +546,7 @@ function Client() {
     </View>
   )
   const password = page === 'locked' || page === 'pin'
+  const ScreenEntry = password || page === 'success' ? View : Rise
   function update(change: (p: Profile) => Profile, done?: () => void) {
     const session = key.current
     if (!session || !latest.current) return
@@ -505,6 +562,49 @@ function Client() {
     if (!visibleChat || !profile || busy || error || markRead(profile, visibleChat) === profile) return
     update((p) => markRead(p, visibleChat))
   }, [visibleChat, busy, unread, error])
+  function changeAlerts(setting: 'badge' | 'background', enabled: boolean) {
+    const session = key.current
+    if (!session) return
+    const commit = () => {
+      if (key.current !== session) return
+      job(async (active) => {
+        if (enabled && !(await requestBadge())) {
+          if (active()) fail('denied')
+          return
+        }
+        if (!active()) return
+        const current = latest.current!
+        if (setting === 'background' && enabled && !current.coverage?.high) {
+          fail('needSync')
+          return
+        }
+        const alerts = { ...current.alerts, [setting]: enabled }
+        if (setting === 'background' && enabled) alerts.badge = true
+        if (setting === 'badge' && !enabled) alerts.background = false
+        if (!enabled) await watchActivity(undefined, '')
+        if (!active()) return
+        await store({ ...current, alerts }, session, active)
+        if (!alerts.badge) badge(0, '')
+      })
+    }
+    if (setting === 'background' && enabled)
+      Alert.alert(t('backgroundAlerts'), t('backgroundHelp'), [
+        { text: t('cancel'), style: 'cancel' },
+        { text: t('enableAlerts'), onPress: commit },
+      ])
+    else commit()
+  }
+  function testAlert() {
+    job(async (active) => {
+      if (!(await requestBadge())) {
+        if (active()) fail('denied')
+        return
+      }
+      if (!active()) return
+      await demoAlert(t('demoLabel'), unread, !!profile?.alerts?.sound)
+      if (active()) Alert.alert(t('demoTitle'), t('demoHelp'))
+    }, 'denied')
+  }
   function setBiometry(enabled: boolean) {
     const session = key.current
     if (!session || biometric === enabled) return
@@ -524,9 +624,20 @@ function Client() {
       { text: t('biometry'), onPress: () => choose(true) },
     ])
   }
+  useEffect(() => {
+    if (!loaded || busy || AppState.currentState !== 'active') return
+    if (gate.take(foreground, page === 'locked', biometric, digits.length > 0)) {
+      setAutoPrompt(true)
+      authenticate()
+    }
+  }, [foreground, page, loaded, busy, biometric, digits, gate])
   function authenticate() {
+    gate.stop()
     job(async (active) => {
-      const opened = await unlockBio(t('biometry'), t('cancel'))
+      const opened = await unlockBio(t('biometry'), t('cancel')).catch((error) => {
+        if (active()) setAutoPrompt(false)
+        throw error
+      })
       if (!active()) {
         opened.session.key.fill(0)
         return
@@ -560,7 +671,7 @@ function Client() {
         return (
           <>
             {info('storage')}
-            <Button label={t('retry')} onPress={lock} />
+            <Button label={t('retry')} onPress={lockNow} />
           </>
         )
       case 'start':
@@ -706,9 +817,18 @@ function Client() {
         )
       case 'locked':
       case 'pin':
+        if (page === 'locked' && autoPrompt)
+          return (
+            <View style={center}>
+              <Mark width={88} />
+              <T size={22} w={2}>
+                {t('biometry')}
+              </T>
+            </View>
+          )
         return (
           <View style={center}>
-            <Emblem small success replay={t('replay')} />
+            <Mark width={88} />
             <T size={24} w={2} style={{ textAlign: 'center' }}>
               {t(page === 'locked' ? 'unlock' : first ? 'repeat' : 'pin')}
             </T>
@@ -757,6 +877,7 @@ function Client() {
           </View>
         )
       case 'success':
+        if (!foreground || !reveal) return null
         return (
           <View style={center}>
             <Emblem replay={t('replay')} success />
@@ -833,28 +954,26 @@ function Client() {
                     }
                   )
                 )}
-                {preference('badge', !!profile.alerts?.badge, (enabled) =>
-                  job(async (active) => {
-                    const session = key.current!
-                    if (enabled && !(await requestBadge())) {
-                      if (active()) fail('denied')
-                      return
-                    }
-                    if (!active()) return
-                    const current = latest.current!
-                    await store(
-                      { ...current, alerts: { ...current.alerts, badge: enabled } },
-                      session,
-                      active
-                    )
-                    if (active() && !enabled) badge(0, '')
-                  })
-                )}
+                {preference('badge', !!profile.alerts?.badge, (enabled) => changeAlerts('badge', enabled))}
                 {info('badgeHelp')}
+                {preference('backgroundAlerts', !!profile.alerts?.background, (enabled) =>
+                  changeAlerts('background', enabled)
+                )}
+                {info('backgroundHelp')}
+                {refreshProblem && <T color={c.accent}>{t('backgroundError')}</T>}
+                {profile.alerts?.badge && (
+                  <Button alt label={t('demoTitle')} onPress={testAlert} disabled={busy} />
+                )}
+                <Button
+                  alt
+                  label={t('osSettings')}
+                  onPress={() => Linking.openSettings().catch(() => fail('denied'))}
+                  disabled={busy}
+                />
               </>
             )}
             {info('networkHelp')}
-            {!!profile && <Button alt label={t('lock')} onPress={lock} icon="lock" />}
+            {!!profile && <Button alt label={t('lock')} onPress={lockNow} icon="lock" />}
           </>
         )
       case 'profile':
@@ -876,7 +995,7 @@ function Client() {
             {profile && <Balance key={profile.account} p={profile} t={t} />}
             {profile && values(profile)}
             {info('local')}
-            <Button label={t('lock')} icon="lock" onPress={lock} />
+            <Button label={t('lock')} icon="lock" onPress={lockNow} />
           </>
         )
       case 'chat': {
@@ -1140,7 +1259,7 @@ function Client() {
                   contentContainerStyle={{ flexGrow: 1 }}
                   keyboardShouldPersistTaps="handled"
                 >
-                  <Rise
+                  <ScreenEntry
                     style={{
                       flexGrow: 1,
                       gap: 18,
@@ -1156,7 +1275,7 @@ function Client() {
                       </T>
                     )}
                     {!password && busy && <T style={{ textAlign: 'center' }}>{t('wait')}</T>}
-                  </Rise>
+                  </ScreenEntry>
                 </ScrollView>
               )}
               {page === 'home' && <Tabs unread={unread} tab={tab} set={select} t={t} />}
