@@ -1,9 +1,19 @@
 import { base64, hex } from '@scure/base'
 import { sha512 } from '@noble/hashes/sha2.js'
 import { encode, encodeForSigning } from 'ripple-binary-codec'
-import { deriveAddress, deriveKeypair, generateSeed, sign } from 'ripple-keypairs'
-import { ledger, nodes, type Profile, type Peer, type Pending, type Letter } from './core.ts'
-import { seal, open, type Entropy } from './envelope.ts'
+import { deriveAddress, deriveKeypair, generateSeed, sign, verify } from 'ripple-keypairs'
+import {
+  ledger,
+  nodes,
+  type Profile,
+  type Peer,
+  type Pending,
+  type Letter,
+  type Invitation,
+  type SocialEvent,
+} from './core.ts'
+import { seal, frameVersion, type Entropy } from './envelope.ts'
+import { readLetter, encodeEvent, order, receivesRequests } from './social.ts'
 import { history, type Range } from './history.ts'
 
 export type Active = () => boolean
@@ -127,7 +137,7 @@ export async function fund(address: string, active: Active) {
 export async function prepare(
   p: Profile,
   peer: Peer,
-  text: string,
+  text: string | SocialEvent,
   entropy: Entropy,
   sequence: number,
   seq: number,
@@ -144,7 +154,11 @@ export async function prepare(
     !/^(?:[1-9][0-9]?|100)$/.test(fee)
   )
     throw Error('Limits')
-  const { frame, id } = await seal(p, peer, text, entropy)
+  const content = typeof text === 'string' ? { text } : { event: text }
+  const { frame, id } =
+    typeof text === 'string'
+      ? await seal(p, peer, text, entropy)
+      : await seal(p, peer, encodeEvent(text), entropy, 'XV04')
   const transport = base64.decode(p.keys.transport)
   try {
     const pair = deriveKeypair(generateSeed({ entropy: transport, algorithm: 'ed25519' }))
@@ -161,7 +175,7 @@ export async function prepare(
       Memos: [{ Memo: { MemoData: hex.encode(frame).toUpperCase() } }],
     }
     const blob = encode({ ...tx, TxnSignature: sign(encodeForSigning(tx), pair.privateKey) })
-    return { blob, hash: hash(blob), id, sequence, last: seq + 12, to: peer.card.account, text }
+    return { blob, hash: hash(blob), id, sequence, last: seq + 12, to: peer.card.account, ...content }
   } finally {
     transport.fill(0)
   }
@@ -170,7 +184,7 @@ export type Save = (profile: Profile) => Promise<void>
 export async function send(
   p: Profile,
   peer: Peer,
-  text: string,
+  text: string | SocialEvent,
   entropy: Entropy,
   active: Active,
   save: Save
@@ -194,7 +208,7 @@ export async function send(
   })
 }
 
-export function accept(p: Profile, r: any, upper: number): Letter | undefined {
+function inspect(p: Profile, r: any, upper: number): Letter | Invitation | undefined {
   const tx = r?.tx_json,
     data = tx?.Memos?.[0]?.Memo?.MemoData
   if (
@@ -215,41 +229,72 @@ export function accept(p: Profile, r: any, upper: number): Letter | undefined {
     return
   const from = tx.Account,
     to = tx.Destination
-  if (from !== p.account && to !== p.account) return
+  if ((from !== p.account && to !== p.account) || from === to) return
   const peer = p.peers?.find((v) => v.card.account === (from === p.account ? to : from))
-  if (!peer) return
+  if (
+    !peer &&
+    (to !== p.account ||
+      !receivesRequests(p) ||
+      p.blocked?.includes(from) ||
+      tx.Sequence <= (p.ignored?.[from] ?? 0))
+  )
+    return
   try {
     const { DeliverMax, ...fields } = tx
     if (hash(encode({ ...fields, Amount: DeliverMax ?? tx.Amount })) !== r.hash) return
-    const message = open(p, peer, from, to, hex.decode(data))
+
     const index =
       Number.isSafeInteger(r.meta.TransactionIndex) && r.meta.TransactionIndex >= 0
         ? r.meta.TransactionIndex
         : undefined
     const date = uint(tx.date) ? tx.date : undefined
-    return { ...message, from, to, ledger: r.ledger_index, sequence: tx.Sequence, hash: r.hash, index, date }
+    const origin = { from, ledger: r.ledger_index, sequence: tx.Sequence, hash: r.hash, index, date }
+    const frame = hex.decode(data)
+    if (!peer) {
+      // A signed payment can identify an account, never a trusted messaging key.
+      frameVersion(frame)
+      const { TxnSignature, ...unsigned } = fields
+      if (
+        deriveAddress(tx.SigningPubKey) !== from ||
+        !verify(
+          encodeForSigning({ ...unsigned, Amount: DeliverMax ?? tx.Amount }),
+          TxnSignature,
+          tx.SigningPubKey
+        )
+      )
+        return
+      return { ...origin, frame: data }
+    }
+    return { ...readLetter(p, peer, from, to, frame), ...origin, to }
   } catch {
     return
   }
 }
+export function accept(p: Profile, r: any, upper: number) {
+  const result = inspect(p, r, upper)
+  return result && 'id' in result ? result : undefined
+}
 export function merge(p: Profile, rows: any[], upper: number) {
   const letters = [...(p.letters ?? [])]
-  let pending = p.pending
+  let pending = p.pending,
+    requests = p.requests
   for (const row of rows) {
-    const letter = accept(p, row, upper)
+    const letter = inspect(p, row, upper)
     if (!letter) continue
+    if ('frame' in letter) {
+      const current = requests ?? []
+      const previous = current.find((x) => x.from === letter.from)
+      if (previous && previous.sequence >= letter.sequence) continue
+      if (!previous && current.length >= 32) continue
+      requests = [letter, ...current.filter((x) => x !== previous)].sort((a, b) => b.ledger - a.ledger)
+      continue
+    }
     if (pending?.hash === letter.hash && pending.id === letter.id) pending = undefined
     if (!letters.some((x) => x.hash === letter.hash || (x.from === letter.from && x.id === letter.id)))
       letters.push(letter)
   }
-  letters.sort(
-    (a, b) =>
-      a.ledger - b.ledger ||
-      (a.index ?? 0) - (b.index ?? 0) ||
-      a.sequence - b.sequence ||
-      a.hash.localeCompare(b.hash)
-  )
-  return { ...p, pending, letters }
+  letters.sort(order)
+  return { ...p, pending, letters, requests }
 }
 
 export async function sync(
@@ -291,8 +336,8 @@ export async function sync(
         }
       }
       if (queued && (outcome === 'failed' || outcome === 'expired')) {
-        const { to, id, text, hash } = queued
-        next = { ...next, trouble: { to, id, text, hash, state: outcome } }
+        const { to, id, text, event, hash } = queued
+        next = { ...next, trouble: { to, id, text, event, hash, state: outcome } }
       }
       check(active)
       return { profile: next, outcome, more: batch.more, pages: batch.pages }

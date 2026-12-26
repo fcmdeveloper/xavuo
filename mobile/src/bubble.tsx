@@ -130,6 +130,13 @@ export function Bubble({
         ],
       }}
     >
+      {item.event && (
+        <T color={fg} w={2}>
+          {item.event.kind === 'request'
+            ? t('requestEvent')
+            : t('profileEvent') + ' · ' + item.event.value.name}
+        </T>
+      )}
       {!!item.text && (
         <T select color={fg}>
           {item.text}

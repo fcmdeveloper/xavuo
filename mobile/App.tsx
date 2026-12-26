@@ -19,6 +19,8 @@ import { Button, T, Input, PinDots, Mark, center, row, spread, useNetwork } from
 import { generate, identify, type Profile, type Session, type Words } from './src/core'
 import { hasProfile, entropy, unlock, persist, tap, preferences } from './src/device'
 import { Editor, List, Tabs, type Tab } from './src/workspace'
+import { Avatar, ProfileEditor } from './src/avatar'
+import type { Destination } from './src/inbox'
 import { Chat } from './src/chat'
 import { watch, type InboxState } from './src/watch'
 import { sync, type Active } from './src/transport'
@@ -71,6 +73,7 @@ function Client() {
   const [profile, setProfile] = useState<Profile>(),
     [pending, preview] = useState<Profile>()
   const latest = useRef<Profile | undefined>(undefined)
+  const [destination, chooseChat] = useState<Destination>({})
   const [inbox, showInbox] = useState<InboxState>('checking')
   const writes = useRef(Promise.resolve())
   const revision = useRef(0)
@@ -136,6 +139,7 @@ function Client() {
     key.current?.key.fill(0)
     key.current = undefined
     adopt(undefined)
+    chooseChat({})
     wipe()
     working(false)
     go('start')
@@ -211,7 +215,10 @@ function Client() {
   })
   const running = useRef<number | undefined>(undefined)
   const monitoring =
-    !!profile?.keys && !!profile.peers?.length && !busy && (page === 'chat' || page === 'home')
+    !!profile?.keys &&
+    (!!profile.peers?.length || !!profile.listening) &&
+    !busy &&
+    (page === 'chat' || page === 'home')
   useEffect(() => {
     const session = key.current,
       account = latest.current?.account
@@ -232,6 +239,7 @@ function Client() {
         const growth = (next.letters?.length ?? 0) - (snapshot.letters?.length ?? 0)
         const changed =
           growth > 0 ||
+          snapshot.requests !== next.requests ||
           snapshot.pending !== next.pending ||
           !snapshot.coverage ||
           snapshot.coverage.low !== next.coverage?.low ||
@@ -391,6 +399,17 @@ function Client() {
     </View>
   )
   const password = page === 'locked' || page === 'pin'
+  function update(change: (p: Profile) => Profile, done = false) {
+    const session = key.current
+    if (!session || !latest.current) return
+    job(async (active) => {
+      await store(change(latest.current!), session, active)
+      if (active()) {
+        if (haptic) tap(true)
+        if (done) go('home')
+      }
+    })
+  }
   function screen() {
     switch (page) {
       case 'fault':
@@ -648,6 +667,14 @@ function Client() {
         return (
           <>
             {title('profile')}
+            {profile && (
+              <ProfileEditor
+                p={profile}
+                busy={busy}
+                t={t}
+                save={(persona) => update((p) => ({ ...p, persona }), true)}
+              />
+            )}
             {profile && values(profile)}
             {info('local')}
             <Button label={t('lock')} icon="lock" onPress={lock} />
@@ -660,6 +687,7 @@ function Client() {
           session && (
             <Chat
               p={profile}
+              destination={destination}
               inbox={inbox}
               error={error}
               t={t}
@@ -691,7 +719,14 @@ function Client() {
               tab={tab}
               profile={profile}
               t={t}
-              chat={() => go('chat')}
+              busy={busy}
+              update={update}
+              inbox={inbox}
+              chat={(target) => {
+                chooseChat(target)
+                fail(undefined)
+                go('chat')
+              }}
               edit={(i) => {
                 edit(i)
                 go('editor')
@@ -766,7 +801,11 @@ function Client() {
                     <View style={row}>
                       {page === 'home' && (
                         <Touch label={t('profile')} onPress={() => go('profile')}>
-                          <Icon name="contacts" />
+                          {profile?.persona ? (
+                            <Avatar index={profile.persona.avatar} size={38} />
+                          ) : (
+                            <Icon name="contacts" />
+                          )}
                         </Touch>
                       )}
                       <Touch label={t('settings')} onPress={() => settings('settings')}>

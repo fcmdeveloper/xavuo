@@ -13,12 +13,15 @@ import {
 import Svg, { Path } from 'react-native-svg'
 import qrcode from 'qrcode-generator'
 import { utf8 } from '@scure/base'
-import type { Profile, Peer, Words } from './core'
+import type { Profile, Peer, Words, SocialEvent } from './core'
+import { Avatar } from './avatar'
+import type { Destination } from './inbox'
+import { avatars as avatarNames, link, short, conversations, aliasFor, setAlias } from './social'
 import type { Tr } from './workspace'
 import { Colors, Rise, Icon, Touch, Reduced, font } from './motion'
 import { Button, Input, T, row, spread } from './ui'
 import { entropy } from './device'
-import { activate, maxBytes, mine, pair, parseCode, publicCode } from './envelope'
+import { activate, maxBytes, mine, parseCode, publicCode } from './envelope'
 import { fund, funded, send, sync, type Active, type Save } from './transport'
 import type { Key } from './i18n'
 
@@ -29,6 +32,7 @@ import type { InboxState } from './watch'
 
 type Task = (active: Active, save: Save, current: Profile) => Promise<void>
 type Props = {
+  destination: Destination
   p: Profile
   t: Tr
   busy: boolean
@@ -36,7 +40,6 @@ type Props = {
   error?: Key
   run: (task: Task, error: Key) => void
 }
-const short = (s: string) => s.slice(0, 7) + '…' + s.slice(-6)
 function QR({ code }: { code: string }) {
   const { path, size } = useMemo(() => {
     const qr = qrcode(0, 'M')
@@ -68,14 +71,14 @@ const blank = { mnemonic: '', passphrase: '' }
 const contactMessages = (p: Profile, account: string) =>
   (p.letters ?? []).filter((x) => x.from === account || x.to === account)
 const sheet = { padding: 20, gap: 16, flexGrow: 1 }
-export function Chat({ p, t, busy, run, inbox, error }: Props) {
+export function Chat({ p, t, busy, run, inbox, error, destination }: Props) {
   const c = useContext(Colors),
     reduce = useContext(Reduced)
   const [words, change] = useState<Words>(blank)
-  const [page, setPage] = useState<'chat' | 'link' | 'details' | 'restore'>('chat')
+  const [page, setPage] = useState<'chat' | 'link' | 'details' | 'restore'>(destination.pin ? 'chat' : 'link')
   const [code, write] = useState(''),
     [text, compose] = useState(''),
-    [selected, select] = useState('')
+    [selected, select] = useState(destination.pin ?? '')
   const [candidate, review] = useState<Peer>(),
     [status, say] = useState<Key>()
   const [progress, setProgress] = useState<number>(),
@@ -84,6 +87,9 @@ export function Chat({ p, t, busy, run, inbox, error }: Props) {
   const peers = p.peers ?? [],
     peer = peers.find((x) => x.pin === selected) ?? peers[0]
   const address = peer?.card.account
+  const [expected, expect] = useState(destination.expected)
+  const [alias, editAlias] = useState<string>()
+  const contact = useMemo(() => conversations(p).find((x) => x.address === address), [p, address])
   const list = useRef<FlatList<Entry>>(null)
   const [away, scrolling] = useState(false)
   const history = useMemo(() => {
@@ -137,6 +143,7 @@ export function Chat({ p, t, busy, run, inbox, error }: Props) {
       label={t('back')}
       onPress={() => {
         setPage('chat')
+        editAlias(undefined)
         change(blank)
         say(undefined)
         review(undefined)
@@ -154,7 +161,8 @@ export function Chat({ p, t, busy, run, inbox, error }: Props) {
   )
   function confirm(action: Key, detail: Key, task: Task, destination: string) {
     Keyboard.dismiss()
-    Alert.alert(t(action), t(detail) + '\n\n' + destination, [
+    const notice = action === 'shareProfile' || action === 'invite' ? t('warn') + '\n\n' : ''
+    Alert.alert(t(action), notice + t(detail) + '\n\n' + destination, [
       { text: t('cancel'), style: 'cancel' },
       {
         text: t(action),
@@ -193,7 +201,7 @@ export function Chat({ p, t, busy, run, inbox, error }: Props) {
       const value = useCamera ? await scan() : code
       if (!active() || !value) return
       const contact = parseCode(value)
-      pair(p, contact)
+      link(p, contact, expected)
       review(contact)
     }, 'wrong')
   }
@@ -229,7 +237,13 @@ export function Chat({ p, t, busy, run, inbox, error }: Props) {
     const self = publicCode(mine(p))
     return (
       <ScrollView key="link" contentContainerStyle={sheet} keyboardShouldPersistTaps="handled">
-        {peer && back}
+        {peer && !!selected && back}
+        {expected && (
+          <View style={panel}>
+            {hint('quarantine')}
+            <T select>{expected}</T>
+          </View>
+        )}
         {candidate ? (
           <Rise style={panel}>
             {hint('address')}
@@ -240,13 +254,18 @@ export function Chat({ p, t, busy, run, inbox, error }: Props) {
             </T>
             {hint('linkHelp')}
             <Button
-              label={t('match')}
+              label={t(
+                expected || p.requests?.some((x) => x.from === candidate.card.account)
+                  ? 'acceptRequest'
+                  : 'match'
+              )}
               disabled={busy}
               icon="check"
               onPress={() =>
                 run(async (active, save, current) => {
-                  await save(pair(current, candidate))
+                  await save(link(current, candidate, expected))
                   if (active()) {
+                    expect(undefined)
                     select(candidate.pin)
                     setPage('chat')
                     review(undefined)
@@ -261,13 +280,18 @@ export function Chat({ p, t, busy, run, inbox, error }: Props) {
           </Rise>
         ) : (
           <>
+            {expected && (
+              <Button label={t('scan')} disabled={busy} onPress={() => inspect(true)} icon="contacts" />
+            )}
             <T w={2}>{t('myCode')}</T>
             <QR code={self} />
             <T color={c.accent} size={14} w={1} style={{ textAlign: 'center' }}>
               {p.pin.match(/.{4}/g)?.join(' ')}
             </T>
             {hint('linkHelp')}
-            <Button label={t('scan')} disabled={busy} onPress={() => inspect(true)} icon="contacts" />
+            {!expected && (
+              <Button label={t('scan')} disabled={busy} onPress={() => inspect(true)} icon="contacts" />
+            )}
             <View style={panel}>
               {hint('manual')}
               <T size={12} select>
@@ -350,6 +374,33 @@ export function Chat({ p, t, busy, run, inbox, error }: Props) {
         {feedback}
       </ScrollView>
     )
+  const avatar = contact?.persona?.avatar ?? parseInt(peer.pin.slice(0, 2), 16) % 6
+  const share = (event: SocialEvent) => {
+    const profile = event.kind === 'profile'
+    confirm(
+      profile ? 'shareProfile' : 'invite',
+      profile ? 'shareHelp' : 'inviteHelp',
+      async (active, save, current) => {
+        await send(current, peer, event, entropy, active, save)
+        if (active()) {
+          say(undefined)
+          setPage('chat')
+        }
+      },
+      (event.kind === 'profile'
+        ? event.value.name + ' · ' + t(avatarNames[event.value.avatar]) + '\n' + event.value.bio + '\n\n'
+        : '') + address
+    )
+  }
+  const requestButton = (
+    <Button
+      label={t('invite')}
+      alt
+      icon="contacts"
+      disabled={busy || !!p.pending}
+      onPress={() => share({ kind: 'request' })}
+    />
+  )
   const coverage = p.coverage
   const readOlder = coverage && !coverage.origin && !coverage.gap
   if (page === 'details')
@@ -357,32 +408,66 @@ export function Chat({ p, t, busy, run, inbox, error }: Props) {
       <ScrollView key="details" contentContainerStyle={sheet}>
         {back}
         {label('details')}
-        {peers.map((x) => (
-          <Touch
-            key={x.pin}
-            label={x.card.account}
-            selected={peer === x}
-            disabled={busy || (!!text && peer !== x)}
-            style={{ ...row, ...panel }}
-            onPress={() => {
-              select(x.pin)
-              setPage('chat')
-              say(undefined)
-              scrolling(false)
-              notify(false)
-            }}
-          >
-            <Icon name={peer === x ? 'check' : 'contacts'} color={c.accent} />
-            <View style={{ flex: 1, gap: 6 }}>
-              <T w={1} size={14}>
-                {x.card.account}
+        <Rise style={panel}>
+          <View style={row}>
+            <Avatar index={avatar} size={62} />
+            <View style={{ flex: 1, gap: 4 }}>
+              <T w={2} size={18}>
+                {contact?.name ?? short(address)}
               </T>
-              <T size={12} color={c.muted}>
-                {x.pin.match(/.{4}/g)?.join(' ')}
-              </T>
+              {contact?.persona && (
+                <T color={c.muted} size={13}>
+                  {t('profileLabel')} · {contact.persona.name}
+                </T>
+              )}
             </View>
-          </Touch>
-        ))}
+          </View>
+          {!!contact?.persona?.bio && <T>{contact.persona.bio}</T>}
+          {hint('address')}
+          <T size={14} select>
+            {address}
+          </T>
+          {hint('fingerprint')}
+          <T size={14} color={c.accent} select>
+            {peer.pin.match(/.{4}/g)?.join(' ')}
+          </T>
+        </Rise>
+        {alias === undefined ? (
+          <Button alt label={t('editAlias')} onPress={() => editAlias(aliasFor(p, address) ?? '')} />
+        ) : (
+          <Rise style={{ gap: 12 }}>
+            <Input
+              placeholder={t('alias')}
+              accessibilityLabel={t('alias')}
+              value={alias}
+              onChangeText={editAlias}
+              maxLength={80}
+            />
+            {hint('aliasHelp')}
+            <Button
+              label={t('save')}
+              disabled={busy}
+              onPress={() =>
+                run(async (active, save, current) => {
+                  await save(setAlias(current, address, alias))
+                  if (active()) editAlias(undefined)
+                }, 'storage')
+              }
+            />
+            <Button alt label={t('cancel')} onPress={() => editAlias(undefined)} />
+          </Rise>
+        )}
+        {p.persona ? (
+          <Button
+            label={t('shareProfile')}
+            icon="contacts"
+            disabled={busy || !!p.pending}
+            onPress={() => share({ kind: 'profile', value: p.persona! })}
+          />
+        ) : (
+          hint('showProfile')
+        )}
+        {!history.some((x) => 'ledger' in x) && requestButton}
         <Button
           alt
           label={t('myCode')}
@@ -488,17 +573,16 @@ export function Chat({ p, t, busy, run, inbox, error }: Props) {
             }}
             style={{ ...row, justifyContent: 'flex-start' }}
           >
-            <View style={{ padding: 11, backgroundColor: c.surface, borderRadius: 24 }}>
-              <Icon name="contacts" color={c.accent} />
-            </View>
+            <Avatar index={avatar} size={46} />
             <View style={{ flex: 1, gap: 3 }}>
               <T size={16} w={2} limit={1}>
-                {short(address)}
+                {contact?.name ?? short(address)}
               </T>
               <View style={{ ...row, gap: 4 }}>
                 <Pulse active={live} />
                 <T size={12} limit={1} color={live ? c.accent : c.muted} style={{ flexShrink: 1 }}>
-                  Testnet · {t(inbox)}
+                  {contact?.name !== short(address) ? '…' + address.slice(-5) + ' · ' : ''}Testnet ·{' '}
+                  {t(inbox)}
                 </T>
               </View>
             </View>
@@ -565,7 +649,8 @@ export function Chat({ p, t, busy, run, inbox, error }: Props) {
                 <T w={2} size={18} style={{ textAlign: 'center' }}>
                   {t('emptyChat')}
                 </T>
-                {hint('syncHelp')}
+                {hint('inviteHelp')}
+                {requestButton}
                 {faucet}
               </>
             )}

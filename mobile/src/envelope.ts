@@ -59,7 +59,7 @@ export function pair(p: Profile, peer: Peer) {
   const peers = p.peers ?? []
   if (peers.some((x) => x.card.account === peer.card.account)) throw Error()
   // A previously unknown contact can have older messages hidden by the previous scan.
-  return { ...p, coverage:undefined, peers: [peer, ...peers] }
+  return { ...p, coverage: undefined, peers: [peer, ...peers] }
 }
 function route(p: Profile, peer: Peer) {
   const self = mine(p)
@@ -103,7 +103,13 @@ function wrap(key: Uint8Array, recipient: Card, eph: Uint8Array) {
   }
 }
 export type Entropy = () => Promise<Uint8Array>
-export async function seal(p: Profile, peer: Peer, text: string, entropy: Entropy) {
+export async function seal(
+  p: Profile,
+  peer: Peer,
+  text: string,
+  entropy: Entropy,
+  version: 'XV03' | 'XV04' = 'XV03'
+) {
   const self = route(p, peer)
   const data = bytes(text)
   if (!text.trim() || data.length > maxBytes || utf8.encode(data) !== text) throw Error()
@@ -120,7 +126,7 @@ export async function seal(p: Profile, peer: Peer, text: string, entropy: Entrop
     try {
       const encrypted = gcm(key, iv, aad(p.pin, peer.pin)).encrypt(clear)
       const signed = join(
-        bytes('XV03'),
+        bytes(version),
         iv,
         encrypted.subarray(-16),
         wrap(key, peer.card, b.subarray(0, 32)),
@@ -141,13 +147,8 @@ export async function seal(p: Profile, peer: Peer, text: string, entropy: Entrop
   }
 }
 
-export function open(p: Profile, peer: Peer, from: string, to: string, frame: Uint8Array) {
-  const self = route(p, peer)
-  const outgoing = from === self.account
-  const sender = outgoing ? self : peer.card
+export function frameVersion(frame: Uint8Array) {
   if (
-    from !== sender.account ||
-    to !== (outgoing ? peer.card : self).account ||
     frame.length <= 1019 - maxBytes ||
     frame.length > 1019 ||
     frame[0] !== 1 ||
@@ -155,13 +156,24 @@ export function open(p: Profile, peer: Peer, from: string, to: string, frame: Ui
     frame[18] !== 1
   )
     throw Error()
+  const body = frame.subarray(51)
+  const version = utf8.encode(body.subarray(0, 4))
+  if (
+    (version !== 'XV03' && version !== 'XV04') ||
+    hex.encode(sha256(body)) !== hex.encode(frame.subarray(19, 51))
+  )
+    throw Error()
+  return version
+}
+export function open(p: Profile, peer: Peer, from: string, to: string, frame: Uint8Array) {
+  const self = route(p, peer)
+  const outgoing = from === self.account
+  const sender = outgoing ? self : peer.card
+  if (from !== sender.account || to !== (outgoing ? peer.card : self).account) throw Error()
+  const version = frameVersion(frame)
   const body = frame.subarray(51),
     signed = body.subarray(0, -64)
-  if (
-    utf8.encode(signed.subarray(0, 4)) !== 'XV03' ||
-    hex.encode(sha256(body)) !== hex.encode(frame.subarray(19, 51)) ||
-    !ed25519.verify(body.subarray(-64), signed, url.decode(sender.signing), { zip215: false })
-  )
+  if (!ed25519.verify(body.subarray(-64), signed, url.decode(sender.signing), { zip215: false }))
     throw Error()
   const jwe = signed.subarray(4),
     offset = outgoing ? 100 : 28
@@ -179,7 +191,11 @@ export function open(p: Profile, peer: Peer, from: string, to: string, frame: Ui
           const payload = clear.subarray(16),
             text = utf8.encode(payload)
           if (hex.encode(bytes(text)) !== hex.encode(payload)) throw Error()
-          return { id: hex.encode(clear.subarray(0, 16)), text }
+          return {
+            id: hex.encode(clear.subarray(0, 16)),
+            text,
+            ...(version === 'XV04' ? { structured: true } : {}),
+          }
         } finally {
           clear.fill(0)
         }

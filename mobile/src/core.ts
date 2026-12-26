@@ -11,8 +11,14 @@ export type Words = { mnemonic: string; passphrase: string }
 export type Item = { title: string; body: string }
 export type Card = { account: string; signing: string; encryption: string }
 export type Peer = { card: Card; pin: string }
+export type Persona = { name: string; bio: string; avatar: number }
+export type SocialEvent = { kind: 'request' } | { kind: 'profile'; value: Persona }
+export type Invitation = Pick<Letter, 'from' | 'hash' | 'sequence' | 'ledger' | 'index' | 'date'> & {
+  frame: string
+}
 export type Keys = { transport: string; sign: string; box: string }
 export type Letter = {
+  event?: SocialEvent
   id: string
   from: string
   to: string
@@ -24,6 +30,7 @@ export type Letter = {
   date?: number
 }
 export type Pending = {
+  event?: SocialEvent
   blob: string
   hash: string
   to: string
@@ -33,8 +40,20 @@ export type Pending = {
   text?: string
 }
 export type Coverage = { low: number; high: number; origin: boolean; gap: boolean }
-export type Trouble = { to: string; id: string; text?: string; hash: string; state: 'failed' | 'expired' }
+export type Trouble = {
+  to: string
+  id: string
+  text?: string
+  event?: SocialEvent
+  hash: string
+  state: 'failed' | 'expired'
+}
 export type Profile = {
+  persona?: Persona
+  listening?: boolean
+  requests?: Invitation[]
+  ignored?: Record<string, number>
+  blocked?: string[]
   coverage?: Coverage
   trouble?: Trouble
   keys?: Keys

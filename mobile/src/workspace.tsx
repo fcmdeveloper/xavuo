@@ -4,6 +4,7 @@ import { isValidClassicAddress } from 'ripple-address-codec'
 import { type Profile, type Item } from './core'
 import { Colors, Touch, Icon, Rise } from './motion'
 import { Button, Input, T, row, spread, center } from './ui'
+import { Inbox, type Actions } from './inbox'
 import type { Key } from './i18n'
 
 export const tabs = ['messages', 'groups', 'notes', 'contacts'] as const
@@ -53,44 +54,41 @@ export function Tabs({ tab, set, t }: { tab: Tab; set: (v: Tab) => void; t: Tr }
 }
 
 type Props = { tab: Tab; profile: Profile; t: Tr; edit: (i: number) => void }
-export function List({ tab, profile, t, edit, chat }: Props & { chat: () => void }) {
+export function List({ tab, profile, t, edit, ...actions }: Props & Actions) {
   const c = useContext(Colors),
     entries = profile[tab]
+  const people = tab === 'messages' || tab === 'contacts'
+  const [expanded, toggle] = useState(false)
+  const title = tab === 'messages' ? t('saved') : tab === 'contacts' ? t('privateAliases') : t(tab)
   return (
     <>
+      {people && <Inbox {...actions} contacts={tab === 'contacts'} p={profile} t={t} />}
       <View style={spread}>
-        <T size={32} w={2} style={{ flexShrink: 1 }}>
-          {t(tab)}
-        </T>
+        {people ? (
+          <Touch label={title} onPress={() => toggle(!expanded)} style={row}>
+            <Icon
+              name={expanded ? 'close' : tab === 'messages' ? 'notes' : 'contacts'}
+              size={18}
+              color={c.muted}
+            />
+            <T size={14} w={1} color={c.muted}>
+              {title} · {entries.length}
+            </T>
+          </Touch>
+        ) : (
+          <T size={32} w={2} style={{ flexShrink: 1 }}>
+            {title}
+          </T>
+        )}
         <Touch
           label={t(`${tab}New`)}
           onPress={() => edit(-1)}
-          style={{ borderRadius: 24, backgroundColor: c.accent }}
+          style={{ borderRadius: 24, backgroundColor: people ? c.surface : c.accent }}
         >
-          <Icon name="plus" color={c.onAccent} />
+          <Icon name="plus" color={people ? c.accent : c.onAccent} />
         </Touch>
       </View>
-      {tab === 'messages' && (
-        <>
-          <Rise style={{ gap: 14, padding: 18, borderRadius: 20, backgroundColor: c.surface }}>
-            <View style={row}>
-              <Icon name="shield" color={c.accent} />
-              <T color={c.accent} w={2}>
-                XRPL Testnet
-              </T>
-            </View>
-            <T color={c.muted} size={14}>
-              {profile.pending ? t('pending') : profile.peers?.length ? t('syncHelp') : t('linkHelp')}
-              {!!profile.letters?.length && ' · '+profile.letters.length}
-            </T>
-            <Button label={t('direct')} icon="go" onPress={chat} />
-          </Rise>
-          <T size={18} w={2}>
-            {t('saved')}
-          </T>
-        </>
-      )}
-      {entries.length === 0 ? (
+      {people && !expanded ? null : entries.length === 0 ? (
         <View style={center}>
           <View style={{ backgroundColor: c.surface, borderRadius: 32, padding: 22, marginBottom: 20 }}>
             <Icon name={tab} size={42} color={c.accent} />
@@ -149,7 +147,9 @@ export function Editor({
     entries = profile[tab]
   const [title, name] = useState(entries[index]?.title ?? ''),
     [body, write] = useState(entries[index]?.body ?? '')
-  const valid = tab !== 'contacts' || isValidClassicAddress(body.trim())
+  const valid =
+    tab !== 'contacts' ||
+    (isValidClassicAddress(body.trim()) && !entries.some((x, i) => i !== index && x.body === body.trim()))
   const label = t(tab === 'messages' ? 'recipient' : tab === 'contacts' ? 'alias' : 'title')
   const detail = t(tab === 'contacts' ? 'address' : 'body')
   return (
