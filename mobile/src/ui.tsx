@@ -134,7 +134,7 @@ export function ActivityInput(props: TextInputProps) {
     />
   )
 }
-export function Input(props: TextInputProps) {
+export function Input({ outlined = false, ...props }: TextInputProps & { outlined?: boolean }) {
   const c = useContext(Colors),
     [focus, set] = useState(false)
   return (
@@ -153,10 +153,10 @@ export function Input(props: TextInputProps) {
         fontFamily: font[0],
         color: c.text,
         fontSize: 16,
-        borderWidth: 1,
-        borderColor: focus ? c.accent : c.surface,
-        padding: 16,
-        backgroundColor: c.surface,
+        borderWidth: outlined && focus ? 2 : 1,
+        borderColor: focus ? c.accent : outlined ? c.muted : c.surface,
+        padding: outlined && focus ? 15 : 16,
+        backgroundColor: outlined ? c.background : c.surface,
         borderRadius: 12,
         minHeight: props.multiline ? 120 : 56,
         textAlignVertical: props.multiline ? 'top' : 'center',

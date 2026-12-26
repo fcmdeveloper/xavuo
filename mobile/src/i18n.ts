@@ -5,6 +5,8 @@ export const strings = {
   billSend: ['Send request', 'Enviar solicitud', 'Anfrage senden'],
   billFor: ['Request from', 'Solicitar a', 'Anfordern von'],
   billNote: ['Note (optional)', 'Concepto (opcional)', 'Notiz (optional)'],
+  billAmountHint: ['0.00', '0,00', '0,00'],
+  billNoteHint: ['e.g. Dinner', 'Por ejemplo, cena', 'Z. B. Abendessen'],
   billExpires: ['Expires', 'Vence', 'Gültig bis'],
   billDuration: ['Valid for', 'Vigencia', 'Gültigkeit'],
   billMinute: ['1 min', '1 min', '1 Min.'],

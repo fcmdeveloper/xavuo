@@ -226,23 +226,31 @@ export function InvoiceScreen({ p, peer, x, busy, bio, verify, t, exit, price, r
             <View style={row}>
               {(['XRP', 'RLUSD'] as const).map((u) => choice(u, unit === u, () => pick(u)))}
             </View>
-            <Input
-              editable={!busy}
-              keyboardType="decimal-pad"
-              accessibilityLabel={t('payValue')}
-              value={value}
-              onChangeText={edit}
-              placeholder={t('payValue')}
-              maxLength={19}
-            />
-            <Input
-              editable={!busy}
-              accessibilityLabel={t('billNote')}
-              value={note}
-              onChangeText={write}
-              placeholder={t('billNote')}
-              maxLength={80}
-            />
+            <View style={{ gap: 6 }}>
+              <T w={1}>{t('payValue')} · {unit}</T>
+              <Input
+                outlined
+                editable={!busy}
+                keyboardType="decimal-pad"
+                accessibilityLabel={t('payValue') + ' · ' + unit}
+                value={value}
+                onChangeText={edit}
+                placeholder={t('billAmountHint')}
+                maxLength={19}
+              />
+            </View>
+            <View style={{ gap: 6 }}>
+              <T w={1}>{t('billNote')}</T>
+              <Input
+                outlined
+                editable={!busy}
+                accessibilityLabel={t('billNote')}
+                value={note}
+                onChangeText={write}
+                placeholder={t('billNoteHint')}
+                maxLength={80}
+              />
+            </View>
             <T w={1}>{t('billDuration')}</T>
             <View style={{ ...row, flexWrap: 'wrap', gap: 6 }}>
               {periods.map((v, i) => choice(t(durations[i]), ttl === v, () => expire(v)))}
