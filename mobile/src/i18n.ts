@@ -1,5 +1,27 @@
 export const languages = ['English', 'Español', 'Deutsch']
 export const strings = {
+  walletSettings: ['Wallet settings', 'Configuración de la billetera', 'Wallet-Einstellungen'],
+  disableRead: [
+    'Turn off automatic receipts',
+    'Desactivar confirmaciones automáticas',
+    'Automatik deaktivieren',
+  ],
+  realReadCost: [
+    'Authorize automatic spending of real XRP without asking for each receipt. Up to 100 receipts per UTC day on this phone, at most 0.0101 XRP in total. Other payments still need confirmation.',
+    'Autorizas gastos de XRP real sin pedirte permiso por cada lectura. Hasta 100 confirmaciones al día en este teléfono, con un máximo total de 0,0101 XRP. El límite se renueva a las 00:00 UTC. Los demás pagos requieren confirmación.',
+    'Du erlaubst Ausgaben in echtem XRP ohne Einzelbestätigung für Lesebestätigungen. Bis zu 100 pro UTC-Tag auf diesem Gerät, insgesamt höchstens 0,0101 XRP. Andere Zahlungen weiterhin einzeln bestätigen.',
+  ],
+  readSlots: ['Remaining today · UTC', 'Disponibles hoy · UTC', 'Heute verbleibend · UTC'],
+  readEnabled: [
+    'Automatic receipts on',
+    'Confirmaciones automáticas activas',
+    'Automatische Bestätigungen aktiv',
+  ],
+  readDevice: [
+    'Use only one sending device for this wallet. The counter is local. Disabling the feature stops new signatures.',
+    'Usa un solo teléfono para enviar desde esta billetera. El contador es local. Al desactivar la opción se detienen las nuevas firmas.',
+    'Verwende nur ein Gerät zum Senden mit dieser Wallet. Der Zähler ist lokal. Deaktivieren stoppt neue Signaturen.',
+  ],
   readBusy: [
     'Wait for the pending transaction to finish before confirming a read.',
     'Espera a que termine la operación pendiente para confirmar la lectura.',

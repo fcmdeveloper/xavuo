@@ -4,6 +4,7 @@ import { ResetScreen } from './src/ResetScreen'
 import { PublicPanel, SelfAvatar } from './src/PublicPanel'
 import { cleared } from './src/publicProfile'
 import { TrustScreen } from './src/TrustScreen'
+import { Authorization } from './src/Authorization'
 import { Wallets, WatchPanel, NetworkSelector } from './src/Wallets'
 import { MessageJourney } from './src/MessageJourney'
 import {
@@ -87,8 +88,8 @@ import { Community, SpaceShelf, type Target } from './src/community'
 import { Chat } from './src/chat'
 import { watch, type InboxState } from './src/watch'
 import { InsufficientFunds, HighFee } from './src/cost'
-import { automaticPeer } from './src/receipts'
-import { funded, fund, sync, send, network, type Active } from './src/transport'
+import { automaticPeer, configureReads, readsEnabled, readsLeft, dailyReads } from './src/receipts'
+import { funded, fund, sync, sendAutomaticRead, network, type Active } from './src/transport'
 import { ConnectionGuide } from './src/ConnectionGuide'
 import { WordGuide, RecoveryGuide } from './src/WordGuide'
 import { prepareQuiz } from './src/wordCheck'
@@ -122,6 +123,7 @@ type Page =
   | 'audit'
   | 'editIdentity'
   | 'wallets'
+  | 'walletSettings'
   | 'removeWallet'
   | 'walletCopy'
   | 'transfer'
@@ -632,7 +634,7 @@ function Client({ restart }: { restart: () => void }) {
     }
     if (busy) return
     if ((page === 'chat' || page === 'audit') && chatBack.current?.()) return
-    if (page === 'removeWallet' || page === 'walletCopy') {
+    if (page === 'removeWallet' || page === 'walletCopy' || page === 'walletSettings') {
       manage('')
       fail(undefined)
       go('wallets')
@@ -752,6 +754,9 @@ function Client({ restart }: { restart: () => void }) {
   useEffect(() => {
     setViewed([])
   }, [profile?.account, profile?.autoReadAfter, networkName])
+  useEffect(() => {
+    if (profile?.mainnet && !readsLeft(profile) && viewed.length) setViewed([])
+  }, [profile, viewed])
   // Background work never takes the foreground job lock. Yield to any user
   // operation before signing and invalidate concurrent history snapshots on save.
   const sendingRead = useRef(false)
@@ -766,8 +771,8 @@ function Client({ restart }: { restart: () => void }) {
       shield ||
       dialog ||
       !viewed.length ||
-      !profile.autoReadAfter ||
-      profile.mainnet ||
+      !readsEnabled(profile) ||
+      (profile.mainnet && openAccess) ||
       sendingRead.current
     )
       return
@@ -794,7 +799,7 @@ function Client({ restart }: { restart: () => void }) {
       if (!active()) return
       sendingRead.current = true
       try {
-        await send(snapshot, peer, { kind: 'read', message: hash }, entropy, active, async (next) => {
+        await sendAutomaticRead(snapshot, hash, entropy, active, async (next) => {
           if (!active()) throw Error('Interrupted')
           version = ++revision.current
           savingReceipt.current = true
@@ -821,7 +826,7 @@ function Client({ restart }: { restart: () => void }) {
       cancelled = true
       clearTimeout(timer)
     }
-  }, [profile, busy, foreground, shield, dialog, viewed, readTurn])
+  }, [profile, busy, foreground, shield, dialog, viewed, readTurn, openAccess])
   const monitoring =
     !!profile?.keys &&
     (!!profile.peers?.length || !!profile.listening) &&
@@ -1884,12 +1889,102 @@ function Client({ restart }: { restart: () => void }) {
             {info('networkHelp')}
           </>
         )
+      case 'walletSettings': {
+        const target = profile && wallets(profile).find((w) => walletId(w) === managedId)
+        if (!target?.keys || realm(target) !== networkName) return null
+        const enabled = readsEnabled(target)
+        const real = !!target.mainnet
+        const activate = (code: string) => {
+          const session = key.current
+          if (!session || !profile || busy || (real && (openAccess || !privateMode))) return
+          void job(async (active) => {
+            if (real && !(await verifyAction(code))) {
+              if (active()) fail('authFail')
+              return
+            }
+            // Face ID can return just before iOS resumes the active scene.
+            for (let i = 0; real && active() && AppState.currentState === 'inactive' && i < 20; i++)
+              await new Promise<void>((resolve) => setTimeout(resolve, 50))
+            const live = () =>
+              active() &&
+              key.current === session &&
+              AppState.currentState === 'active' &&
+              !locking.current &&
+              latest.current === profile
+            if (!live()) return
+            const high = await network(live, async (_, seq) => seq, true)
+            await store((p) => configureReads(p, managedId, high), session, live)
+          }, 'netError')
+        }
+        return (
+          <>
+            {title('walletSettings')}
+            <View style={{ gap: 6 }}>
+              <T w={2} color={real ? toneColor(c, 'warning') : c.accent}>
+                {target.persona?.name ? target.persona.name + ' · ' : ''}
+                {real ? t('payReal') : 'XRPL Testnet'}
+              </T>
+              <T size={14} select>
+                {target.account}
+              </T>
+            </View>
+            <View style={{ gap: 14, borderRadius: 20, padding: 16, backgroundColor: c.surface }}>
+              <View style={row}>
+                <Icon name="doubleCheck" color={c.accent} />
+                <T w={2} style={{ flex: 1 }}>
+                  {t(enabled ? 'readEnabled' : 'autoRead')}
+                </T>
+                {enabled && helpButton('autoRead', 'autoReadHelp')}
+              </View>
+              {!enabled && <T size={14}>{t('autoReadHelp')}</T>}
+              {real && (
+                <>
+                  <T w={1} color={toneColor(c, 'warning')} size={14}>
+                    {t('realReadCost')}
+                  </T>
+                  <T size={14} w={2}>
+                    {t('readSlots')} · {readsLeft(target)}/{dailyReads}
+                  </T>
+                  <T size={13} color={c.muted}>
+                    {t('readDevice')}
+                  </T>
+                </>
+              )}
+              {enabled ? (
+                <Button
+                  alt
+                  disabled={busy}
+                  label={t('disableRead')}
+                  onPress={() => update((p) => configureReads(p, managedId))}
+                />
+              ) : (
+                <Authorization
+                  key={managedId}
+                  t={t}
+                  busy={busy}
+                  bio={biometric}
+                  required={real}
+                  disabled={real && (openAccess || !privateMode)}
+                  label={t('enableRead')}
+                  run={activate}
+                />
+              )}
+            </View>
+          </>
+        )
+      }
       case 'wallets':
         return (
           profile && (
             <>
               {picked === 'saved' && <T color={c.accent}>{t('moveSaved')}</T>}
               <Wallets
+                settings={(id) => {
+                  if (!key.current || latest.current !== profile || busy) return
+                  fail(undefined)
+                  manage(id)
+                  go('walletSettings')
+                }}
                 manage={(id, copy) => {
                   if (!key.current || latest.current !== profile || busy) return
                   fail(undefined)
@@ -2078,43 +2173,6 @@ function Client({ restart }: { restart: () => void }) {
                         ])
                       },
                       'quickWarn'
-                    )}
-                  {!profile.mainnet &&
-                    !!profile.keys &&
-                    preference(
-                      'autoRead',
-                      !!profile.autoReadAfter,
-                      (enabled) => {
-                        if (!enabled)
-                          return update((p) => ({
-                            ...p,
-                            autoReadAfter: undefined,
-                            readCandidates: undefined,
-                          }))
-                        const session = key.current
-                        showDialog(t('autoRead'), t('autoReadHelp'), [
-                          { text: t('cancel'), style: 'cancel' },
-                          {
-                            text: t('enableRead'),
-                            onPress: () => {
-                              if (!session || key.current !== session || latest.current !== profile) return
-                              void job(async (active) => {
-                                const high = await network(active, async (_, seq) => seq, true)
-                                await store(
-                                  (p) => {
-                                    if (p.mainnet || walletId(p) !== walletId(profile))
-                                      throw Error('Wallet changed')
-                                    return { ...p, autoReadAfter: high, readCandidates: undefined }
-                                  },
-                                  session,
-                                  active
-                                )
-                              }, 'netError')
-                            },
-                          },
-                        ])
-                      },
-                      'autoReadHelp'
                     )}
                   <ChatStyles t={t} busy={busy} save={(chatStyle) => update((p) => ({ ...p, chatStyle }))} />
                 </>

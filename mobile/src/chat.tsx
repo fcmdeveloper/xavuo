@@ -1,5 +1,6 @@
 import { useContacts } from './PublicPanel'
 import { quickSendHint, useDeliveryCost } from './useDeliveryCost'
+import { readsEnabled, readsLeft } from './receipts'
 import { useMessageMenu } from './messageMenu'
 import { hideKey } from './social'
 import { unreadCounts } from './unread'
@@ -202,8 +203,8 @@ export function Chat({
     page === 'chat' &&
     search === undefined &&
     !revision &&
-    !p.mainnet &&
-    p.autoReadAfter &&
+    readsEnabled(p) &&
+    (!p.mainnet || readsLeft(p) > 0) &&
     p.readCandidates?.length
       ? inView
           .filter(

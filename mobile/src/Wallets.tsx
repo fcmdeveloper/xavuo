@@ -221,12 +221,14 @@ export function Wallets({
   create,
   choose,
   manage,
+  settings,
   run,
 }: Props & {
   unlocked: boolean
   create: () => void
   choose: (network: Realm, account?: string, added?: Profile) => void
   manage: (id: string, copy: boolean) => void
+  settings: (id: string) => void
   run: (fn: (active: () => boolean) => Promise<void>, error: Key) => void
 }) {
   const c = useContext(Colors),
@@ -238,6 +240,9 @@ export function Wallets({
   function menu(w: Profile) {
     const id = walletId(w)
     dialog(t('walletMenu'), network + ' · ' + w.account, [
+      ...(w.keys && (!w.mainnet || privateMode)
+        ? [{ text: t('walletSettings'), icon: 'settings' as const, onPress: () => settings(id) }]
+        : []),
       ...(w.keys
         ? [{ text: t('removeOneCopy'), icon: 'shield' as const, onPress: () => manage(id, true) }]
         : []),

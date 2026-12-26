@@ -87,6 +87,8 @@ export type Profile = {
   alerts?: { tone?: number; sound?: boolean; badge?: boolean; background?: boolean }
   quickSend?: boolean
   autoReadAfter?: number
+  realReadPermit?: { wallet: string; after: number; limit: 100 }
+  realReadUsage?: { wallet: string; day: number; used: number }
   readCandidates?: string[]
   pending?: Pending
   account: string

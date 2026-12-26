@@ -5,11 +5,15 @@ import { randomBytes } from 'node:crypto'
 import { decode } from 'ripple-binary-codec'
 import type { Profile } from '../src/core.ts'
 // Load exactly the private policy module used by Metro. No sockets leave this test.
-test('private builds require live consent for each direct payment and never submit other operations', async (t) => {
+test('private builds confirm direct messages and isolate the optional automatic receipt budget', async (t) => {
   const original = globalThis.WebSocket
   const blobs: string[] = [],
     commands: string[] = []
-  let networkId = 0
+  let networkId = 0,
+    seq = 300,
+    fee = '10',
+    verified = true
+  const closed = Math.floor(Date.now() / 1000) - 946684800
   globalThis.WebSocket = class {
     readyState = 1
     onopen!: () => void
@@ -24,12 +28,13 @@ test('private builds require live consent for each direct payment and never subm
       commands.push(command)
       if (command === 'submit') blobs.push(tx_blob)
       const result = {
-        info: { network_id: networkId, validated_ledger: { seq: 300, age: 1 }, complete_ledgers: '1-300' },
-        state: { validated_ledger: { seq: 300, reserve_base: 1000000, reserve_inc: 200000 } },
-        validated: true,
-        ledger_index: 300,
+        info: { network_id: networkId, validated_ledger: { seq, age: 1 }, complete_ledgers: '1-' + seq },
+        state: { validated_ledger: { seq, reserve_base: 1000000, reserve_inc: 200000 } },
+        validated: command !== 'ledger' || verified,
+        ledger_index: seq,
+        ledger: { ledger_index: seq, close_time: closed },
         account_data: { Account: account, OwnerCount: 0, Balance: '1000101', Sequence: 5 },
-        drops: { open_ledger_fee: '10' },
+        drops: { open_ledger_fee: fee },
         account_nfts: [],
         account,
       }
@@ -117,4 +122,95 @@ test('private builds require live consent for each direct payment and never subm
   assert.equal(merge(receiver, [row], 301).letters![0].text, 'example')
   await assert.rejects(network(active, (call) => call('submit', { tx_blob: pending.blob })))
   assert.equal(blobs.length, 1)
+
+  await t.test(
+    'opt-in Mainnet receipts consume one durable slot before submission and nothing else is preapproved',
+    async () => {
+      const { configureReads, trackReceipts, readsEnabled, readsLeft, reserveRead } = await import(
+        '../src/receipts.ts'
+      )
+      const { walletId } = await import('../src/realms.ts')
+      const { sendAutomaticRead } = await import('../src/transport.ts')
+      const { encodeProfile, decodeProfile } = await import('../src/core.ts')
+      const id = walletId(receiver)
+      const day = Math.floor(closed / 86400)
+      const profile = configureReads(
+        { ...receiver, coverage: { low: 1, high: 300, origin: true, gap: false } },
+        id,
+        300
+      )
+      const synced = trackReceipts(profile, merge(profile, [row], 301))
+      assert.deepEqual(synced.readCandidates, [pending.hash])
+      assert.equal(readsEnabled({ ...synced, realReadPermit: undefined }), false)
+      assert.equal(readsEnabled({ ...synced, account: sender.account }), false)
+      seq = 302
+      let manual = 0
+      selectRuntime(receiver, async () => {
+        manual++
+        return false
+      })
+      const session = { key: randomBytes(32), proof: 'device' }
+      const committed: Profile[] = []
+      const persist = async (next: Profile) => {
+        assert.equal(blobs.length, 1)
+        committed.push(decodeProfile(encodeProfile(next, session, await rng()), session))
+      }
+      const automatic = (p: Profile) => sendAutomaticRead(p, pending.hash, rng, active, persist)
+      const disabled = configureReads(synced, id)
+      await assert.rejects(automatic(disabled))
+      await assert.rejects(automatic({ ...synced, readCandidates: [] }))
+      await assert.rejects(automatic({ ...synced, blocked: [sender.account] }))
+      await assert.rejects(automatic({ ...synced, realReadUsage: { wallet: id, day, used: 100 } }))
+      verified = false
+      await assert.rejects(automatic(synced))
+      verified = true
+      fee = '101'
+      await assert.rejects(automatic(synced))
+      fee = '100'
+      await assert.rejects(
+        sendAutomaticRead(synced, pending.hash, rng, active, async () => {
+          throw Error('storage')
+        })
+      )
+      assert.equal(blobs.length, 1)
+      assert.equal(committed.length, 0)
+      assert.equal(manual, 0)
+      await automatic({ ...synced, realReadUsage: { wallet: id, day, used: 99 } })
+      const saved = committed[0]
+      assert.equal(manual, 0)
+      assert.equal(blobs.length, 2)
+      assert.equal(saved.pending?.blob, blobs[1])
+      const payment = decode(blobs[1])
+      assert.equal(payment.Amount, '1')
+      assert.equal(payment.Fee, '100')
+      assert.equal(payment.Destination, sender.account)
+      assert.equal(payment.Account, receiver.account)
+      assert.equal(readsLeft(saved), 0)
+      assert.equal(readsLeft(saved, day - 1), 0)
+      assert.equal(readsLeft(saved, day + 1), 100)
+      const restarted = configureReads(configureReads(saved, id), id, 302)
+      assert.equal(readsLeft(restarted), 0)
+      const header = { validated: true, ledger_index: 303, ledger: { ledger_index: 303, close_time: closed } }
+      assert.throws(() => reserveRead(restarted, header, 303))
+      const tomorrow = closed + 86400
+      assert.equal(
+        reserveRead(
+          restarted,
+          { ...header, ledger: { ledger_index: 303, close_time: tomorrow } },
+          303,
+          (tomorrow + 946684800) * 1000
+        ).used,
+        1
+      )
+      await assert.rejects(automatic(saved))
+      const peer = synced.peers![0]
+      await assert.rejects(send(synced, peer, 'hello', rng, active, persist), CancelledSpend)
+      await assert.rejects(
+        send(synced, peer, { kind: 'read', message: pending.hash }, rng, active, persist),
+        CancelledSpend
+      )
+      assert.equal(manual, 2)
+      assert.equal(blobs.length, 2)
+    }
+  )
 })

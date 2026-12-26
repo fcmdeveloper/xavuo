@@ -10,7 +10,7 @@ import {
   type Changes,
   type PublicIdentity,
 } from './publicProfile.ts'
-import { trackReceipts } from './receipts.ts'
+import { trackReceipts, automaticPeer, reserveRead } from './receipts.ts'
 import { validPlan } from './validPlan.ts'
 import { requireCollection, CollectionError } from './nfts.ts'
 import type { GroupEvent } from './groups.ts'
@@ -72,6 +72,7 @@ function connect(endpoint: string, active: Active) {
         } else if (
           ![
             'server_info',
+            'ledger',
             'server_state',
             'account_info',
             'account_tx',
@@ -233,6 +234,9 @@ export async function canResubmitGroup(p: Profile, call: Request, ledger: number
     return false
   }
 }
+// Only the automatic reader below can request this narrow exception to the
+// normal per-operation confirmation. Manual receipts use the ordinary path.
+const automaticRead = Symbol('automaticRead')
 export async function prepare(
   p: Profile,
   peer: Peer,
@@ -242,7 +246,8 @@ export async function prepare(
   seq: number,
   fee: string,
   call?: Request,
-  active: Active = () => false
+  active: Active = () => false,
+  mode?: typeof automaticRead
 ): Promise<Pending> {
   requireWallet(p)
   if (
@@ -286,17 +291,27 @@ export async function prepare(
   }
   if (p.mainnet) {
     if (!call || (typeof text !== 'string' && text.kind === 'space')) throw Error('Direct messages only')
-    await approveSpend(
-      p,
-      {
-        account: p.account,
-        destination: peer.card.account,
-        text: typeof text === 'string' ? text : undefined,
-        fee,
-        kind: typeof text === 'string' ? 'text' : text.kind,
-      },
-      active
-    )
+    if (mode === automaticRead) {
+      check(active)
+      if (
+        !privateMode ||
+        typeof text === 'string' ||
+        text.kind !== 'read' ||
+        automaticPeer(p, text.message) !== peer
+      )
+        throw Error('Unauthorized receipt')
+    } else
+      await approveSpend(
+        p,
+        {
+          account: p.account,
+          destination: peer.card.account,
+          text: typeof text === 'string' ? text : undefined,
+          fee,
+          kind: typeof text === 'string' ? 'text' : text.kind,
+        },
+        active
+      )
   }
   const content = typeof text === 'string' ? { text } : { event: text }
   const { frame, id } =
@@ -327,13 +342,27 @@ export async function prepare(
   }
 }
 export type Save = (profile: Profile, claim?: string) => Promise<void>
+export async function sendAutomaticRead(
+  p: Profile,
+  hash: string,
+  entropy: Entropy,
+  active: Active,
+  save: Save
+) {
+  requireWallet(p)
+  const peer = automaticPeer(p, hash)
+  if (!peer) throw Error('Ineligible receipt')
+  return send(p, peer, { kind: 'read', message: hash }, entropy, active, save, automaticRead)
+}
+
 export async function send(
   p: Profile,
   peer: Peer,
   text: string | SocialEvent,
   entropy: Entropy,
   active: Active,
-  save: Save
+  save: Save,
+  mode?: typeof automaticRead
 ) {
   requireWallet(p)
   return network(active, async (call, seq) => {
@@ -341,9 +370,15 @@ export async function send(
     const self = await checkFunds(call, p.account, seq, 1)
     const fee = self.fee
     check(active)
-    const pending = await prepare(p, peer, text, entropy, self.sequence, self.ledger, fee, call, active)
+    let usage: Profile['realReadUsage']
+    if (mode === automaticRead && p.mainnet) {
+      const result = await call('ledger', { ledger_index: self.ledger, transactions: false, expand: false })
+      usage = reserveRead(p, result, self.ledger)
+    }
+    const pending = await prepare(p, peer, text, entropy, self.sequence, self.ledger, fee, call, active, mode)
     check(active)
     const next = { ...p, pending, trouble: p.trouble?.to === pending.to ? undefined : p.trouble }
+    if (usage) next.realReadUsage = usage
     if (pending.event?.kind === 'read') {
       const message = pending.event.message
       next.readCandidates = p.readCandidates?.filter((hash) => hash !== message)

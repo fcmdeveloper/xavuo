@@ -31,6 +31,9 @@ test('Encrypted export excludes credentials, messages remain sealed without the 
       notes: [{ title: 'secret title', body: 'secret body' }],
       alerts: { sound: true, background: true },
       quickSend: true,
+      autoReadAfter: 123,
+      readCandidates: ['1'.repeat(64)],
+      realReadPermit: { wallet: 'Mainnet.' + a.account, after: 123, limit: 100 },
     },
     '1201',
     false,
@@ -50,6 +53,9 @@ test('Encrypted export excludes credentials, messages remain sealed without the 
   const result = await restoreEntry(entry, words)
   assert.equal(result.notes[0].body, 'secret body')
   assert.equal(result.quickSend, undefined)
+  assert.equal(result.autoReadAfter, undefined)
+  assert.equal(result.realReadPermit, undefined)
+  assert.equal(result.readCandidates, undefined)
   assert.equal(result.alerts?.background, undefined)
 })
 test('Restore retains existing profiles, authenticates keys and never carries queued writes', async () => {
