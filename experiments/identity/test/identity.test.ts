@@ -80,7 +80,7 @@ test('signature survives reframing and rejects altered bytes even after recomput
 })
 
 test('even signed changes to GCM tag, AAD or suite are rejected', async () => {
-  const data = assemble(await seal(alice, peer(bob), 'test'))
+  const data = assemble(await seal(alice, peer(bob), 'test', 'XV02'))
   for (const field of ['tag', 'aad', 'protected']) {
     const jwe = JSON.parse(data.subarray(4, -64).toString())
     jwe[field] = (jwe[field][0] === 'A' ? 'B' : 'A') + jwe[field].slice(1)
@@ -93,7 +93,7 @@ test('even signed changes to GCM tag, AAD or suite are rejected', async () => {
 
 test('encrypted Memo boundaries are byte-based and bounded to eight transactions', async () => {
   for (const [n, count] of [[246, 1], [247, 2], [1934, 4], [5000, 8]]) {
-    const frames = await seal(alice, peer(bob), 'x'.repeat(n))
+    const frames = await seal(alice, peer(bob), 'x'.repeat(n), 'XV02')
     assert.equal(frames.length, count)
     assert.equal(frames[0].length, 1019)
     assert.equal((await openMessage(bob, peer(alice), route, frames)).text.length, n)

@@ -39,10 +39,17 @@ export async function catchUp(client: Client, box: Outbox, id: string, ranges: s
   const end = Math.min(tip, item.expiry)
   const incoming = await readWindow(client, item.recipient, ranges, start, end)
   const outgoing = await readWindow(client, item.sender, ranges, start, end)
-  const sent = outgoing.rows.filter(row => row.tx_json?.Account === item.sender)
-  const received = incoming.rows.filter(row => row.tx_json?.Account === item.sender)
-  // Each fixture uses a dedicated pair, so a second outgoing payment is unexpected.
-  const payment = validatedPayment(sent[0], item.hash)
+  // The original 64-byte fixture expects a single payment. A rotation batch
+  // shares both accounts, so scope the check to the signed sequence and Memo.
+  const bytes = item.memo.length / 2
+  function relevant(row: (typeof outgoing.rows)[number]) {
+    const tx = row.tx_json
+    return tx?.Account === item.sender && (bytes === 64 || tx.Sequence === item.seq ||
+      tx.Memos?.[0]?.Memo?.MemoData === item.memo)
+  }
+  const sent = outgoing.rows.filter(relevant)
+  const received = incoming.rows.filter(relevant)
+  const payment = validatedPayment(sent[0], item.hash, bytes)
   if (sent.length !== 1 || received.length !== 1 || !payment || payment.to !== item.recipient ||
       payment.fee !== item.fee || payment.sequence !== item.seq || payment.data !== item.memo ||
       received[0].hash !== item.hash || received[0].ledger_index !== sent[0].ledger_index) {

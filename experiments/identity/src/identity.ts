@@ -21,7 +21,7 @@ function phrase(value: string, count: number) {
   return text
 }
 
-async function derive(backup: Backup, role: 'financial' | 'transport' | 'sign' | 'box' | 'cache') {
+async function derive(backup: Backup, role: 'financial' | 'transport' | 'sign' | 'box' | 'cache' | 'recovery') {
   const words = phrase(backup.mnemonic, 24)
   const pass = phrase(backup.passphrase, 12)
   if ((' ' + words + ' ').includes(' ' + pass + ' ')) throw new Error('Independent backup required')
@@ -56,8 +56,11 @@ export function cacheMaterial(backup: Backup) {
   return derive(backup, 'cache')
 }
 
-async function pair(backup: Backup, role: 'box' | 'sign') {
-  const bytes = await derive(backup, role)
+export function recoveryMaterial(backup: Backup) {
+  return derive(backup, 'recovery')
+}
+
+async function pair(bytes: Uint8Array, role: 'box' | 'sign') {
   try {
     const name = role === 'box' ? 'X25519' : 'Ed25519'
     const pub = (role === 'box' ? x25519 : ed25519).getPublicKey(bytes)
@@ -96,11 +99,21 @@ export function verifyCard(input: Card, expected: string): Card {
 
 export async function restoreIdentity(backup: Backup, expected?: string) {
   const account = (await transportWallet(backup)).classicAddress
-  const signing = await pair(backup, 'sign')
-  const box = await pair(backup, 'box')
+  const signing = await pair(await derive(backup, 'sign'), 'sign')
+  const box = await pair(await derive(backup, 'box'), 'box')
   const card = Object.freeze({ account, signing: signing.x, encryption: box.x })
   if (expected !== undefined) verifyCard(card, expected)
   return Object.freeze({ card, signer: signing.key, reader: box.key })
 }
 
 export type Identity = Awaited<ReturnType<typeof restoreIdentity>>
+
+export async function epochIdentity(account: string, secret: Uint8Array): Promise<Identity> {
+  if (secret.length !== 32 || !isValidClassicAddress(account)) throw new Error('Invalid epoch')
+  const key = (role: 'box' | 'sign') => new Uint8Array(hkdfSync('sha256', secret, '',
+    'XAVUO/testnet/v3/' + account + '/' + role, 32))
+  const signing = await pair(key('sign'), 'sign')
+  const box = await pair(key('box'), 'box')
+  const card = Object.freeze({ account, signing: signing.x, encryption: box.x })
+  return Object.freeze({ card, signer: signing.key, reader: box.key })
+}

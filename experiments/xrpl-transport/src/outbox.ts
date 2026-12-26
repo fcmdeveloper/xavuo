@@ -1,6 +1,7 @@
 import { DatabaseSync } from 'node:sqlite'
 import { decode, hashes, type Payment } from 'xrpl'
-import { makePayment, validatedPayment, validityLedgers } from './payment.ts'
+import { assemble } from './frames.ts'
+import { buildPayment, validatedPayment, validityLedgers } from './payment.ts'
 
 type Item = {
   id: string, hash: string, state: 'queued' | 'uncertain' | 'confirmed',
@@ -41,7 +42,11 @@ export class Outbox {
         !tx.Sequence || !tx.Fee || !memo || tx.LastLedgerSequence !== cursor + validityLedgers) {
       throw new Error('Invalid test payment')
     }
-    const expected = makePayment(tx.Account, tx.Destination, tx.Sequence, cursor, tx.Fee, Buffer.from(memo, 'hex'))
+    const data = Buffer.from(memo, 'hex')
+    if (data.length !== 64 && !['XV03', 'XR03'].includes(assemble([data]).subarray(0, 4).toString())) {
+      throw new Error('Unexpected memo')
+    }
+    const expected = buildPayment(tx.Account, tx.Destination, tx.Sequence, cursor, tx.Fee, data)
     if (Object.keys(tx).some(k => !Object.hasOwn(expected, k) && !['SigningPubKey', 'TxnSignature'].includes(k)) ||
         tx.Memos?.length !== 1 || Object.keys(tx.Memos[0].Memo).length !== 1) throw new Error('Unexpected fields')
     this.db.prepare(`INSERT INTO outbox(id,hash,blob,sender,recipient,seq,fee,memo,expiry,cursor)
@@ -72,7 +77,7 @@ export class Outbox {
 
   confirm(id: string, record: unknown, end: number) {
     const item = this.get(id)
-    const p = validatedPayment(record, item.hash)
+    const p = validatedPayment(record, item.hash, item.memo.length / 2)
     if (!p || p.from !== item.sender || p.to !== item.recipient || p.data !== item.memo ||
         p.sequence !== item.seq || p.fee !== item.fee || !Number.isSafeInteger(end) ||
         p.ledger > item.expiry || p.ledger > end) throw new Error('Mismatched payment')

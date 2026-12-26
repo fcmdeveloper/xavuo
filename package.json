@@ -18,7 +18,8 @@
     "trial": "node --experimental-strip-types experiments/xrpl-transport/src/trial.ts",
     "recover": "node --experimental-strip-types experiments/xrpl-transport/src/recover.ts",
     "e2ee": "node --experimental-strip-types experiments/identity/src/trial.ts",
-    "encrypted-costs": "node --experimental-strip-types experiments/identity/src/measure.ts"
+    "encrypted-costs": "node --experimental-strip-types experiments/identity/src/measure.ts",
+    "rotation": "node --experimental-strip-types experiments/identity/src/rotation-trial.ts"
   },
   "dependencies": {
     "@noble/curves": "2.5.0",

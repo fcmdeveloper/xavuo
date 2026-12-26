@@ -27,22 +27,48 @@ Cada [mensaje directo](experiments/identity/src/messages.ts) usa [JWE General](h
 
 La [caché](experiments/identity/src/vault.ts) guarda perfil, contactos e historial en un único registro JWE cifrado por archivo SQLite, con sal aleatoria de 16 bytes y [Argon2id](https://www.rfc-editor.org/rfc/rfc9106#section-4) de 64 MiB, tres pasadas y cuatro vías. El límite del registro es 1 MiB. Quedan visibles el esquema, la sal, el tamaño y los tiempos de escritura. Se rechazan duplicados por emisor e ID lógico y actualizaciones concurrentes obsoletas. La sesión se bloquea al cerrarla o a los cinco minutos. Los secretos de recuperación permanecen fuera de SQLite. JavaScript no garantiza borrar todas las copias en memoria.
 
-La protección nativa de claves en dispositivos, la rotación, la resistencia a restaurar una copia antigua de la caché y el descubrimiento de contactos desde cero siguen pendientes. Los experimentos de transporte anteriores son independientes y conservan su formato original.
+### Rotación y recuperación
+
+El [perfil de mensajería](experiments/identity/src/rotation.ts) mantiene la cuenta XRPL estable al cambiar las claves de firma y lectura. Cada generación usa 32 bytes aleatorios independientes. El contacto comprueba el número consecutivo, la firma de la clave anterior y la nueva huella obtenida por separado. La prueba simula la verificación externa. Un mensaje nuevo dirigido a claves retiradas se rechaza. La lectura histórica exige que el contenido figure en el índice autenticado.
+
+El índice XR03 contiene la tarjeta del contacto, las raíces de mensajería y las huellas de los eventos de cada generación. Es un JWE cifrado con AES-256-GCM bajo una clave independiente de recuperación derivada con ambos secretos y Argon2id. Quedan fuera las palabras y las claves de las cuentas XRPL. El ensayo admite un contacto, ocho generaciones y 32 eventos. Conservar estas raíces permite recuperar el historial y amplía el impacto de perder ambos secretos.
+
+Se puede volver a cifrar la copia del índice bajo otra passphrase conservando las claves de mensajería. Esto no cambia la derivación de la billetera ni revoca copias anteriores. Una generación mínima conocida permite rechazar índices antiguos. En una instalación sin estado queda pendiente resolver cuál es el último índice legítimo y detectar omisiones de nodos.
+
+### Protección nativa en simuladores
+
+Los adaptadores independientes de [iOS Keychain](experiments/native/ios/DeviceKey.swift) y [Android Keystore](experiments/native/android/DeviceKey.java) envuelven una clave sintética local de 32 bytes mediante AES-GCM. Los ensayos crean dispositivos virtuales temporales, verifican la reapertura en otro proceso, rechazan alteraciones del contexto y del contenido y comprueban el borrado de la clave. Necesitan macOS arm64 con Xcode y el runtime iOS 17.5 o un identificador compatible en IOS_RUNTIME. Para Android se usaron JDK 17 o posterior, SDK 36, Build Tools 36.0.0 y la imagen ARM64 Google Play de Android 37.0.
+
+```sh
+bash experiments/native/ios/check.sh
+bash experiments/native/android/check.sh
+```
+
+La caché Node y los adaptadores móviles son ensayos independientes. Falta conectar la aplicación móvil, probar teléfonos físicos bloqueados y verificar las capacidades de hardware. No se ha acreditado protección por Secure Enclave, StrongBox ni biometría.
 
 ### Medir sin conexión
 
 ```sh
 npm run encrypted-costs -- --network testnet
+npm run rotation -- --network testnet --local
 ```
 
-El comando cifra textos sintéticos y cuenta fragmentos. Con la versión experimental XV02 caben 246 bytes UTF-8 en un Memo. Con 1.000 usuarios, 30 mensajes diarios, 30 días, 10 drops de comisión y 1 drop transferido por pago, las proyecciones son las siguientes.
+XV03 conserva las dos envolturas JWE, algoritmos y firma. Transmite los campos variables en binario y reconstruye la cabecera fija y los datos autenticados desde las tarjetas verificadas. Mantiene la lectura de XV02. La sobrecarga de XV03 es de 256 bytes más 51 por fragmento. Caben 712 bytes UTF-8 por pago frente a los 246 anteriores. No se comprime el texto. Para 1.000 usuarios, 30 mensajes diarios, 30 días, 10 drops de comisión y 1 drop transferido por pago, la proyección excluye índices, reservas y eventos adicionales.
 
 | Bytes de texto | Pagos por mensaje | Comisiones mensuales en XRP | XRP transferidos al mes |
 | ---: | ---: | ---: | ---: |
-| 64 a 246 | 1 | 9 | 0,9 |
-| 256 | 2 | 18 | 1,8 |
-| 1.934 | 4 | 36 | 3,6 |
-| 5.000 | 8 | 72 | 7,2 |
+| 1 a 712 | 1 | 9 | 0,9 |
+| 713 | 2 | 18 | 1,8 |
+| 1.934 | 3 | 27 | 2,7 |
+| 5.000 | 6 | 54 | 5,4 |
+
+### Lote opcional de rotación con escritura en Testnet
+
+Requiere autorización nueva por ejecución. Dos cuentas efímeras del faucet y hasta tres pagos de 1 drop con comisión máxima de 100 drops por pago. La cola SQLite temporal contiene transacciones firmadas con Memos cifrados y metadatos públicos. Se reabre antes de cada intento. El primer mensaje usa las claves iniciales del destinatario, el siguiente usa las renovadas y el tercer pago transporta el índice cifrado en sentido inverso. La rotación se prepara localmente. Un proceso limpio recibe los dos secretos por una tubería privada y el rango de ledgers, deriva la dirección y recupera el contacto y los dos mensajes por `account_tx`. El programa descarta sus secretos al terminar. Si aparece un hash y la prueba falla, consultar el historial sin repetir el lote.
+
+```sh
+npm run rotation -- --network testnet --send-three
+```
 
 ### Prueba cifrada opcional con escritura en Testnet
 
