@@ -1,0 +1,92 @@
+import Foundation
+import CommonCrypto
+import Security
+import React
+import UIKit
+
+@objc(XavuoDevice)
+final class XavuoDevice: NSObject {
+  @objc static func requiresMainQueueSetup() -> Bool { false }
+  private let context = Data("XAVUO/testnet/mobile/v1".utf8)
+
+  @objc func preferences(_ value: String, resolver resolve: RCTPromiseResolveBlock, rejecter reject: RCTPromiseRejectBlock) {
+    let store = UserDefaults.standard
+    if value.count == 4 { store.set(value, forKey: "preferences") }
+    resolve(store.string(forKey: "preferences") ?? "0001")
+  }
+
+  private func file() throws -> URL {
+    let folder = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
+      appropriateFor: nil, create: true).appendingPathComponent("Xavuo", isDirectory: true)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    var target = folder
+    var attributes = URLResourceValues()
+    attributes.isExcludedFromBackup = true
+    try target.setResourceValues(attributes)
+    return folder.appendingPathComponent("profile")
+  }
+
+  private func bytes(_ size: Int) throws -> Data {
+    var out = [UInt8](repeating: 0, count: size)
+    guard SecRandomCopyBytes(kSecRandomDefault, size, &out) == errSecSuccess else { throw DeviceKey.Failure.invalid }
+    return Data(out)
+  }
+
+  @objc func random(_ resolve: RCTPromiseResolveBlock, rejecter reject: RCTPromiseRejectBlock) {
+    do { resolve(try bytes(48).base64EncodedString()) }
+    catch { reject("RANDOM", "Randomness unavailable", nil) }
+  }
+
+  @objc func load(_ resolve: RCTPromiseResolveBlock, rejecter reject: RCTPromiseRejectBlock) {
+    do {
+      let path = try file()
+      guard FileManager.default.fileExists(atPath: path.path) else { resolve(NSNull()); return }
+      resolve(try String(contentsOf: path, encoding: .utf8))
+    } catch { reject("READ", "Local storage unavailable", nil) }
+  }
+
+  @objc func save(_ blob: String, resolver resolve: RCTPromiseResolveBlock, rejecter reject: RCTPromiseRejectBlock) {
+    do {
+      guard blob.utf8.count <= 1048576 else { throw DeviceKey.Failure.invalid }
+      try Data(blob.utf8).write(to: file(), options: [.atomic, .completeFileProtection])
+      resolve(true)
+    } catch { reject("WRITE", "Local storage unavailable", nil) }
+  }
+
+  @objc func derive(_ pin: String, proof: String, resolver resolve: RCTPromiseResolveBlock, rejecter reject: RCTPromiseRejectBlock) {
+    do {
+      guard pin.utf8.count == 6 else { throw DeviceKey.Failure.invalid }
+      let challenge: String
+      var salt: Data
+      if proof.isEmpty {
+        guard !FileManager.default.fileExists(atPath: try file().path) else { throw DeviceKey.Failure.invalid }
+        let id = UUID()
+        let key = DeviceKey(profile: id)
+        try key.create()
+        salt = try bytes(32)
+        challenge = id.uuidString + "." + (try key.wrap(salt, context: context)).base64EncodedString()
+      } else {
+        let parts = proof.components(separatedBy: ".")
+        guard parts.count == 2, let id = UUID(uuidString: parts[0]), let box = Data(base64Encoded: parts[1])
+        else { throw DeviceKey.Failure.invalid }
+        salt = try DeviceKey(profile: id).unwrap(box, context: context)
+        challenge = proof
+      }
+      var key = [UInt8](repeating: 0, count: 32)
+      defer { salt.resetBytes(in: 0..<salt.count); key.withUnsafeMutableBytes { $0.initializeMemory(as: UInt8.self, repeating: 0) } }
+      let status = salt.withUnsafeBytes {
+        CCKeyDerivationPBKDF(CCPBKDFAlgorithm(kCCPBKDF2), pin, pin.utf8.count,
+          $0.bindMemory(to: UInt8.self).baseAddress, 32, CCPseudoRandomAlgorithm(kCCPRFHmacAlgSHA256), 600000, &key, 32)
+      }
+      guard status == kCCSuccess else { throw DeviceKey.Failure.invalid }
+      resolve(["proof": challenge, "key": Data(key).base64EncodedString()])
+    } catch { reject("KEY", "Device key unavailable", nil) }
+  }
+
+  @objc func tap(_ success: Bool) {
+    DispatchQueue.main.async {
+      if success { UINotificationFeedbackGenerator().notificationOccurred(.success) }
+      else { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
+    }
+  }
+}

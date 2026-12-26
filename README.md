@@ -6,6 +6,8 @@ Este repositorio contiene los laboratorios de transporte, identidad y cifrado de
 
 ## Desarrollo local
 
+El [cliente móvil de XAVUO](mobile/README.md) está en `mobile/`. Incluye el alta y recuperación de identidad, una caché cifrada local y consultas de solo lectura a XRPL Testnet. Los experimentos independientes de la raíz permiten evaluar el transporte y el cifrado por separado.
+
 Usa Node.js 22.23.4 y npm 10.9.9. Desde la raíz del repositorio ejecuta
 
 ```sh

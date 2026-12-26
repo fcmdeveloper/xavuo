@@ -1,0 +1,727 @@
+import React, { useState, useRef, useEffect } from 'react'
+import {
+  AppState,
+  BackHandler,
+  StatusBar,
+  KeyboardAvoidingView,
+  Platform,
+  ScrollView,
+  Switch,
+  View,
+  useColorScheme,
+  useWindowDimensions,
+} from 'react-native'
+import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context'
+import { Colors, Haptics, Reduced, Touch, Emblem, Rise, Icon, useReduced } from './src/motion'
+import { themes } from './src/brand'
+import { strings, languages, type Key } from './src/i18n'
+import { Button, T, Input, PinDots, Mark, center, row, spread, useNetwork } from './src/ui'
+import { generate, identify, type Profile, type Session, type Words } from './src/core'
+import { hasProfile, entropy, unlock, persist, tap, preferences } from './src/device'
+import { Editor, List, Tabs, type Tab } from './src/workspace'
+
+type Page =
+  | 'start'
+  | 'welcome'
+  | 'intro'
+  | 'seed'
+  | 'pass'
+  | 'verify'
+  | 'restore'
+  | 'preview'
+  | 'pin'
+  | 'locked'
+  | 'success'
+  | 'home'
+  | 'editor'
+  | 'profile'
+  | 'settings'
+  | 'network'
+  | 'fault'
+const initial = { mnemonic: '', passphrase: '' }
+const modes = ['dark', 'light', 'system'] as const
+
+export default function App() {
+  return (
+    <SafeAreaProvider>
+      <Client />
+    </SafeAreaProvider>
+  )
+}
+function Client() {
+  const [page, go] = useState<Page>('start'),
+    [language, lang] = useState(0),
+    [mode, theme] = useState(0)
+  const t = (key: Key) => strings[key][language]
+  const system = useColorScheme(),
+    small = useWindowDimensions().height < 760
+  const palette =
+    themes[mode === 2 ? (system === 'light' ? 'light' : 'dark') : mode === 1 ? 'light' : 'dark']
+  const c = { ...palette, muted: palette === themes.light ? '#53647B' : palette.muted }
+  const [motion, mute] = useState(false),
+    [haptic, vibrate] = useState(true),
+    osReduced = useReduced()
+  const reduced = motion || osReduced !== false
+  const [tab, select] = useState<Tab>('messages'),
+    [idx, edit] = useState(-1)
+  const [profile, setProfile] = useState<Profile>(),
+    [pending, preview] = useState<Profile>()
+  const [words, backup] = useState<Words>(initial),
+    [step, advance] = useState(0)
+  const [digits, input] = useState(''),
+    [first, confirm] = useState(''),
+    [error, fail] = useState<Key>(),
+    [busy, working] = useState(false)
+  const [created, createdNow] = useState(false)
+  const [returnPage, origin] = useState<Page>('welcome')
+  const [challenge, choose] = useState([0, 1, 0])
+  const epoch = useRef(0),
+    key = useRef<Session | undefined>(undefined),
+    attempts = useRef(0),
+    wait = useRef(0)
+  const net = useNetwork()
+  const [loaded, loadedPrefs] = useState(false)
+  useEffect(() => {
+    preferences()
+      .then((value) => {
+        if (/^[012][012][01][01]$/.test(value)) {
+          lang(Number(value[0]))
+          theme(Number(value[1]))
+          mute(value[2] === '1')
+          vibrate(value[3] === '1')
+        }
+      })
+      .catch(() => {})
+      .finally(() => loadedPrefs(true))
+  }, [])
+  useEffect(() => {
+    if (loaded)
+      preferences([language, mode, Number(motion), Number(haptic)].join('')).catch(() => fail('storage'))
+  }, [language, mode, motion, haptic, loaded])
+
+  function wipe() {
+    input('')
+    confirm('')
+    backup(initial)
+    preview(undefined)
+    fail(undefined)
+    advance(0)
+  }
+  function lock() {
+    const current = ++epoch.current
+    key.current?.key.fill(0)
+    key.current = undefined
+    setProfile(undefined)
+    wipe()
+    working(false)
+    go('start')
+    select('messages')
+    hasProfile()
+      .then((exists) => {
+        if (current === epoch.current) go(exists ? 'locked' : 'welcome')
+      })
+      .catch(() => {
+        if (current === epoch.current) go('fault')
+      })
+  }
+  useEffect(() => {
+    lock()
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'background') lock()
+    })
+    return () => {
+      sub.remove()
+      epoch.current++
+      key.current?.key.fill(0)
+    }
+  }, [])
+  useEffect(() => {
+    if (!profile && !words.mnemonic && !pending) return
+    const timer = setTimeout(lock, 300000)
+    return () => clearTimeout(timer)
+  }, [!!profile, !!words.mnemonic, !!pending])
+  useEffect(() => {
+    if (page !== 'success') return
+    const timer = setTimeout(() => go('home'), reduced ? 450 : 1550)
+    return () => clearTimeout(timer)
+  }, [page, reduced])
+  function back() {
+    if (busy) return
+    fail(undefined)
+    if (page === 'network' || page === 'settings') {
+      go(returnPage)
+      return
+    }
+    if (page === 'editor' || page === 'profile') {
+      go('home')
+      return
+    }
+    if (page === 'pass') {
+      go('seed')
+      return
+    }
+    if (page === 'verify') {
+      go('pass')
+      advance(0)
+      return
+    }
+    if (page === 'pin' && first) {
+      input('')
+      confirm('')
+      return
+    }
+    if (page === 'preview') {
+      go('restore')
+      return
+    }
+    wipe()
+    go('welcome')
+  }
+  useEffect(() => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (['welcome', 'locked', 'start', 'fault', 'home'].includes(page)) return false
+      if (page !== 'success') back()
+      return true
+    })
+    return () => sub.remove()
+  })
+  async function job(task: (active: () => boolean) => Promise<void>, message: Key = 'storage') {
+    if (busy) return
+    const before = epoch.current
+    const active = () => before === epoch.current
+    working(true)
+    fail(undefined)
+    try {
+      await task(active)
+    } catch {
+      if (active()) fail(message)
+    } finally {
+      if (active()) working(false)
+    }
+  }
+  function setup(restore = false) {
+    job(async (active) => {
+      const data = await identify(words)
+      if (!active()) return
+      preview(data)
+      backup(initial)
+      go(restore ? 'preview' : 'pin')
+    }, 'invalid')
+  }
+  function digit(n: string) {
+    if (busy || digits.length >= 6) return
+    if (Date.now() < wait.current) {
+      fail('wait')
+      return
+    }
+    fail(undefined)
+    const value = digits + n
+    input(value)
+    if (value.length !== 6) return
+    if (page === 'pin' && !first) {
+      confirm(value)
+      input('')
+      return
+    }
+    if (page === 'pin' && first !== value) {
+      input('')
+      confirm('')
+      fail('mismatch')
+      return
+    }
+    job(
+      async (active) => {
+        try {
+          const next = await unlock(value, page === 'pin' ? pending : undefined)
+          if (!active()) {
+            next.session.key.fill(0)
+            return
+          }
+          attempts.current = 0
+          wait.current = 0
+          key.current = next.session
+          setProfile(next.profile)
+          createdNow(page === 'pin')
+          wipe()
+          go('success')
+        } catch {
+          if (active()) {
+            input('')
+            confirm('')
+            if (page === 'locked' && ++attempts.current >= 3)
+              wait.current = Date.now() + Math.min(60000, 1000 * 2 ** (attempts.current - 3))
+          }
+          throw Error()
+        }
+      },
+      page === 'pin' ? 'storage' : 'error'
+    )
+  }
+  function settings(next: 'settings' | 'network') {
+    origin(page)
+    go(next)
+  }
+  const top = ['welcome', 'locked', 'home'].includes(page)
+  const title = (v: Key) => (
+    <T size={28} w={2}>
+      {t(v)}
+    </T>
+  )
+  const info = (v: Key) => <T color={c.muted}>{t(v)}</T>
+  const hint = (v: Key) => (
+    <View style={{ ...row, alignSelf: 'center' }}>
+      <Icon name="shield" color={c.muted} size={16} />
+      <T color={c.muted} size={13} style={{ flexShrink: 1 }}>
+        {t(v)}
+      </T>
+    </View>
+  )
+  const values = (p: Profile) => (
+    <>
+      <View style={{ gap: 12, padding: 18, backgroundColor: c.surface, borderRadius: 12 }}>
+        <T size={14} color={c.muted}>
+          {t('address')}
+        </T>
+        <T select w={1}>
+          {p.account}
+        </T>
+        <T size={14} color={c.muted}>
+          {t('fingerprint')}
+        </T>
+        <T select size={14} color={c.accent}>
+          {p.pin.match(/.{4}/g)?.join(' ')}
+        </T>
+      </View>
+    </>
+  )
+  const picker = (labels: string[], selected: number, set: (n: number) => void) => (
+    <View style={{ ...row, gap: 4, flexWrap: 'wrap' }}>
+      {labels.map((label, i) => (
+        <Touch
+          label={label}
+          key={label}
+          onPress={() => set(i)}
+          selected={i === selected}
+          style={{
+            borderRadius: 12,
+            paddingHorizontal: 12,
+            backgroundColor: selected === i ? c.accent : c.surface,
+          }}
+        >
+          <T size={14} w={1} color={selected === i ? c.onAccent : c.text}>
+            {label}
+          </T>
+        </Touch>
+      ))}
+    </View>
+  )
+  const password = page === 'locked' || page === 'pin'
+  function screen() {
+    switch (page) {
+      case 'fault':
+        return (
+          <>
+            {info('storage')}
+            <Button label={t('retry')} onPress={lock} />
+          </>
+        )
+      case 'start':
+        return null
+      case 'welcome':
+        return (
+          <>
+            <View style={center}>
+              <Emblem replay={t('replay')} small={small} />
+              <Rise delay={650}>
+                <T size={20} color={c.accent} style={{ marginTop: 8, letterSpacing: -0.4 }}>
+                  {t('welcome')}
+                </T>
+              </Rise>
+            </View>
+            <Rise delay={580} style={{ gap: 12 }}>
+              <Button label={t('create')} icon="go" onPress={() => go('intro')} />
+              <Button label={t('restore')} icon="recover" alt onPress={() => go('restore')} />
+            </Rise>
+            <Rise delay={720} style={{ paddingVertical: 8 }}>
+              {hint('lab')}
+            </Rise>
+          </>
+        )
+      case 'intro':
+        return (
+          <>
+            <Icon name="shield" color={c.accent} size={52} />
+            {title('intro')}
+            <T>{t('backup')}</T>
+            {info('local')}
+            <Button
+              label={t('reveal')}
+              disabled={busy}
+              icon="go"
+              onPress={() =>
+                job(async (active) => {
+                  const w = generate(await entropy()),
+                    bits = await entropy()
+                  if (active()) {
+                    backup(w)
+                    choose([bits[0] % 12, 12 + (bits[1] % 12), bits[2] % 12])
+                    go('seed')
+                  }
+                })
+              }
+            />
+          </>
+        )
+      case 'seed':
+      case 'pass':
+        return (
+          <>
+            <T color={c.accent} w={2}>
+              {page === 'seed' ? '01 / 03' : '02 / 03'}
+            </T>
+            {title(page)}
+            {info('offline')}
+            <View
+              style={{
+                flexDirection: 'row',
+                flexWrap: 'wrap',
+                backgroundColor: c.surface,
+                padding: 8,
+                borderRadius: 12,
+              }}
+            >
+              {(page === 'seed' ? words.mnemonic : words.passphrase).split(' ').map((word, i) => (
+                <View
+                  key={i}
+                  style={{ ...row, gap: 5, width: '33.33%', paddingVertical: 9, paddingLeft: 4 }}
+                >
+                  <T size={12} color={c.muted}>
+                    {i + 1}
+                  </T>
+                  <T size={14} w={1} style={{ flexShrink: 1 }}>
+                    {word}
+                  </T>
+                </View>
+              ))}
+            </View>
+            <Button
+              label={t('written')}
+              onPress={() => go(page === 'seed' ? 'pass' : 'verify')}
+              icon="go"
+            />
+          </>
+        )
+      case 'verify': {
+        const target = step === 2 ? 'pass' : 'seed'
+        const list = (step === 2 ? words.passphrase : words.mnemonic).split(' ')
+        const correct = list[challenge[step]]
+        const choices = Array.from(new Set([correct, ...list]))
+          .slice(0, 4)
+          .sort()
+        return (
+          <>
+            <T color={c.accent} w={2}>
+              03 / 03
+            </T>
+            {title('verify')}
+            {info(target)}
+            <T size={20} w={1}>
+              {t('which')} {challenge[step] + 1}
+            </T>
+            <Rise key={step} style={{ gap: 12 }}>
+              {choices.map((w) => (
+                <Button
+                  key={w}
+                  alt
+                  label={w}
+                  disabled={busy}
+                  onPress={() => {
+                    if (w !== correct) {
+                      fail('retry')
+                      return
+                    }
+                    fail(undefined)
+                    if (step < 2) advance(step + 1)
+                    else setup()
+                  }}
+                />
+              ))}
+            </Rise>
+          </>
+        )
+      }
+      case 'restore':
+        return (
+          <>
+            {title('restore')}
+            {info('local')}
+            {(['mnemonic', 'passphrase'] as const).map((k, i) => (
+              <Input
+                key={k}
+                accessibilityLabel={t(i ? 'pass' : 'seed')}
+                value={words[k]}
+                onChangeText={(value) => backup({ ...words, [k]: value })}
+                placeholder={t(i ? 'pass' : 'seed')}
+                maxLength={512}
+                multiline
+              />
+            ))}
+            <Button
+              label={t('next')}
+              icon="go"
+              disabled={busy || !words.mnemonic || !words.passphrase}
+              onPress={() => setup(true)}
+            />
+          </>
+        )
+      case 'preview':
+        return (
+          <>
+            {title('profile')}
+            {info('identityHint')}
+            {pending && values(pending)}
+            <Button label={t('next')} icon="go" onPress={() => go('pin')} />
+          </>
+        )
+      case 'locked':
+      case 'pin':
+        return (
+          <View style={center}>
+            <Emblem small success replay={t('replay')} />
+            <T size={24} w={2} style={{ textAlign: 'center' }}>
+              {t(page === 'locked' ? 'unlock' : first ? 'repeat' : 'pin')}
+            </T>
+            <T size={14} color={c.muted} style={{ marginTop: 8 }}>
+              {t('pinHint')}
+            </T>
+            <PinDots n={digits.length} error={!!error} />
+            <T size={14} color={c.accent} style={{ textAlign: 'center' }}>
+              {busy ? t('wait') : error ? t(error) : ' '}
+            </T>
+            <View style={{ width: '100%', maxWidth: 320, gap: 8, marginTop: 12 }}>
+              {['123', '456', '789', ' 0<'].map((line) => (
+                <View key={line} style={spread}>
+                  {line.split('').map((n) =>
+                    n === ' ' ? (
+                      <View key={n} style={{ width: 76 }} />
+                    ) : (
+                      <Touch
+                        key={n}
+                        label={n === '<' ? t('erase') : n}
+                        disabled={busy}
+                        onPress={() => (n === '<' ? input(digits.slice(0, -1)) : digit(n))}
+                        style={{
+                          width: 76,
+                          height: 58,
+                          borderRadius: 22,
+                          backgroundColor: n === '<' ? 'transparent' : c.surface,
+                        }}
+                      >
+                        {n === '<' ? (
+                          <Icon name="back" />
+                        ) : (
+                          <T size={24} w={1}>
+                            {n}
+                          </T>
+                        )}
+                      </Touch>
+                    )
+                  )}
+                </View>
+              ))}
+            </View>
+          </View>
+        )
+      case 'success':
+        return (
+          <View style={center}>
+            <Emblem replay={t('replay')} success />
+            <Rise delay={460}>{title(created ? 'ready' : 'open')}</Rise>
+          </View>
+        )
+      case 'network':
+        return (
+          <>
+            {title('network')}
+            <View style={{ backgroundColor: c.surface, borderRadius: 12, padding: 20, gap: 12 }}>
+              <T color={c.accent} w={2}>
+                XRPL Testnet
+              </T>
+              {info(net.seq > 0 ? 'verified' : net.seq === 0 ? 'checking' : 'disconnected')}
+              {net.seq > 0 && (
+                <>
+                  <T size={32} w={2}>
+                    #{net.seq}
+                  </T>
+                  <T size={14}>{net.host}</T>
+                </>
+              )}
+            </View>
+            {info('readonly')}
+            <Button label={t('refresh')} onPress={net.refresh} disabled={net.seq === 0} icon="recover" />
+          </>
+        )
+      case 'settings':
+        return (
+          <>
+            {title('settings')}
+            {info('language')}
+            {picker(languages, language, lang)}
+            {info('theme')}
+            {picker(modes.map(t), mode, theme)}
+            <View style={spread}>
+              <T style={{ flexShrink: 1 }}>{t('haptics')}</T>
+              <Switch value={haptic} onValueChange={vibrate} trackColor={{ true: c.accent }} />
+            </View>
+            <View style={spread}>
+              <T style={{ flexShrink: 1 }}>{t('motion')}</T>
+              <Switch
+                value={reduced}
+                disabled={osReduced}
+                onValueChange={mute}
+                trackColor={{ true: c.accent }}
+              />
+            </View>
+            {info('readonly')}
+            {!!profile && <Button alt label={t('lock')} onPress={lock} icon="lock" />}
+          </>
+        )
+      case 'profile':
+        return (
+          <>
+            {title('profile')}
+            {profile && values(profile)}
+            {info('local')}
+            <Button label={t('lock')} icon="lock" onPress={lock} />
+          </>
+        )
+      case 'home':
+        return (
+          profile && (
+            <List
+              tab={tab}
+              profile={profile}
+              t={t}
+              edit={(i) => {
+                edit(i)
+                go('editor')
+              }}
+            />
+          )
+        )
+      case 'editor':
+        return (
+          profile && (
+            <Editor
+              tab={tab}
+              profile={profile}
+              t={t}
+              index={idx}
+              disabled={busy}
+              commit={(items) => {
+                const session = key.current
+                if (!session) return
+                job(async (active) => {
+                  const next = { ...profile, [tab]: items }
+                  await persist(next, session)
+                  if (active()) {
+                    setProfile(next)
+                    go('home')
+                    if (haptic) tap(true)
+                  }
+                })
+              }}
+            />
+          )
+        )
+    }
+  }
+  return (
+    <Colors.Provider value={c}>
+      <Reduced.Provider value={reduced}>
+        <Haptics.Provider value={haptic}>
+          <SafeAreaView style={{ flex: 1, backgroundColor: c.background }}>
+            <StatusBar
+              barStyle={c.background === themes.dark.background ? 'light-content' : 'dark-content'}
+            />
+            <KeyboardAvoidingView
+              behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+              style={{ flex: 1, alignSelf: 'center', width: '100%', maxWidth: 580 }}
+            >
+              {page !== 'start' && page !== 'success' && (
+                <View style={{ ...spread, paddingHorizontal: 18, paddingVertical: 6 }}>
+                  {top ? (
+                    <Touch label={'XRPL Testnet · ' + t('network')} onPress={() => settings('network')}>
+                      <View
+                        style={{
+                          ...row,
+                          gap: 7,
+                          paddingHorizontal: 12,
+                          paddingVertical: 8,
+                          borderRadius: 30,
+                          backgroundColor: c.surface,
+                        }}
+                      >
+                        <Icon name="network" color={net.seq > 0 ? c.accent : c.muted} size={16} />
+                        <T w={2} color={net.seq > 0 ? c.accent : c.muted} size={12}>
+                          XRPL Testnet
+                        </T>
+                      </View>
+                    </Touch>
+                  ) : (
+                    <Touch label={t('back')} onPress={back} disabled={busy}>
+                      <Icon name="back" />
+                    </Touch>
+                  )}
+                  {top ? (
+                    <View style={row}>
+                      {page === 'home' && (
+                        <Touch label={t('profile')} onPress={() => go('profile')}>
+                          <Icon name="contacts" />
+                        </Touch>
+                      )}
+                      <Touch label={t('settings')} onPress={() => settings('settings')}>
+                        <Icon name="settings" />
+                      </Touch>
+                    </View>
+                  ) : (
+                    <View style={{ ...row, gap: 2 }}>
+                      <Mark width={36} />
+                      <T size={20} color={c.accent} w={2}>
+                        xavuo.
+                      </T>
+                    </View>
+                  )}
+                </View>
+              )}
+              <ScrollView
+                key={page + tab}
+                contentContainerStyle={{ flexGrow: 1 }}
+                keyboardShouldPersistTaps="handled"
+              >
+                <Rise
+                  style={{
+                    flexGrow: 1,
+                    gap: 18,
+                    paddingHorizontal: 24,
+                    paddingBottom: 20,
+                    paddingTop: top ? 4 : 20,
+                  }}
+                >
+                  {loaded && osReduced !== undefined && screen()}
+                  {!password && error && (
+                    <T color={c.accent} style={{ textAlign: 'center' }}>
+                      {t(error)}
+                    </T>
+                  )}
+                  {!password && busy && <T style={{ textAlign: 'center' }}>{t('wait')}</T>}
+                </Rise>
+              </ScrollView>
+              {page === 'home' && <Tabs tab={tab} set={select} t={t} />}
+            </KeyboardAvoidingView>
+          </SafeAreaView>
+        </Haptics.Provider>
+      </Reduced.Provider>
+    </Colors.Provider>
+  )
+}

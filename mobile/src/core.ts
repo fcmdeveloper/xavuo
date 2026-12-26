@@ -1,0 +1,120 @@
+import { entropyToMnemonic, mnemonicToSeed, validateMnemonic } from '@scure/bip39'
+import { wordlist } from '@scure/bip39/wordlists/english.js'
+import { base64, base64urlnopad, hex, utf8 } from '@scure/base'
+import { ed25519, x25519 } from '@noble/curves/ed25519.js'
+import { sha256 } from '@noble/hashes/sha2.js'
+import { hkdf } from '@noble/hashes/hkdf.js'
+import { gcm } from '@noble/ciphers/aes.js'
+import { generateSeed, deriveKeypair, deriveAddress } from 'ripple-keypairs'
+
+export type Words = { mnemonic: string; passphrase: string }
+export type Item = { title: string; body: string }
+export type Profile = {
+  account: string
+  pin: string
+  messages: Item[]
+  groups: Item[]
+  notes: Item[]
+  contacts: Item[]
+}
+export function generate(entropy: Uint8Array): Words {
+  if (entropy.length !== 48) throw Error()
+  try {
+    return {
+      mnemonic: entropyToMnemonic(entropy.slice(0, 32), wordlist),
+      passphrase: entropyToMnemonic(entropy.slice(32), wordlist),
+    }
+  } finally {
+    entropy.fill(0)
+  }
+}
+
+function clean(value: string, count: number) {
+  const text = value.trim().toLowerCase().replace(/\s+/g, ' ')
+  if (text.split(' ').length !== count || !validateMnemonic(text, wordlist)) throw Error('Invalid words')
+  return text
+}
+
+// Match the v2 Testnet lab exactly. Persist only public identifiers, never the backup or signer.
+export async function identify(words: Words): Promise<Profile> {
+  const mnemonic = clean(words.mnemonic, 24)
+  const passphrase = clean(words.passphrase, 12)
+  if ((' ' + mnemonic + ' ').includes(' ' + passphrase + ' '))
+    throw Error('Independent secrets required')
+  const seed = await mnemonicToSeed(mnemonic, passphrase)
+  const derive = (role: string, size = 32) =>
+    hkdf(sha256, seed, undefined, utf8.decode('XAVUO/testnet/v2/' + role), size)
+  const transport = derive('transport', 16),
+    sign = derive('sign'),
+    box = derive('box')
+  try {
+    const family = generateSeed({ entropy: transport, algorithm: 'ed25519' })
+    const account = deriveAddress(deriveKeypair(family).publicKey)
+    const data = [
+      'XAVUO/testnet/v2',
+      account,
+      base64urlnopad.encode(ed25519.getPublicKey(sign)),
+      base64urlnopad.encode(x25519.getPublicKey(box)),
+    ]
+    const pin = hex.encode(sha256(utf8.decode(JSON.stringify(data))))
+    return { account, pin, messages: [], groups: [], notes: [], contacts: [] }
+  } finally {
+    for (const secret of [seed, transport, sign, box]) secret.fill(0)
+  }
+}
+
+export type Session = { proof: string; key: Uint8Array }
+export function encodeProfile(profile: Profile, session: Session, random: Uint8Array) {
+  if (random.length !== 48) throw Error()
+  const nonce = random.slice(0, 12)
+  const clear = utf8.decode(JSON.stringify(profile))
+  try {
+    const encrypted = gcm(
+      session.key,
+      nonce,
+      utf8.decode('XAVUO/testnet/mobile/v1/' + session.proof)
+    ).encrypt(clear)
+    return JSON.stringify([1, session.proof, base64.encode(nonce), base64.encode(encrypted)])
+  } finally {
+    clear.fill(0)
+  }
+}
+export function decodeProfile(blob: string, session: Session): Profile {
+  const [version, proof, nonce, ciphertext] = JSON.parse(blob)
+  if (version !== 1 || proof !== session.proof) throw Error()
+  const clear = gcm(
+    session.key,
+    base64.decode(nonce),
+    utf8.decode('XAVUO/testnet/mobile/v1/' + proof)
+  ).decrypt(base64.decode(ciphertext))
+  try {
+    return JSON.parse(utf8.encode(clear))
+  } finally {
+    clear.fill(0)
+  }
+}
+
+export const nodes = ['wss://s.altnet.rippletest.net:51233', 'wss://testnet.xrpl-labs.com'] as const
+export function ledger(raw: string): number {
+  if (raw.length > 65536) throw Error()
+  const result = JSON.parse(raw)
+  const info = result.result?.info
+  const last = info?.validated_ledger
+  if (
+    result.id !== 1 ||
+    result.status !== 'success' ||
+    info?.network_id !== 1 ||
+    !Number.isSafeInteger(last?.seq) ||
+    last.seq < 1 ||
+    !Number.isFinite(last.age) ||
+    last.age < 0 ||
+    last.age > 45 ||
+    typeof info.complete_ledgers !== 'string' ||
+    !info.complete_ledgers.split(',').some((r: string) => {
+      const [lo, hi = lo] = r.split('-').map(Number)
+      return /^\d+(-\d+)?$/.test(r) && lo > 0 && lo <= last.seq && last.seq <= hi
+    })
+  )
+    throw Error('Unverified Testnet')
+  return last.seq
+}
