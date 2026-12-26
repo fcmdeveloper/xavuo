@@ -43,11 +43,10 @@ class XavuoDevice(private val app: ReactApplicationContext) : ReactContextBaseJa
       override fun onHostPause() {
         auth?.cancel()
         scanner?.dismiss()
-        TestnetAlerts.visible = false
-        runCatching { TestnetAlerts.schedule(app, 60000) }
+        runCatching { TestnetAlerts.pause(app) }
       }
       override fun onHostDestroy() { scanner?.dismiss() }
-      override fun onHostResume() { TestnetAlerts.visible = true }
+      override fun onHostResume() { TestnetAlerts.resume() }
     })
   }
 

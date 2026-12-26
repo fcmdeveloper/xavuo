@@ -25,6 +25,21 @@ internal object TestnetAlerts {
   private const val quiet = "testnet.count"
   private val handler = Handler(Looper.getMainLooper())
   var visible = false
+  private var transition: ActivityProbe? = null
+  fun resume() {
+    visible = true
+    transition?.stop()
+    transition = null
+  }
+  fun pause(app: Context) {
+    visible = false
+    transition?.stop()
+    if (store(app).contains("account")) {
+      transition = ActivityProbe(app,true) {}
+      transition?.start()
+      schedule(app,60000)
+    }
+  }
   private var demo: Runnable? = null
   fun store(app: Context) = app.getSharedPreferences("public-watch", Context.MODE_PRIVATE)
 
@@ -89,34 +104,59 @@ internal object TestnetAlerts {
 
 // Only a public address and a ledger watermark. No profile access or transaction submission.
 class WatchJob : JobService() {
+  private var probe: ActivityProbe? = null
+  override fun onStopJob(params: JobParameters): Boolean {
+    probe?.stop()
+    probe = null
+    return true
+  }
+  override fun onStartJob(params: JobParameters): Boolean {
+    probe = ActivityProbe(this,false) {
+      jobFinished(params,false)
+      runCatching { TestnetAlerts.schedule(this,15*60*1000L) }
+    }
+    return probe?.start() == true
+  }
+}
+
+// Read one bounded history window. During handoff a validated account event
+// can trigger another read before the OS freezes the background process.
+private class ActivityProbe(val app: Context, val follow: Boolean, val done: () -> Unit) {
+  companion object {
+    private val client = OkHttpClient.Builder().followRedirects(false).build()
+  }
   private val main = Handler(Looper.getMainLooper())
-  private var current: JobParameters? = null
-  private var socket: WebSocket? = null
-  private val client = OkHttpClient.Builder().followRedirects(false).build()
+  @Volatile private var socket: WebSocket? = null
   private val timeout = Runnable { finish() }
-  private fun stop() {
-    current = null
+  private var deadline = 0L
+  fun stop() {
     socket?.cancel()
     socket = null
     main.removeCallbacks(timeout)
   }
   private fun finish() {
-    val params = current ?: return
+    if(socket == null)return
     stop()
-    jobFinished(params,false)
-    runCatching { TestnetAlerts.schedule(this,15*60*1000L) }
+    done()
   }
-  override fun onStopJob(params: JobParameters): Boolean { stop(); return true }
-  override fun onStartJob(params: JobParameters): Boolean {
-    val prefs = TestnetAlerts.store(this)
+  fun start(): Boolean {
+    val prefs = TestnetAlerts.store(app)
     val address = prefs.getString("account",null) ?: return false
     val high = prefs.getLong("high",0)
     if (high <= 0 || TestnetAlerts.visible) return false
-    current = params
-    main.postDelayed(timeout,16000)
+    val duration = if(follow) 20000L else 16000L
+    deadline = android.os.SystemClock.elapsedRealtime() + duration
+    main.postDelayed(timeout,duration)
     socket = client.newWebSocket(Request.Builder().url("wss://s.altnet.rippletest.net:51233").build(),
       object: WebSocketListener() {
         private var upper = 0L
+        private var reads = 0
+        private fun history(ws: WebSocket) {
+          if(upper<=high || ++reads>3)return
+          ws.send(JSONObject().put("command","account_tx").put("id",2).put("api_version",2)
+            .put("account",address).put("ledger_index_min",high+1).put("ledger_index_max",upper)
+            .put("binary",false).put("forward",false).put("limit",50).toString())
+        }
         override fun onOpen(ws: WebSocket,response: Response) {
           ws.send(JSONObject().put("id",1).put("api_version",2).put("command","server_info").toString())
         }
@@ -125,8 +165,16 @@ class WatchJob : JobService() {
         }
         override fun onMessage(ws: WebSocket,text: String) {
           try {
-            require(text.length <= 1000000)
+            require(text.length <= 1000000 && android.os.SystemClock.elapsedRealtime() <= deadline && socket === ws)
             val data = JSONObject(text)
+            if (follow && upper>0 && data.optString("type")=="transaction") {
+              val index = data.optLong("ledger_index")
+              if(data.optBoolean("validated") && index>upper) {
+                upper=index
+                history(ws)
+              }
+              return
+            }
             require(data.getString("status")=="success")
             val result = data.getJSONObject("result")
             if (upper==0L) {
@@ -134,12 +182,15 @@ class WatchJob : JobService() {
               val ledger = info.getJSONObject("validated_ledger")
               require(data.getInt("id")==1 && info.getInt("network_id")==1 && ledger.getInt("age") in 0..45)
               upper=ledger.getLong("seq")
-              if (upper>high) {
-                ws.send(JSONObject().put("command","account_tx").put("id",2).put("api_version",2)
-                  .put("account",address).put("ledger_index_min",high+1).put("ledger_index_max",upper)
-                  .put("binary",false).put("forward",false).put("limit",50).toString())
+              if(follow) {
+                ws.send(JSONObject().put("command","subscribe").put("id",3).put("api_version",2)
+                  .put("accounts",org.json.JSONArray().put(address)).toString())
                 return
               }
+              if(upper>high) { history(ws);return }
+            } else if(data.getInt("id")==3 && follow) {
+              history(ws)
+              return
             } else {
               require(data.getInt("id")==2 && result.getString("account")==address && result.getBoolean("validated"))
               val rows=result.getJSONArray("transactions")
@@ -161,12 +212,13 @@ class WatchJob : JobService() {
                 seen.add(hash)
                 newest=maxOf(newest,index)
               }
+              if(follow && newest<=prefs.getLong("notified",0))return
               main.post {
                 if (socket !== ws) return@post
                 if (!TestnetAlerts.visible && prefs.getString("account",null)==address &&
                     prefs.getLong("high",0)==high && newest>prefs.getLong("notified",0)) {
                   runCatching {
-                    TestnetAlerts.show(this@WatchJob,prefs.getInt("count",0)+seen.size,
+                    TestnetAlerts.show(app,prefs.getInt("count",0)+seen.size,
                       prefs.getString("label",null) ?: "XAVUO",prefs.getBoolean("sound",false))
                     prefs.edit().putLong("notified",newest).apply()
                   }

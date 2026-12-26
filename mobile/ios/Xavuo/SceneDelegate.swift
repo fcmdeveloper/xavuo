@@ -14,7 +14,13 @@ class SceneDelegate: RCTDefaultReactNativeFactoryDelegate, UIWindowSceneDelegate
     window.addSubview(shield)
   }
 
-  func sceneDidBecomeActive(_ scene: UIScene) { shield.removeFromSuperview() }
+  func sceneDidEnterBackground(_ scene: UIScene) {
+    TestnetAlerts.shared.finishSync()
+  }
+  func sceneDidBecomeActive(_ scene: UIScene) {
+    TestnetAlerts.shared.stopSync()
+    shield.removeFromSuperview()
+  }
 
   var window: UIWindow?
   var reactNativeFactory: RCTReactNativeFactory?
