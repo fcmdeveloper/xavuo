@@ -1,3 +1,4 @@
+import { Avatar } from './avatar'
 import { DialogContext, toneColor } from './dialog'
 import { ActivityInput } from './ui'
 import React, { useContext, useEffect, useRef, useState } from 'react'
@@ -53,6 +54,7 @@ export function BookList({
   versions,
   backup,
   exportVault,
+  customize,
   busy,
 }: {
   t: Tr
@@ -64,6 +66,7 @@ export function BookList({
   versions: (book: Notebook) => void
   backup?: () => void
   exportVault: () => void
+  customize: () => void
   busy: boolean
 }) {
   const c = useContext(Colors)
@@ -77,6 +80,11 @@ export function BookList({
   return (
     <>
       <View style={spread}>
+        {v.icon !== undefined && (
+          <Touch label={t('vaultStyle')} onPress={customize} disabled={busy}>
+            <Avatar index={v.icon} size={44} />
+          </Touch>
+        )}
         <View style={{ flex: 1, gap: 5 }}>
           <T w={2} size={28}>
             {v.name}
@@ -96,6 +104,7 @@ export function BookList({
               t('vaultTools'),
               undefined,
               [
+                { text: t('vaultStyle'), icon: 'star', onPress: customize },
                 { text: t('vaultExport'), icon: 'lock', onPress: exportVault },
                 ...(backup ? [{ text: t('vaultRecover'), icon: 'recover' as const, onPress: backup }] : []),
                 { text: t('cancel'), style: 'cancel' },

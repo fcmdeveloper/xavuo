@@ -230,7 +230,7 @@ export function ProfileEditor({
     const a = Animated.spring(appear, { toValue: 1, damping: 10, stiffness: 155, useNativeDriver: true })
     a.start()
     return () => a.stop()
-  }, [appear, avatar, reduced])
+  }, [appear, avatar, nft, reduced])
   if (choosing)
     return (
       <Rise style={{ gap: 14 }}>
@@ -301,7 +301,7 @@ export function ProfileEditor({
           }}
           busy={busy}
         />
-        <NFTChoice account={p.account} value={nft} t={t} onPick={selectNFT} busy={busy} />
+        <NFTChoice watched={p.nftWatch ?? []} account={p.account} value={nft} t={t} onPick={selectNFT} busy={busy} />
       </View>
       <View style={{ backgroundColor: c.surface, borderRadius: 16, paddingHorizontal: 14, paddingVertical: 8 }}>
         <View style={row}>

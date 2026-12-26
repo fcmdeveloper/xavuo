@@ -592,7 +592,9 @@ export function Chat({
       (event.kind === 'profile'
         ? event.value.name +
           ' · ' +
-          (event.value.nft ? 'NFT · ' + event.value.nft.slice(-8) : t(avatarNames[event.value.avatar % 10])) +
+          (event.value.nft
+            ? (event.value.nft.startsWith('w') ? t('externalNFT') : 'NFT') + ' · ' + event.value.nft.slice(-8)
+            : t(avatarNames[event.value.avatar % 10])) +
           '\n' +
           event.value.bio +
           '\n\n'

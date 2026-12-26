@@ -4,11 +4,19 @@ import { sha256 } from '@noble/hashes/sha2.js'
 import { hkdf } from '@noble/hashes/hkdf.js'
 import { pbkdf2Async } from '@noble/hashes/pbkdf2.js'
 import { concatBytes } from '@noble/hashes/utils.js'
+import { validIcon } from './avatars.ts'
 import type { Profile } from './core.ts'
 import type { Entropy } from './envelope.ts'
 
 export type Snapshot = { box: string; hash?: string; ledger?: number }
-export type Vault = { id: string; name: string; protected: boolean; wrapped: string; records: Snapshot[] }
+export type Vault = {
+  id: string
+  name: string
+  protected: boolean
+  wrapped: string
+  records: Snapshot[]
+  icon?: number
+}
 export type Content = {
   title: string
   body: string
@@ -310,6 +318,11 @@ export async function append(
     data.fill(0)
   }
 }
+// Appearance belongs to the encrypted profile. It never changes key wrapping or note versions.
+export function styleVault(v: Vault, icon: number): Vault {
+  check(validIcon(icon))
+  return { ...v, icon }
+}
 export function putVault(p: Profile, v: Vault): Profile {
   const vaults = p.vaults ?? []
   return {
@@ -335,9 +348,19 @@ const prefix = bytes('XV05')
 export function packedSize(v: Vault, records: Snapshot[]) {
   return 32 + bytes(JSON.stringify([v.id, v.name, v.protected, v.wrapped, records.map((r) => r.box)])).length
 }
-export async function pack(p: Profile, v: Vault, records: Snapshot[], entropy: Entropy) {
+export async function pack(
+  p: Profile,
+  v: Vault,
+  records: Snapshot[],
+  entropy: Entropy,
+  destination: 'memo' | 'backup' = 'memo'
+) {
+  // Only device exports carry the optional suffix. XV05 ledger frames retain their full note budget.
+  const style = destination === 'backup' && v.icon !== undefined ? [v.icon] : []
   const key = root(p, 'archive')
-  const data = bytes(JSON.stringify([v.id, v.name, v.protected, v.wrapped, records.map((r) => r.box)]))
+  const data = bytes(
+    JSON.stringify([v.id, v.name, v.protected, v.wrapped, records.map((r) => r.box), ...style])
+  )
   try {
     return concatBytes(prefix, await encrypt(key, data, context(p, 'XV05'), entropy))
   } finally {
@@ -351,7 +374,7 @@ export function unpack(p: Profile, frame: Uint8Array): Vault {
   try {
     const plain = decrypt(key, frame.subarray(4), context(p, 'XV05'))
     try {
-      const [id, name, locked, wrapped, boxes] = JSON.parse(utf8.encode(plain))
+      const [id, name, locked, wrapped, boxes, icon] = JSON.parse(utf8.encode(plain))
       check(
         typeof id === 'string' &&
           idPattern.test(id) &&
@@ -365,7 +388,8 @@ export function unpack(p: Profile, frame: Uint8Array): Vault {
         if (typeof box !== 'string' || base64.decode(box).length < 28) throw Error('Record')
         return { box }
       })
-      return { id, name, protected: locked, wrapped, records }
+      const vault = { id, name, protected: locked, wrapped, records }
+      return icon === undefined ? vault : styleVault(vault, icon)
     } finally {
       plain.fill(0)
     }
@@ -384,7 +408,7 @@ export function integrate(p: Profile, v: Vault): Profile {
     if (previous) check(previous.box === item.box)
     if (!previous || (!previous.hash && item.hash)) records.set(id, item)
   }
-  return putVault(p, { ...v, records: [...records.values()] })
+  return putVault(p, { ...(existing ?? v), records: [...records.values()] })
 }
 export function exportText(data: Uint8Array) {
   return 'xavuo-tn-v5.' + base64.encode(data)

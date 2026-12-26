@@ -5,6 +5,7 @@ import type { Profile } from './core'
 import { Touch, Colors, Icon } from './motion'
 import { Button, T, row } from './ui'
 import { DialogContext, toneColor } from './dialog'
+import { publicAvatarId } from './nfts'
 import { Artwork, NFTChoice } from './NFTChoice'
 import { network, type Active, type Save, publishIdentity } from './transport'
 import { realm, privateMode, walletId, requireWallet } from './realms'
@@ -194,7 +195,7 @@ function Selection({
   const pinned = current.locator !== cleared
   const fields =
     name !== (current.fields?.name ?? '') || bio !== (current.fields?.bio ?? '') ? { name, bio } : undefined
-  const next = remove ? cleared : pin?.slice(1)
+  const next = remove ? cleared : publicAvatarId(pin)
   const locator = next !== current.locator ? next : undefined
   const waiting = !!(p.trustJob || p.vaultJob || p.pending || p.groupQueue?.length)
   function field(

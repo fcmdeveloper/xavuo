@@ -1,4 +1,4 @@
-import { collection, requireCollection, CollectionError } from './nfts'
+import { collection, requireCollection, CollectionError, parseNFT } from './nfts'
 import { quickSendHint, useDeliveryCost } from './useDeliveryCost'
 import { checkFunds } from './cost'
 import { ChannelOrder } from './ChannelOrder'
@@ -644,7 +644,8 @@ export function Community({
               ? [
                   t('shareChanges'),
                   e.space.channels.map((ch) => '# ' + ch.name).join(' · '),
-                  e.space.nft?.slice(1),
+                  e.space.nft?.startsWith('w') ? t('externalNFT') : undefined,
+                  parseNFT(e.space.nft)?.id,
                 ]
                   .filter(Boolean)
                   .join('\n')
@@ -986,6 +987,7 @@ export function Community({
               )}
               {owner && (
                 <NFTChoice
+                  watched={p.nftWatch ?? []}
                   t={t}
                   busy={busy}
                   value={s.nft}

@@ -24,6 +24,8 @@ import {
 } from '../src/social.ts'
 import { prepare, merge } from '../src/transport.ts'
 
+import { avatarWallets, watchAddress } from '../src/nftWatch.ts'
+import { avatarTokens, avatarRef, nftOwner, parseNFT, publicAvatarId, validNFT } from '../src/nfts.ts'
 const random = async () => randomBytes(48)
 const user = async () => identify(generate(await random()))
 const card = (p: Profile) => parseCode(publicCode(mine(p)))
@@ -43,6 +45,78 @@ async function payment(a: Profile, b: Profile, input: string | SocialEvent, sequ
   }
   return { q, row }
 }
+
+test('watched avatars bind a validated holder on one network and cannot become public pins', async () => {
+  const a = await user()
+  const holder = (await user()).account
+  const watch = watchAddress('Testnet', holder)
+  const watched = [
+    watch,
+    watch,
+    watchAddress('Testnet', a.account),
+    watchAddress('Mainnet', (await user()).account),
+  ]
+  assert.deepEqual(avatarWallets(watched, 'Testnet', a.account), [holder])
+  const id = 'A'.repeat(64)
+  const ref = avatarRef('w', id, holder, 'Testnet')
+  assert.deepEqual(parseNFT(ref), { source: 'w', network: 'Testnet', address: holder, id })
+  assert.equal(nftOwner(a.account, ref), holder)
+  assert.throws(() => nftOwner(a.account, ref, 'Mainnet'))
+  assert.throws(() => nftOwner(a.account, avatarRef('w', id, holder, 'Mainnet'), 'Testnet'))
+  assert.equal(publicAvatarId(ref), undefined)
+  for (const source of ['p', 'g'] as const) assert.equal(publicAvatarId(source + id), id)
+  for (const invalid of [
+    ref + 'A',
+    ref.slice(1),
+    ref.replace(holder, 'invalid'),
+    ref.replace('wT', 'wX'),
+    ref.replace(id, id.toLowerCase()),
+  ])
+    assert.equal(validNFT(invalid), false)
+  let moved = false
+  const read = () =>
+    avatarTokens(
+      async (method, params) => {
+        assert.equal(method, 'account_nfts')
+        assert.equal((params as { account: string }).account, holder)
+        return {
+          account: holder,
+          ledger_index: 10,
+          validated: true,
+          account_nfts: moved ? [] : [{ NFTokenID: id, Issuer: a.account }],
+        }
+      },
+      10,
+      nftOwner(a.account, ref),
+      'w',
+      'Testnet'
+    )
+  assert.equal((await read())[0].id, id)
+  moved = true
+  assert.deepEqual(await read(), [])
+})
+
+test('external avatar survives encrypted storage and sharing without exposing the watch list', async () => {
+  const a = await user(),
+    b = await user(),
+    holder = (await user()).account
+  const nft = avatarRef('w', 'C'.repeat(64), holder, 'Testnet')
+  const value = { ...persona, nft }
+  const session = { key: randomBytes(32), proof: 'fixture' }
+  const blob = encodeProfile(
+    { ...a, persona: value, nftWatch: [watchAddress('Testnet', holder), watchAddress('Testnet', b.account)] },
+    session,
+    await random()
+  )
+  assert.ok(!blob.includes(holder))
+  const saved = decodeProfile(blob, session)
+  assert.deepEqual(saved.persona, value)
+  const { q, row } = await payment(saved, b, { kind: 'profile', value })
+  assert.ok(!q.blob.includes(Buffer.from(holder).toString('hex').toUpperCase()))
+  const received = merge(pair(b, card(a)), [row], 110)
+  assert.deepEqual(conversations(received)[0].persona, value)
+  assert.equal(received.nftWatch, undefined)
+})
 
 test('unknown sender stays quarantined across restart until the matching card authenticates the frame', async () => {
   const a = await user(),

@@ -1,3 +1,4 @@
+import { Avatar, IconChoice } from './avatar'
 import { DialogContext } from './dialog'
 import React, { useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { ActivityIndicator, RefreshControl, Keyboard, ScrollView, Switch, View } from 'react-native'
@@ -14,6 +15,7 @@ import {
   createOpenVault,
   openVault,
   putVault,
+  styleVault,
   readVersions,
   randomId,
   migrate,
@@ -106,9 +108,13 @@ export function VaultShelf({ p, t, enter }: { p: Profile; t: Tr; enter: (room: R
             style={{ ...row, backgroundColor: c.surface, borderRadius: 18, padding: 16 }}
             onPress={() => enter({ kind: 'open', id: v.id })}
           >
-            <View style={{ padding: 12, borderRadius: 18, backgroundColor: c.background }}>
-              <Icon name={v.protected ? 'lock' : 'folder'} size={24} color={c.accent} />
-            </View>
+            {v.icon !== undefined ? (
+              <Avatar index={v.icon} size={48} />
+            ) : (
+              <View style={{ padding: 12, borderRadius: 18, backgroundColor: c.background }}>
+                <Icon name="folder" size={24} color={c.accent} />
+              </View>
+            )}
             <View style={{ flex: 1, gap: 4 }}>
               <T w={2} size={18} limit={1}>
                 {v.name}
@@ -118,6 +124,7 @@ export function VaultShelf({ p, t, enter }: { p: Profile; t: Tr; enter: (room: R
                 {v.records.filter(backed).length}/{v.records.length}
               </T>
             </View>
+            {v.protected && <Icon name="lock" size={18} color={c.muted} />}
             <Icon name="go" color={c.accent} />
           </Touch>
         </Rise>
@@ -125,7 +132,7 @@ export function VaultShelf({ p, t, enter }: { p: Profile; t: Tr; enter: (room: R
     </>
   )
 }
-type Screen = 'new' | 'open' | 'recover' | 'import' | 'list' | 'export' | 'edit' | 'versions'
+type Screen = 'new' | 'open' | 'recover' | 'import' | 'list' | 'export' | 'edit' | 'versions' | 'style'
 type Props = {
   p: Profile
   t: Tr
@@ -144,6 +151,7 @@ export function VaultRoom({ p, t, initial, save, active, exit, drain, backRef }:
   const [name, title] = useState(''),
     [password, pass] = useState(''),
     [repeat, confirm] = useState('')
+  const [icon, setIcon] = useState(0)
   const [move, moving] = useState(false)
   const [busy, working] = useState(false),
     [notice, say] = useState<Key>()
@@ -203,7 +211,7 @@ export function VaultRoom({ p, t, initial, save, active, exit, drain, backRef }:
       })
       return
     }
-    if (page === 'versions' || page === 'export') {
+    if (page === 'versions' || page === 'export' || page === 'style') {
       write('')
       navigate('list')
       return
@@ -243,8 +251,9 @@ export function VaultRoom({ p, t, initial, save, active, exit, drain, backRef }:
   }, [])
   function create() {
     void run(async () => {
-      const { vault, key } = await createOpenVault(p, name, password, entropy, nativeStretch)
+      const { vault: created, key } = await createOpenVault(p, name, password, entropy, nativeStretch)
       try {
+        const vault = styleVault(created, icon)
         if (!live()) {
           key.fill(0)
           return
@@ -371,6 +380,8 @@ export function VaultRoom({ p, t, initial, save, active, exit, drain, backRef }:
             accessibilityLabel={t('vaultName')}
             maxLength={48}
           />
+          <T w={2}>{t('vaultStyle')}</T>
+          <IconChoice profile t={t} value={icon} pick={setIcon} busy={busy} />
           {field('vaultPassword', password, pass)}
           {!!password && field('vaultRepeat', repeat, confirm)}
           {hint('vaultHelp')}
@@ -396,7 +407,11 @@ export function VaultRoom({ p, t, initial, save, active, exit, drain, backRef }:
       return (
         <>
           <View style={{ alignItems: 'center', gap: 16, paddingVertical: 26 }}>
-            <Icon name="vault" color={c.accent} size={64} />
+            {v.icon !== undefined ? (
+              <Avatar index={v.icon} size={64} />
+            ) : (
+              <Icon name="vault" color={c.accent} size={64} />
+            )}
             <T w={2} size={24}>
               {v.name}
             </T>
@@ -506,6 +521,30 @@ export function VaultRoom({ p, t, initial, save, active, exit, drain, backRef }:
         </>
       )
     if (!v || !secret.current || !books) return hint('vaultError')
+    if (page === 'style')
+      return (
+        <>
+          {heading('vaultStyle')}
+          <View style={{ alignItems: 'center', gap: 10 }}>
+            <Avatar index={icon} size={80} />
+            <T w={2} size={20}>
+              {v.name}
+            </T>
+          </View>
+          <IconChoice profile t={t} value={icon} pick={setIcon} busy={busy} />
+          <Button
+            label={t('save')}
+            icon="check"
+            disabled={busy || v.icon === icon}
+            onPress={() =>
+              run(async () => {
+                await save(putVault(p, styleVault(v, icon)))
+                if (live()) navigate('list')
+              })
+            }
+          />
+        </>
+      )
     const context = { p, v, secret: secret.current, t, save }
     if (page === 'edit')
       return (
@@ -549,9 +588,13 @@ export function VaultRoom({ p, t, initial, save, active, exit, drain, backRef }:
           choose(book.note)
           navigate('versions')
         }}
+        customize={() => {
+          setIcon(v.icon ?? 0)
+          navigate('style')
+        }}
         exportVault={() =>
           run(async () => {
-            const data = await pack(p, v, v.records, entropy)
+            const data = await pack(p, v, v.records, entropy, 'backup')
             if (live()) {
               write(exportText(data))
               navigate('export')

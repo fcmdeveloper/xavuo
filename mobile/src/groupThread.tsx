@@ -176,6 +176,7 @@ export function GroupThread({
             if (poll)
               return (
                 <PollCard
+                  key={poll.id + ':' + account + ':' + poll.votes.get(account)}
                   poll={poll}
                   t={t}
                   account={account}

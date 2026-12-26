@@ -20,6 +20,7 @@ import {
   pack,
   packedSize,
   putVault,
+  styleVault,
   randomId,
   noteStatus,
   readVersions,
@@ -56,6 +57,35 @@ function row(job: Awaited<ReturnType<typeof prepareNote>>, ledger = 102) {
     tx_json: decode(job.blob),
   }
 }
+test('vault icons survive restart and encrypted export without changing note keys or XRPL frames', async () => {
+  const password = 'example only 123'
+  const { p, v, key } = await setup(password)
+  const styled = styleVault(v, 43)
+  assert.throws(() => styleVault(v, 6))
+  assert.throws(() => styleVault(v, 50))
+  assert.throws(() => styleVault(v, -1))
+  assert.equal(styled.wrapped, v.wrapped)
+  assert.deepEqual(styled.records, v.records)
+  const session = { key: randomBytes(32), proof: 'fixture' }
+  const current = decodeProfile(encodeProfile(putVault(p, styled), session, await rng()), session)
+  const saved = current.vaults![0]
+  assert.equal(saved.icon, 43)
+  await assert.rejects(openVault(current, saved, ''))
+  const restored = await openVault(current, saved, password)
+  assert.deepEqual(readVersions(current, saved, restored), readVersions(p, v, key))
+  const backup = exportText(await pack(current, saved, saved.records, rng, 'backup'))
+  const fresh = importText({ ...current, vaults: [] }, backup)
+  assert.equal(fresh.vaults![0].icon, 43)
+  const changed = putVault(fresh, styleVault(saved, 0))
+  assert.equal(importText(changed, backup).vaults![0].icon, 0)
+  const frame = await pack(current, saved, saved.records, rng)
+  assert.equal(frame.length, packedSize(v, v.records))
+  assert.equal(unpack(current, frame).icon, undefined)
+  assert.equal(integrate(current, unpack(current, frame)).vaults![0].icon, 43)
+  key.fill(0)
+  restored.fill(0)
+})
+
 test('a protected vault needs its own secret after local restart and encrypted export', async () => {
   const secret = randomBytes(18).toString('hex')
   const { p, v, words } = await setup(secret)

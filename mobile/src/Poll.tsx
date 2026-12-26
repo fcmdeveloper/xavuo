@@ -92,6 +92,9 @@ export function PollCard({
 }) {
   const c = useContext(Colors)
   const total = poll.votes.size
+  const choice = poll.votes.get(account)
+  const [changing, change] = useState(false)
+  const editable = choice === undefined || changing
   return (
     <Rise
       style={{
@@ -105,14 +108,14 @@ export function PollCard({
       }}
     >
       <T size={13} color={c.accent} w={2}>
-        {t('pollLabel')} · {total} {t('pollVotes')}
+        {t('pollLabel')} · {total} {t(total === 1 ? 'pollOneVote' : 'pollVotes')}
       </T>
       <T size={18} w={2}>
         {poll.question}
       </T>
       {poll.options.map((label, i) => {
         const count = [...poll.votes.values()].filter((x) => x === i).length,
-          selected = poll.votes.get(account) === i
+          selected = choice === i
         const width = total ? Math.round((100 * count) / total) : 0
         const content = (
           <>
@@ -144,24 +147,43 @@ export function PollCard({
           overflow: 'hidden' as const,
           padding: 10,
         }
-        return vote ? (
+        return vote && editable && !selected ? (
           <Touch
             key={label}
             selected={selected}
             label={label + ' · ' + count}
             onPress={() => {
-              if (!selected) vote(i)
+              change(false)
+              vote(i)
             }}
             style={style}
           >
             {content}
           </Touch>
         ) : (
-          <View key={label} style={style}>
+          <View
+            key={label}
+            accessible
+            accessibilityState={{ selected }}
+            accessibilityLabel={label + ' · ' + count}
+            style={style}
+          >
             {content}
           </View>
         )
       })}
+      {vote && choice !== undefined && (
+        <Touch
+          label={t(changing ? 'cancel' : 'pollChange')}
+          style={{ ...row, gap: 6 }}
+          onPress={() => change(!changing)}
+        >
+          <Icon name={changing ? 'close' : 'poll'} color={c.accent} size={18} />
+          <T w={2} size={15} color={c.accent}>
+            {t(changing ? 'cancel' : 'pollChange')}
+          </T>
+        </Touch>
+      )}
       <T size={12} color={c.muted}>
         {t('pollHelp')}
       </T>

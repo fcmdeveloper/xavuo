@@ -503,7 +503,7 @@ import { detailsPlan } from '../src/groups.ts'
 import { tally } from '../src/polls.ts'
 import { room, propose, enroll, sealPost, openPost, archive, restoreHistory } from '../src/epochs.ts'
 import { validPersona } from '../src/social.ts'
-import { readNFTs, thumbnail, nftOwner } from '../src/nfts.ts'
+import { readNFTs, thumbnail, nftOwner, avatarRef } from '../src/nfts.ts'
 import { recent } from '../src/recent.ts'
 
 test('bounded recent history pages preserve the anchor when new messages arrive', () => {
@@ -563,6 +563,17 @@ test('NFT ownership is paged on a single validated ledger and never follows a UR
   const q = await prepare(a, card(b), { kind: 'profile', value: persona }, rng, 3, 103, '10')
   assert.ok(!q.blob.includes(Buffer.from(persona.nft).toString('hex').toUpperCase()))
 })
+test('external group icon survives encrypted delivery without changing access rules', async () => {
+  const { a, b, s } = await joined()
+  const nft = avatarRef('w', 'B'.repeat(64), (await user()).account, 'Testnet')
+  const owner = setSpaceIcon(a, s, 2, nft)
+  const plan = detailsPlan(owner, owner.spaces![0])
+  const result = await transmit(owner, b, plan[0].event, 4)
+  assert.equal(get(result.b).space.nft, nft)
+  assert.equal(get(result.b).role, get(b).role)
+  assert.equal(get(result.b).space.gate, undefined)
+  assert.ok(!result.q.blob.includes(Buffer.from(nft).toString('hex').toUpperCase()))
+})
 test('owner shares changes only with outdated members, resumes without changing permissions or roster', async () => {
   const { a, b, c, s } = await three()
   const updated = addChannel(a, s, { name: 'Route', mode: 'talk' })
@@ -599,8 +610,10 @@ test('a ballot is a permitted encrypted post, with one latest vote per account a
   const vote = (p: Profile, i: number) =>
     postPlan(p, s, 'General', '✓', String(i + 2).repeat(32), ['vote', poll.id, i])[0].event
   const first = await transmit(q.b, q.a, vote(q.b, 0), 4)
+  assert.equal(tally(entries(first.a)).get(q.q.hash)!.votes.get(b.account), 0)
   const last = await transmit(first.a, first.b, vote(first.a, 1), 5)
   const repeated = merge(last.b, [first.row, last.row], 200)
+  assert.deepEqual([...tally(entries(last.a)).get(q.q.hash)!.votes], [[b.account, 1]])
   const votes = tally(entries(repeated)).get(q.q.hash)!.votes
   assert.equal(votes.size, 1)
   assert.equal(votes.get(b.account), 1)

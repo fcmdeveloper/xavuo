@@ -5,9 +5,34 @@ import type { Realm } from './realms.ts'
 import { ipfsPath } from './ipfs.ts'
 export const gnocchito = 'rGmuwUhyPihWn39vTBYhqZ8VjEppoasgtV'
 export const quorumGallery = 'rfrn8qHd6qrYXokM1du4vEFF8qUin9kirE'
-export type Source = 'p' | 'g'
+export type Source = 'p' | 'g' | 'w'
+type AvatarRef =
+  | { source: 'p' | 'g'; id: string }
+  | { source: 'w'; id: string; address: string; network: Realm }
+
+// Existing p/g references stay byte-identical. An external avatar carries its original
+// holder and network so a contact can resolve it without receiving the user's watch list.
+export function parseNFT(ref: unknown): AvatarRef | undefined {
+  if (typeof ref !== 'string' || ref.length > 102) return
+  if (/^[pg][A-F0-9]{64}$/.test(ref)) return { source: ref[0] === 'p' ? 'p' : 'g', id: ref.slice(1) }
+  const match = /^w([TM])(r[1-9A-HJ-NP-Za-km-z]{24,34}):([A-F0-9]{64})$/.exec(ref)
+  if (match && isValidClassicAddress(match[2]))
+    return { source: 'w', network: match[1] === 'T' ? 'Testnet' : 'Mainnet', address: match[2], id: match[3] }
+}
+
+export function avatarRef(source: Source, id: string, address: string, network: Realm) {
+  const ref = source === 'w' ? 'w' + network[0] + address + ':' + id : source + id
+  if (!validNFT(ref)) throw Error('Invalid avatar')
+  return ref
+}
+
+export function publicAvatarId(ref?: string) {
+  const parsed = parseNFT(ref)
+  return parsed && parsed.source !== 'w' ? parsed.id : undefined
+}
+
 export function sourceAccount(account: string, source: Source, network: Realm) {
-  if (source === 'p') return account
+  if (source === 'p' || source === 'w') return account
   if (source === 'g' && network === 'Mainnet') return gnocchito
   throw Error('Inactive gallery')
 }
@@ -19,7 +44,7 @@ export async function avatarTokens(
   network: Realm
 ) {
   const list = await readNFTs(call, sourceAccount(account, source, network), ledger)
-  return source === 'p' ? list : list.filter((x) => x.issuer === gnocchito && x.taxon === 1)
+  return source !== 'g' ? list : list.filter((x) => x.issuer === gnocchito && x.taxon === 1)
 }
 export type Collection = [issuer: string, taxon: number]
 export function validCollection(v: unknown): v is Collection {
@@ -39,11 +64,15 @@ export function collection(issuer: string, taxon: string): Collection {
   return value
 }
 export type Token = { taxon?: number; id: string; issuer: string; image?: string; ipfs?: string }
-export const validNFT = (ref: unknown): ref is string =>
-  typeof ref === 'string' && /^[pg][A-F0-9]{64}$/.test(ref)
+export const validNFT = (ref: unknown): ref is string => !!parseNFT(ref)
 export function nftOwner(account: string, ref: string, network: Realm = 'Testnet') {
-  if (!validNFT(ref)) throw Error('Invalid NFT')
-  return sourceAccount(account, ref[0] as Source, network)
+  const parsed = parseNFT(ref)
+  if (!parsed) throw Error('Invalid NFT')
+  if (parsed.source === 'w') {
+    if (parsed.network !== network) throw Error('Inactive network')
+    return parsed.address
+  }
+  return sourceAccount(account, parsed.source, network)
 }
 // No remote URI resolution. Accept only small inline, static PNG thumbnails.
 export function thumbnail(uri: unknown) {

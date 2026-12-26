@@ -1,3 +1,4 @@
+import { validIcon } from './avatars.ts'
 import { base64, base64urlnopad as url, utf8, hex } from '@scure/base'
 import { sha256 } from '@noble/hashes/sha2.js'
 import { hkdf } from '@noble/hashes/hkdf.js'
@@ -296,7 +297,12 @@ export async function restoreEntry(e: Entry, words?: Words): Promise<Profile> {
         check(realm(peer.card) === realm(p) && fingerprint(peer.card) === peer.pin)
       for (const w of p.nftWatch ?? []) watchAddress(w.network, w.address)
       for (const v of p.vaults ?? [])
-        check(typeof v.name === 'string' && Array.isArray(v.records) && typeof v.wrapped === 'string')
+        check(
+          typeof v.name === 'string' &&
+            Array.isArray(v.records) &&
+            typeof v.wrapped === 'string' &&
+            (v.icon === undefined || validIcon(v.icon))
+        )
       for (const letter of p.letters ?? [])
         check(typeof letter.text === 'string' && (letter.from === p.account || letter.to === p.account))
       conversations(p)

@@ -10,6 +10,18 @@ export function watchAddress(network: WatchAddress['network'], input: string): W
     throw Error('Address')
   return { network, address }
 }
+export function avatarWallets(list: WatchAddress[], network: WatchAddress['network'], account: string) {
+  return [
+    ...new Set(
+      list
+        .filter(
+          (item) =>
+            item.network === network && item.address !== account && isValidClassicAddress(item.address)
+        )
+        .map((item) => item.address)
+    ),
+  ]
+}
 export function watchKey(item: WatchAddress) {
   return item.network + '.' + item.address
 }

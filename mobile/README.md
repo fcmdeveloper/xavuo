@@ -244,7 +244,7 @@ Una invitación de un contacto verificado muestra un indicador en **Grupos** y u
 
 El chat y los canales muestran los últimos 24 mensajes locales al entrar. Al subir se añaden páginas de 24. La búsqueda conserva el historial local completo. La paginación de pantalla es independiente de la recuperación desde XRPL.
 
-En un canal donde puedas escribir, toca el icono de encuesta con el editor vacío. Puedes proponer de dos a cinco respuestas. Cada voto cifrado se entrega individualmente a la lista del momento. Los participantes pueden atribuirlo a su autor. Cuenta la última opción válida de cada cuenta según el orden validado. Cada teléfono calcula su resultado con las copias disponibles. Las entregas parciales y los cambios de membresía pueden dar resultados distintos.
+En un canal donde puedas escribir, toca el icono de encuesta con el editor vacío. Puedes proponer de dos a cinco respuestas. Cada voto cifrado se entrega individualmente a la lista del momento. Los participantes pueden atribuirlo a su autor. Después de votar, las opciones quedan bloqueadas. Para reemplazar el voto, toca **Cambiar voto**, elige otra respuesta y revisa el coste antes de confirmar. Cancelar conserva la selección. Cuenta la última opción válida de cada cuenta según el orden validado. Cada teléfono calcula su resultado con las copias disponibles. Las entregas parciales y los cambios de membresía pueden dar resultados distintos.
 
 ### Perfil privado y perfil público
 
@@ -257,6 +257,12 @@ Una publicación usa un [AccountSet](https://xrpl.org/docs/references/protocol/t
 XAVUO consulta [account_info](https://xrpl.org/docs/references/http-websocket-apis/public-api-methods/account-methods/account_info) y el [historial de la cuenta](https://xrpl.org/docs/references/http-websocket-apis/public-api-methods/account-methods/account_tx) en la red activa. Los contactos ven los datos públicos al abrir la lista o el chat y aproximadamente cada minuto mientras la pantalla sigue abierta. El lector busca el último perfil válido de esa cuenta en páginas descendentes, hasta seis páginas por ciclo, y continúa por ledgers antiguos si hace falta. Depende de la cobertura del nodo. Un campo ausente puede mostrar el último dato compartido en privado. Comprueba la huella y la dirección para identificar a alguien. Un nombre o un avatar se puede repetir. Un registro local cifrado guarda el hash antes de enviar y permite comprobar una publicación pendiente sin volver a firmar.
 
 ### Galería y avatares
+
+En **Mi identidad → Editar perfil** y en el editor del icono de un grupo, elige **Mis NFT**, **Galerías** u **Otras billeteras**. La galería oficial de Gnocchito solo está disponible en Mainnet. En Testnet puedes añadir direcciones públicas en **Mi identidad → Billeteras NFT** y elegirlas en **Otras billeteras** desde esa misma cuenta y red.
+
+Un avatar externo lleva una flecha y la etiqueta **NFT externo** en el selector. Usa imágenes para las que tengas permiso. Al guardar el perfil en el dispositivo no se publica nada. Si compartes el perfil o los cambios del grupo, la referencia cifrada incluye la red, la dirección de origen y el ID del NFT. El receptor necesita una versión compatible. La lista de otras direcciones queda en tu dispositivo. La app comprueba periódicamente que el NFT siga en la dirección indicada. Si ya no está o falla la consulta, muestra el icono clásico.
+
+Elegir un avatar externo no transfiere el NFT, no concede acceso por colección y no permite fijarlo en el perfil público. Un NFT fijado públicamente sigue teniendo prioridad en la cabecera y las vistas de contacto.
 
 **Mis NFT** consulta [account_nfts](https://xrpl.org/docs/references/http-websocket-apis/public-api-methods/account-methods/account_nfts) en un único ledger validado. **Gnocchito** aparece en Mainnet en el selector de NFT y en **Billeteras NFT**. La galería oficial muestra los NFT en poder de `rGmuwUhyPihWn39vTBYhqZ8VjEppoasgtV` emitidos por esa cuenta con Taxon 1. Usar una ilustración es una elección de avatar compartida, sin transferir el NFT ni conceder acceso a grupos. También se reconocen NFT fijados de la galería de Quorum si siguen en esa galería. Otras apps deciden qué colecciones admiten. Las compras quedan para una fase posterior.
 
@@ -344,6 +350,8 @@ También se creó una comunidad en iOS. General y Anuncios aparecieron de forma 
 Con Android en segundo plano, una nueva invitación al grupo privado produjo el aviso genérico de actividad. Al desbloquear se pudo identificar la invitación y rechazarla. Tras reconstruir el historial se conservó la comunidad activa, sin reactivar el grupo ni dejar el contador pendiente. Esta comprobación se hizo poco después de salir de la aplicación. No mide la entrega tras una suspensión prolongada. Queda pendiente probar los avisos de invitación con el iPhone como receptor.
 
 ## Notas y bóvedas privadas en Testnet
+
+Elige uno de seis iconos y cinco colores al crear una bóveda. Para cambiarla, abre la bóveda y toca **⋮ → Icono y color**. El diseño se guarda en el perfil y en la copia cifrada exportada. Recuperar notas de Testnet mantiene la personalización local. Los respaldos de notas en XRPL no incluyen el diseño.
 
 Usa datos ficticios. La primera entrega admite texto plano. **Guardar en el teléfono y respaldar en Testnet son acciones separadas.**
 
