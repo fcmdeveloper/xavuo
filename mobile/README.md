@@ -21,6 +21,12 @@ La pantalla de bienvenida presenta el símbolo aprobado, la marca y el acceso pa
 - **Sonido de mensajes** y **Aviso en el icono de la app** están desactivados inicialmente. El aviso permite que otros vean el total. iOS pide permiso para actualizar el icono. Android utiliza una notificación local silenciosa con el recuento, sin identidad ni texto del mensaje. El lanzador puede mostrar un punto. Se actualizan al sincronizar con la sesión abierta. La app se bloquea en segundo plano y al volver recupera datos tras el desbloqueo. Sin push ni conexión continua con la app suspendida.
 - **Mi identidad** solicita por WebSocket el saldo y la [reserva estimada](https://xrpl.org/docs/concepts/accounts/reserves) de la cuenta en un mismo ledger validado. El disponible descuenta la reserva estimada antes de la próxima comisión. La sección de uso suma los envíos de transporte de 1 drop del historial local, incluidos eventos y publicaciones, con las comisiones conocidas. Los respaldos AccountSet y las operaciones ajenas a ese historial quedan fuera. Volver a consultar el historial permite completar comisiones antiguas si el nodo conserva esas transacciones.
 
+### Pruebas manuales de acceso y avisos en la versión `f667da1`
+
+En Android y iPhone, al intentar desactivar el bloqueo apareció el aviso de protección de claves. Tras bloquear la app, se pudo volver a entrar con huella en Android y Face ID en iPhone. Los dos teléfonos mantuvieron la orientación vertical.
+
+Con **Mensajes** abierto en el teléfono receptor, sonó el aviso y apareció un **1** en la lista. El contador desapareció al abrir la conversación. El indicador del icono del sistema y la recepción en segundo plano quedaron fuera de esta comprobación.
+
 ## Grupos y comunidades en Testnet
 
 1. En **Grupos → Nuevo espacio**, elige el tipo, crea el espacio local y añade canales de debate o anuncios. Solo el propietario invita y modifica el acceso de cada contacto verificado.
