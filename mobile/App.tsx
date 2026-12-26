@@ -10,6 +10,7 @@ import {
   hasRealKeys,
   switchWallet,
   walletId,
+  wallets,
   CancelledSpend,
   type Spend,
   type PublicSpend,
@@ -89,6 +90,8 @@ import { WordGuide, RecoveryGuide } from './src/WordGuide'
 import { prepareQuiz } from './src/wordCheck'
 import { BackupFields, readyWords } from './src/backup'
 
+import { WalletRemovalScreen } from './src/WalletRemovalScreen'
+import { authorizeRemoval, backupWallet } from './src/walletRemoval'
 import { PaymentsScreen } from './src/PaymentsScreen'
 import { TransferScreen } from './src/TransferScreen'
 type Page =
@@ -115,6 +118,8 @@ type Page =
   | 'audit'
   | 'editIdentity'
   | 'wallets'
+  | 'removeWallet'
+  | 'walletCopy'
   | 'transfer'
   | 'payments'
   | 'settings'
@@ -413,6 +418,7 @@ function Client() {
       preferences([language, mode, Number(motion), Number(haptic)].join('')).catch(() => fail('storage'))
   }, [language, mode, motion, haptic, loaded])
 
+  const [managedId, manage] = useState('')
   const [picked, pick] = useState('')
   const importedSettings = useRef('')
   // Android's document picker backgrounds and locks the app. Retain ciphertext only.
@@ -448,6 +454,7 @@ function Client() {
     }
   }
   function wipe() {
+    manage('')
     importedSettings.current = ''
     input('')
     confirm('')
@@ -580,6 +587,12 @@ function Client() {
     }
     if (busy) return
     if ((page === 'chat' || page === 'audit') && chatBack.current?.()) return
+    if (page === 'removeWallet' || page === 'walletCopy') {
+      manage('')
+      fail(undefined)
+      go('wallets')
+      return
+    }
     if (page === 'transfer') {
       pick('')
       go(profile ? 'settings' : 'welcome')
@@ -1304,16 +1317,58 @@ function Client() {
       await store(next, session, active)
       if (!active()) return
       if (!next.alerts?.badge) badge(0, '', false)
-      wipe()
-      select('messages')
-      showInbox('checking')
-      enterSpace('new')
-      enterRoom({ kind: 'new' })
-      configureSpace(false)
-      setPulling(false)
-      chooseChat({})
+      resetWalletView()
       go(next.account ? 'home' : 'wallets')
     }, 'storage')
+  }
+  function resetWalletView() {
+    wipe()
+    select('messages')
+    showInbox('checking')
+    enterSpace('new')
+    enterRoom({ kind: 'new' })
+    configureSpace(false)
+    setPulling(false)
+    chooseChat({})
+  }
+  function removeLocal(code: string) {
+    const session = key.current
+    if (!session || !profile || !managedId) return
+    job(async (active) => {
+      await writes.current
+      const current = () => active() && key.current === session && latest.current === profile
+      const removed = await authorizeRemoval(
+        profile,
+        managedId,
+        () => verifyAction(code),
+        current,
+        async (next) => {
+          const switching = walletId(profile) === managedId
+          if (switching) await watchActivity(undefined, '')
+          if (!current()) throw Error('Session changed')
+          try {
+            await store(next, session, active)
+          } catch (error) {
+            if (switching && current())
+              await watchActivity(profile, t('activityLabel'), offers.length + groupUnread)
+            throw error
+          }
+          if (!active()) return
+          if (switching && !next.alerts?.badge) badge(0, '', false)
+          visible()
+          pick('')
+          resetWalletView()
+          go('wallets')
+          showDialog(
+            t('removeDone'),
+            realm(profile) + ' · ' + backupWallet(profile, managedId).account,
+            [],
+            'info'
+          )
+        }
+      )
+      if (!removed && active()) fail(Date.now() < wait.current ? 'wait' : 'authFail')
+    })
   }
   function networkSwitch() {
     if (profile) return <NetworkSelector network={networkName} choose={changeWallet} busy={busy} />
@@ -1351,20 +1406,47 @@ function Client() {
         )
       case 'start':
         return null
+      case 'removeWallet': {
+        if (!profile || !managedId || !wallets(profile).some((w) => walletId(w) === managedId)) return null
+        const target = backupWallet(profile, managedId)
+        return (
+          <WalletRemovalScreen
+            target={target}
+            last={wallets(profile).filter((w) => realm(w) === networkName).length === 1}
+            t={t}
+            busy={busy}
+            bio={biometric}
+            backup={() => {
+              fail(undefined)
+              go('walletCopy')
+            }}
+            cancel={back}
+            remove={removeLocal}
+          />
+        )
+      }
+      case 'walletCopy':
       case 'transfer':
         return (
           <TransferScreen
             top={startForm}
-            p={profile}
+            backupOnly={page === 'walletCopy'}
+            p={page === 'walletCopy' && profile ? backupWallet(profile, managedId) : profile}
             t={t}
             locked={!openAccess}
             bio={biometric}
             verify={verifyAction}
             file={picked === 'saved' ? '' : picked}
             pick={pick}
-            exit={() => go(profile ? 'settings' : 'welcome')}
+            exit={() => {
+              if (page === 'walletCopy') {
+                manage('')
+                go('wallets')
+              } else go(profile ? 'settings' : 'welcome')
+            }}
             settings={[language, mode, Number(motion), Number(haptic)].join('')}
             save={async (next, prefs) => {
+              if (page === 'walletCopy') throw Error()
               const session = key.current
               if (profile) {
                 if (!session || profile !== latest.current || busy) throw Error()
@@ -1641,7 +1723,14 @@ function Client() {
         return (
           profile && (
             <>
+              {picked === 'saved' && <T color={c.accent}>{t('moveSaved')}</T>}
               <Wallets
+                manage={(id, copy) => {
+                  if (!key.current || latest.current !== profile || busy) return
+                  fail(undefined)
+                  manage(id)
+                  go(copy ? 'walletCopy' : 'removeWallet')
+                }}
                 key={walletId(profile)}
                 p={profile}
                 t={t}

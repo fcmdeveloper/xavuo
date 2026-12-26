@@ -118,8 +118,18 @@ export function Dialog({ value, dismiss, t }: { value: DialogSpec; dismiss: () =
                   borderColor: c.surface,
                 }}
               >
-                {a.icon && <Icon name={a.icon} size={21} color={c.accent} />}
-                <T w={1} style={{ flexShrink: 1 }} color={a.icon ? c.text : c.muted}>
+                {a.icon && (
+                  <Icon
+                    name={a.icon}
+                    size={21}
+                    color={a.style === 'destructive' ? toneColor(c, 'danger') : c.accent}
+                  />
+                )}
+                <T
+                  w={1}
+                  style={{ flexShrink: 1 }}
+                  color={a.style === 'destructive' ? toneColor(c, 'danger') : a.icon ? c.text : c.muted}
+                >
                   {a.text}
                 </T>
               </Touch>

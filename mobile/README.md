@@ -38,6 +38,14 @@ Con dos cuentas efímeras se validaron nueve operaciones. El cliente firmó y re
 
 Una lectura posterior de `account_nfts` confirmó el mismo identificador en la cuenta de destino. Las operaciones entre dos titulares de un token con un emisor distinto se cubrieron con respuestas simuladas.
 
+### Eliminar una billetera del dispositivo
+
+En **Ajustes → Red y billeteras → ⋮** puedes respaldar solo la billetera elegida o seleccionar **Eliminar del dispositivo**. Verifica la dirección completa y la red. La consulta muestra el saldo total en XRP, incluidos los fondos reservados, las líneas de confianza con saldo positivo y los NFT. Si una consulta falla, se exige que reconozcas el riesgo de activos sin verificar. Si hay operaciones pendientes, se advierte que perderás el seguimiento local. Una operación enviada puede validarse después. Para crear la copia, resuelve antes las operaciones pendientes.
+
+El respaldo opcional de una sola billetera nunca inicia la eliminación. Para restaurar el acceso necesitas ambas frases originales o una copia con las claves privadas y su contraseña. Las frases por sí solas no recuperan los datos exclusivos de este equipo. Las contraseñas de bóveda siguen siendo necesarias.
+
+Tras aceptar el aviso, la app exige una verificación nueva por PIN o biometría. Se reescribe el almacén cifrado sin esa billetera y sus datos locales. Se conservan las demás, el PIN y los ajustes generales. Si eliminas la activa, queda seleccionada otra de la misma red si existe. Si era la última de esa red, puedes crear o recuperar una billetera sin cambiar de red. No se emite ninguna transacción [AccountDelete](https://xrpl.org/docs/references/protocol/transactions/types/accountdelete) ni se alteran las copias exportadas, otros dispositivos ni las conversaciones almacenadas por otros perfiles. La eliminación lógica no garantiza el borrado forense del almacenamiento.
+
 ## Creación y recuperación
 
 La primera identidad y **Ajustes → Red y billeteras → Crear billetera** usan el mismo recorrido. Solo se presenta la palabra actual al anotar. Repasar una frase reinicia su comprobación. Cancelar descarta el alta sin cambiar las billeteras existentes. El alta se interrumpe si XAVUO se bloquea. Nunca compartas las palabras ni hagas capturas.

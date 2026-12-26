@@ -220,11 +220,13 @@ export function Wallets({
   unlocked,
   create,
   choose,
+  manage,
   run,
 }: Props & {
   unlocked: boolean
   create: () => void
   choose: (network: Realm, account?: string, added?: Profile) => void
+  manage: (id: string, copy: boolean) => void
   run: (fn: (active: () => boolean) => Promise<void>, error: Key) => void
 }) {
   const c = useContext(Colors),
@@ -233,6 +235,16 @@ export function Wallets({
   const [step, page] = useState<'list' | 'restore'>('list')
   const [words, type] = useState(blank)
   const list = wallets(p).filter((w) => realm(w) === network)
+  function menu(w: Profile) {
+    const id = walletId(w)
+    dialog(t('walletMenu'), network + ' · ' + w.account, [
+      ...(w.keys
+        ? [{ text: t('removeOneCopy'), icon: 'shield' as const, onPress: () => manage(id, true) }]
+        : []),
+      { text: t('removeDevice'), icon: 'trash', style: 'destructive', onPress: () => manage(id, false) },
+      { text: t('cancel'), style: 'cancel' },
+    ])
+  }
   function reset() {
     page('list')
     type(blank)
@@ -281,25 +293,39 @@ export function Wallets({
           )}
           {!list.length && <T>{t('emptyWallets')}</T>}
           {list.map((w) => (
-            <Touch
+            <View
               key={walletId(w)}
-              selected={w.account === p.account}
-              disabled={busy}
-              label={w.account}
-              style={{ ...row, backgroundColor: c.surface, borderRadius: 16, padding: 14 }}
-              onPress={() => choose(network, w.account)}
+              style={{ ...row, gap: 0, backgroundColor: c.surface, borderRadius: 16, paddingRight: 4 }}
             >
-              <View style={{ flex: 1, gap: 4 }}>
-                <T w={2}>
-                  {w.persona?.name || short(w.account)} · {network}
-                </T>
-                <T size={13} color={c.muted}>
-                  {w.account}
-                </T>
-                {!!w.pending && <T>{t('pending')}</T>}
+              <View style={{ flex: 1 }}>
+                <Touch
+                  selected={w.account === p.account}
+                  disabled={busy}
+                  label={w.account}
+                  style={{ ...row, paddingVertical: 14, paddingLeft: 14, gap: 6 }}
+                  onPress={() => choose(network, w.account)}
+                >
+                  <View style={{ flex: 1, gap: 4 }}>
+                    <T w={2}>
+                      {w.persona?.name || short(w.account)} · {network}
+                    </T>
+                    <T size={13} color={c.muted}>
+                      {w.account}
+                    </T>
+                    {!!w.pending && <T>{t('pending')}</T>}
+                  </View>
+                  {p.account === w.account && <Icon name="check" size={19} color={c.accent} />}
+                </Touch>
               </View>
-              <Icon name={p.account === w.account ? 'check' : 'go'} color={c.accent} />
-            </Touch>
+              <Touch
+                label={t('walletMenu') + ' · ' + w.account}
+                disabled={busy}
+                style={{ width: 48, minHeight: 52, alignItems: 'center', justifyContent: 'center' }}
+                onPress={() => menu(w)}
+              >
+                <Icon name="menu" color={c.text} />
+              </Touch>
+            </View>
           ))}
           {p.mainnet && unlocked ? (
             <T color={toneColor(c, 'warning')}>{t('mainLock')}</T>

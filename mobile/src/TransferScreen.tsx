@@ -33,6 +33,7 @@ import {
 
 type Mode = 'menu' | 'file' | 'send' | 'receive' | 'open' | 'preview' | 'words' | 'sent'
 type Props = {
+  backupOnly?: boolean
   top: () => void
   t: Tr
   p?: Profile
@@ -46,9 +47,22 @@ type Props = {
   exit: () => void
 }
 const blank = { mnemonic: '', passphrase: '' }
-export function TransferScreen({ t, p, bio, settings, verify, file, pick, save, locked, exit, top }: Props) {
+export function TransferScreen({
+  t,
+  p,
+  bio,
+  settings,
+  verify,
+  file,
+  pick,
+  save,
+  locked,
+  exit,
+  top,
+  backupOnly = false,
+}: Props) {
   const c = useContext(Colors)
-  const [mode, go] = useState<Mode>(file ? 'open' : 'menu'),
+  const [mode, go] = useState<Mode>(backupOnly ? 'file' : file ? 'open' : 'menu'),
     [busy, setBusy] = useState(false),
     [error, fail] = useState<Key>()
   const [withKeys, include] = useState(false),
@@ -210,8 +224,9 @@ export function TransferScreen({ t, p, bio, settings, verify, file, pick, save, 
   return (
     <View style={{ gap: 14 }}>
       <T w={2} size={24}>
-        {t('moveTitle')}
+        {t(backupOnly ? 'removeOneCopy' : 'moveTitle')}
       </T>
+      {backupOnly && <T>{t('removeCopyHint')}</T>}
       {mode === 'menu' && (
         <>
           {p && wallets(p).length > 0 && (

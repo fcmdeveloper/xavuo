@@ -10,6 +10,7 @@ export function Authorization({
   disabled,
   run,
   required = true,
+  destructive = false,
 }: {
   t: Tr
   label: string
@@ -18,6 +19,7 @@ export function Authorization({
   disabled?: boolean
   run: (code: string) => void
   required?: boolean
+  destructive?: boolean
 }) {
   const [code, set] = useState('')
   const pin = required && !bio
@@ -36,7 +38,8 @@ export function Authorization({
       )}
       {required && bio && <T size={14}>{t('biometry')}</T>}
       <Button
-        icon="shield"
+        destructive={destructive}
+        icon={destructive ? 'trash' : 'shield'}
         label={busy ? t('moveBusy') : label}
         disabled={disabled || busy || (pin && !/^\d{6}$/.test(code))}
         onPress={() => {

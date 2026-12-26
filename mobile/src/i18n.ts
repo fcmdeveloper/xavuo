@@ -1,5 +1,64 @@
 export const languages = ['English', 'Español', 'Deutsch']
 export const strings = {
+  walletMenu: ['Wallet options', 'Opciones de la billetera', 'Wallet-Optionen'],
+  removeDevice: ['Remove from this device', 'Eliminar del dispositivo', 'Vom Gerät entfernen'],
+  removeOneCopy: ['Back up this wallet', 'Respaldar esta billetera', 'Diese Wallet sichern'],
+  removeWhat: [
+    'This removes this wallet’s keys, chats, contacts, groups, notes and vaults from this device. The XRPL account, funds, NFTs and existing backups remain unchanged.',
+    'Se eliminarán de este dispositivo las claves, chats, contactos, grupos, notas y bóvedas de esta billetera. La cuenta en XRPL, los fondos, los NFT y las copias existentes se mantienen.',
+    'Schlüssel, Chats, Kontakte, Gruppen, Notizen und Tresore dieser Wallet werden vom Gerät entfernt. XRPL-Konto, Guthaben, NFTs und vorhandene Sicherungen bleiben erhalten.',
+  ],
+  removeRecovery: [
+    'To recover access, keep the 24 and 12 words or an encrypted backup with private keys and its password. The words alone cannot restore local data.',
+    'Para recuperar el acceso necesitas las 24 y las 12 palabras, o una copia cifrada con claves privadas y su contraseña. Las palabras por sí solas no recuperan los datos locales.',
+    'Für den Zugang brauchst du die 24 und 12 Wörter oder eine Sicherung mit privaten Schlüsseln und Passwort. Die Wörter allein stellen lokale Daten nicht wieder her.',
+  ],
+  removeAssets: [
+    'This wallet still holds assets.',
+    'Esta billetera todavía tiene activos.',
+    'Diese Wallet enthält noch Vermögenswerte.',
+  ],
+  removeUnknown: [
+    'Some balances could not be checked. There may be funds or NFTs.',
+    'No se pudo comprobar todo el saldo. Puede haber fondos o NFT.',
+    'Nicht alle Bestände konnten geprüft werden. Guthaben oder NFTs sind möglich.',
+  ],
+  removeTokens: ['Tokens with a balance', 'Tokens con saldo', 'Token mit Guthaben'],
+  removePending: [
+    'Pending operations will lose local tracking. Removing the wallet cannot cancel a submitted transaction. Resolve them first to create a backup.',
+    'Perderás el seguimiento de las operaciones pendientes. Eliminar la billetera no cancela lo ya enviado. Resuélvelas antes de hacer una copia.',
+    'Offene Vorgänge werden nicht mehr verfolgt. Gesendete Transaktionen bleiben bestehen. Vor dem Sichern offene Vorgänge abschließen.',
+  ],
+  removeCheck: [
+    'I understand that I may lose access permanently without a backup.',
+    'Entiendo que sin respaldo puedo perder el acceso para siempre.',
+    'Mir ist klar, dass ich ohne Sicherung dauerhaft den Zugriff verlieren kann.',
+  ],
+  removeDone: [
+    'Wallet removed from this device',
+    'Billetera eliminada de este dispositivo',
+    'Wallet vom Gerät entfernt',
+  ],
+  removeLast: [
+    'This network will have no wallet selected. Your app PIN and settings will stay in place.',
+    'Esta red quedará sin billeteras. Mantendrás el PIN y los ajustes de la app.',
+    'Für dieses Netzwerk bleibt keine Wallet. App-PIN und Einstellungen bleiben erhalten.',
+  ],
+  removeQueued: [
+    'I understand I will lose local tracking of pending operations.',
+    'Acepto perder el seguimiento local de las operaciones pendientes.',
+    'Ich akzeptiere den Verlust der lokalen Nachverfolgung offener Vorgänge.',
+  ],
+  removeCopyHint: [
+    'Only this wallet will be copied. Enable private keys to recover access without the words. Saving a backup never removes the wallet.',
+    'Solo se copiará esta billetera. Incluye las claves privadas para recuperar el acceso sin las palabras. Guardar una copia no elimina la billetera.',
+    'Nur diese Wallet wird gesichert. Mit privaten Schlüsseln ist die Wiederherstellung ohne Wörter möglich. Sichern entfernt die Wallet nicht.',
+  ],
+  removeUnverified: [
+    'I understand there may be assets that could not be verified.',
+    'Entiendo que puede haber activos sin verificar.',
+    'Mir ist klar, dass ungeprüfte Bestände vorhanden sein können.',
+  ],
   payTitle: ['Send and receive', 'Enviar y recibir', 'Senden und empfangen'],
   payIn: ['Receive funds', 'Recibir fondos', 'Guthaben empfangen'],
   payOut: ['Send XRP or tokens', 'Enviar XRP o tokens', 'XRP oder Token senden'],

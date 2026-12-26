@@ -81,16 +81,19 @@ export function Button({
   icon,
   onPress,
   alt,
+  destructive,
   disabled,
 }: {
   label: string
   icon?: Glyph
   onPress: () => void
   alt?: boolean
+  destructive?: boolean
   disabled?: boolean
 }) {
   const c = useContext(Colors)
-  const fg = alt ? c.accent : c.onAccent
+  const accent = destructive ? '#AE2636' : c.accent
+  const fg = alt ? accent : destructive ? '#FFFFFF' : c.onAccent
   return (
     <Touch
       label={label}
@@ -102,9 +105,9 @@ export function Button({
         paddingHorizontal: 16,
         paddingVertical: 12,
         borderRadius: 12,
-        backgroundColor: alt ? 'transparent' : c.accent,
+        backgroundColor: alt ? 'transparent' : accent,
         borderWidth: 1.4,
-        borderColor: c.accent,
+        borderColor: accent,
       }}
     >
       {alt && icon && <Icon name={icon} color={fg} />}
