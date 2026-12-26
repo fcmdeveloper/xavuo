@@ -30,6 +30,19 @@ Cada solicitud o perfil usa un Payment de 1 drop con comisión máxima de 100 dr
 
 En un ensayo con el código móvil ejecutado en Node y dos cuentas efímeras de Testnet se validaron una solicitud y un perfil ficticio de respuesta. Cada Memo ocupó 947 bytes y cada comisión fue de 10 drops. La solicitud quedó aislada antes de verificar la tarjeta. Ambas cuentas recuperaron los dos eventos sin usar la caché de mensajes.
 
+### Comprobaciones de la fase 4
+
+La versión `c4ee1f6` se instaló sobre la anterior y arrancó en iOS y Android físicos. El APK instalado coincidió con el de desarrollo por SHA-256. La firma y el identificador de la compilación para iOS se verificaron antes de instalarla.
+
+Para repetir la prueba entre teléfonos que ya tienen un chat verificado, conserva ambas instalaciones y usa datos ficticios.
+
+1. Comprueba que el PIN abre el historial anterior y que puedes cambiar de avatar. Guarda un nombre y un avatar diferentes en cada dispositivo. El guardado es local.
+2. Abre los detalles del chat en cada dispositivo. Para ensayar el envío cifrado, confirma **Compartir perfil** una vez por sentido. Deja Mensajes abierto en el otro teléfono. Comprueba el nombre y avatar entrantes y una sola burbuja por envío validado.
+3. En un teléfono, guarda un alias de prueba para el contacto. Búscalo en Mensajes y verifica que el nombre compartido sigue en los detalles y el alias solo aparece en el equipo que lo guardó. Cierra y vuelve a abrir la app para comprobar la persistencia. Si el contacto tenía un alias anterior, restáuralo al terminar.
+4. Desactiva temporalmente la conexión si quieres repetir la búsqueda local sin red. Tras reconectar, comprueba que las entradas siguen sin duplicarse. Las solicitudes de desconocidos requieren una identidad diferente a las ya vinculadas.
+
+Las pruebas de `mobile/test/social.test.ts` se ejecutan sin publicar transacciones. Cubren 33 remitentes sintéticos con textos de 712 bytes, duplicados, una conversación verificada y la recuperación de una solicitud tras liberar espacio y volver a leer el historial. El archivo cifrado de prueba con 32 solicitudes y un mensaje ocupó unos 93 KiB con una prueba de sesión simulada. La cifra depende de los datos del perfil. También se verifican el orden de revisiones en un mismo ledger, la búsqueda local tras reabrir, el límite de comisión y la conciliación de perfiles pendientes sin duplicados.
+
 ## Prueba entre dos teléfonos
 
 1. Usa identidades **diferentes**. En Mensajes → +, un perfil creado en la primera versión pide las dos frases de prueba originales una sola vez. Escribe las 24 palabras en el primer campo y las 12 adicionales en el segundo. En cada campo conserva el orden original y separa las palabras con espacios, sin números ni comas. Pulsa **Activar mensajería**. Se exige una coincidencia exacta de cuenta y huella antes de guardar las claves dentro del perfil cifrado. Si no tienes las frases, conserva la instalación y sus datos.

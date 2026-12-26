@@ -148,3 +148,95 @@ test('a payment with a recomputed hash but an invalid account signature is never
     .toUpperCase()
   assert.equal(merge(b, [{ ...row, hash, tx_json: tampered }], 110).requests, undefined)
 })
+
+test('a full encrypted inbox survives restart, keeps trusted chats and refills after a decline', async (t) => {
+  const recipient = await user()
+  const friend = await user()
+  const known = pair(recipient, card(friend))
+  const senders = []
+  for (let n = 0; n < 33; n++) senders.push(await user())
+  // Exercise the largest supported single-Memo text from each distinct account.
+  const rows = []
+  for (const sender of senders) rows.push((await payment(sender, recipient, 'x'.repeat(712))).row)
+  const chat = (await payment(friend, recipient, 'trusted')).row
+  const full = merge(known, [...rows, chat, ...rows], 110)
+  assert.equal(full.requests?.length, 32)
+  assert.equal(new Set(full.requests?.map((x) => x.from)).size, 32)
+  assert.deepEqual(full.letters.map((x) => x.text), ['trusted'])
+  const session = { key: randomBytes(32), proof: 'p'.repeat(128) }
+  const encrypted = encodeProfile(full, session, await random())
+  const bytes = Buffer.byteLength(encrypted)
+  t.diagnostic('Encrypted test profile with 32 requests and one chat: ' + bytes + ' bytes')
+  assert.ok(bytes < 1024 * 1024)
+  const restored = decodeProfile(encrypted, session)
+  const first = restored.requests![0]
+  const declined = dismiss(restored, first)
+  const refilled = merge(declined, rows, 110)
+  assert.equal(refilled.requests?.length, 32)
+  assert.ok(!refilled.requests?.some((r) => r.from === first.from))
+  assert.ok(refilled.requests?.some((r) => r.from === senders[32].account))
+  const accepted = link(refilled, card(senders[32]), senders[32].account)
+  const reread = merge(accepted, [rows[32], chat], 110)
+  assert.equal(reread.requests?.length, 31)
+  assert.equal(reread.letters.length, 2)
+  assert.equal(reread.letters.find((x) => x.from === senders[32].account)?.text.length, 712)
+})
+
+test('offline alias and avatar survive profile revisions, out-of-order sync and removal of the alias', async () => {
+  const a = await user()
+  const b = await user()
+  const peer = card(a)
+  const first = await payment(a, b, update)
+  const newer = { name: 'Sol', bio: 'Perfil de prueba', avatar: 2 }
+  const second = await payment(a, b, { kind: 'profile', value: newer }, 2)
+  // Both revisions in the same ledger, with the newer one encountered first.
+  const prior = { ...first.row, ledger_index: 102, meta: { ...first.row.meta, TransactionIndex: 4 } }
+  const latest = { ...second.row, meta: { ...second.row.meta, TransactionIndex: 5 } }
+  const received = merge(pair(b, peer), [latest], 102)
+  const offline = setAlias({ ...received, persona }, a.account, 'Contacto local')
+  const session = { key: randomBytes(32), proof: 'mock' }
+  const blob = encodeProfile(offline, session, await random())
+  assert.ok(!blob.includes('Contacto local'))
+  const restored = decodeProfile(blob, session)
+  assert.deepEqual(restored.persona, persona)
+  assert.equal(conversations(restored, 'LOCAL')[0].name, 'Contacto local')
+  const replayed = merge(restored, [prior, latest, prior], 102)
+  assert.equal(replayed.letters.length, 2)
+  assert.deepEqual(conversations(replayed, 'sol')[0].persona, newer)
+  assert.equal(conversations(replayed, a.account)[0].name, 'Contacto local')
+  assert.equal(conversations(setAlias(replayed, a.account, ''))[0].name, 'Sol')
+})
+
+test('profile sends enforce Testnet limits, survive an offline restart and reconcile only once', async () => {
+  const sender = await user()
+  const receiver = await user()
+  const peer = card(receiver)
+  const local = setAlias(pair(sender, peer), receiver.account, 'Private label')
+  const session = { key: randomBytes(32), proof: 'mock' }
+  await assert.rejects(prepare(local, peer, update, random, 7, 100, '101'))
+  const pending = await prepare(local, peer, update, random, 7, 100, '100')
+  const tx = decode(pending.blob)
+  assert.equal(tx.Account, sender.account)
+  assert.equal(tx.Destination, receiver.account)
+  assert.equal(tx.Amount, '1')
+  assert.equal(tx.Fee, '100')
+  assert.equal(tx.LastLedgerSequence, 112)
+  const saved = encodeProfile({ ...local, pending }, session, await random())
+  const restored = decodeProfile(saved, session)
+  assert.equal(restored.pending?.blob, pending.blob)
+  await assert.rejects(prepare(restored, peer, update, random, 8, 101, '10'))
+  const row = {
+    validated: true,
+    hash: pending.hash,
+    ledger_index: 101,
+    meta: { TransactionResult: 'tesSUCCESS', delivered_amount: '1' },
+    tx_json: tx,
+  }
+  const completed = merge(restored, [row, row], 101)
+  assert.equal(completed.pending, undefined)
+  assert.deepEqual(completed.letters.map((letter) => letter.event), [update])
+  const recipient = merge(pair(receiver, card(sender)), [row, row], 101)
+  assert.equal(conversations(recipient)[0].name, persona.name)
+  assert.equal(conversations(recipient, 'Private label').length, 0)
+  assert.equal(conversations(completed)[0].name, 'Private label')
+})
