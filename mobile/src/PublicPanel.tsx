@@ -5,6 +5,7 @@ import type { Profile } from './core'
 import { Touch, Colors, Icon } from './motion'
 import { Button, T, row } from './ui'
 import { DialogContext, toneColor } from './dialog'
+import { avatarSession } from './avatarCache'
 import { publicAvatarId } from './nfts'
 import { Artwork, NFTChoice } from './NFTChoice'
 import { network, type Active, type Save, publishIdentity } from './transport'
@@ -15,13 +16,28 @@ import { visibility, toggleField } from './profileVisibility'
 import { conversations, displayContact, needsPublicProfile } from './social'
 
 // Only visible, verified contacts. Keep reads bounded and scoped to the current wallet.
-function usePublished(p: Profile, addresses: string[], revision = '', avatarOnly = false) {
+function usePublished(
+  p: Profile,
+  addresses: string[],
+  revision = '',
+  mode: 'contacts' | 'avatar' | 'editor' = 'contacts'
+) {
+  const avatarOnly = mode === 'avatar'
+  const session = avatarSession()
+  const cache = mode === 'editor' ? undefined : session.published
   const scope = walletId(p) + ':' + revision
   const ids = addresses.filter((a) => a && !p.blocked?.includes(a)).join(',')
-  const [data, set] = useState<{ scope: string; people: Record<string, PublicIdentity> }>({
-    scope,
-    people: {},
-  })
+  const initial = React.useMemo(() => {
+    const people: Record<string, PublicIdentity> = {}
+    if (cache && ids) {
+      for (const address of ids.split(',')) {
+        const item = cache.get(mode + ':' + address)
+        if (item) people[address] = item
+      }
+    }
+    return people
+  }, [cache, ids, mode, scope])
+  const [data, set] = useState({ scope, people: initial })
   useEffect(() => {
     const list = ids ? ids.split(',') : []
     if (!list.length) return
@@ -30,12 +46,12 @@ function usePublished(p: Profile, addresses: string[], revision = '', avatarOnly
     const active = () => {
       try {
         requireWallet(p)
-        return live
+        return live && session === avatarSession()
       } catch {
         return false
       }
     }
-    const people: Record<string, PublicIdentity> = {}
+    const people = { ...initial }
     async function refresh() {
       if (running || !active()) return
       running = true
@@ -43,15 +59,19 @@ function usePublished(p: Profile, addresses: string[], revision = '', avatarOnly
       async function read() {
         while (active() && queue.length) {
           const address = queue.shift()!
+          const key = mode + ':' + address
           try {
             const item = await network(
               active,
               (call, n) => readPublic(call, n, address, realm(p), people[address], avatarOnly),
               true
             )
-            if (active()) people[address] = item
+            if (active()) {
+              people[address] = item
+              cache?.remember(key, item)
+            }
           } catch {
-            delete people[address]
+            if (!cache?.get(key)) delete people[address]
           }
           if (active()) set({ scope, people: { ...people } })
         }
@@ -65,11 +85,11 @@ function usePublished(p: Profile, addresses: string[], revision = '', avatarOnly
       live = false
       clearInterval(timer)
     }
-  }, [ids, scope, revision, avatarOnly])
-  return scope === data.scope ? data.people : {}
+  }, [ids, scope, initial, avatarOnly, mode, cache, session])
+  return scope === data.scope ? data.people : initial
 }
 export function SelfAvatar({ p, children, size }: { p: Profile; children: React.ReactNode; size: number }) {
-  const self = usePublished(p, [p.account], p.publicJob?.hash, true)[p.account]
+  const self = usePublished(p, [p.account], p.publicJob?.hash, 'avatar')[p.account]
   return self?.token ? <Artwork token={self.token} size={size} /> : <>{children}</>
 }
 export function useContacts(p: Profile, only?: string) {
@@ -89,7 +109,9 @@ export function PublicPanel({ p, t, busy, run }: Props) {
   const [expanded, toggle] = useState(false),
     [rev, reload] = useState(0),
     [status, say] = useState<Key>()
-  const self = usePublished(p, [p.account], String(rev) + (p.publicJob?.hash ?? ''))[p.account]
+  const self = usePublished(p, [p.account], String(rev) + (p.publicJob?.hash ?? ''), 'editor')[
+    p.account
+  ]
   function check() {
     run(async (active, save, current) => {
       if (!current.publicJob) return

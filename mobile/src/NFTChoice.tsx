@@ -17,19 +17,21 @@ import {
 } from './nfts'
 import { avatarWallets, type WatchAddress } from './nftWatch'
 import { short } from './social'
-import { thumbnailFor } from './ipfs'
+import { cachedThumbnail, thumbnailFor } from './ipfs'
+import { avatarSession } from './avatarCache'
 import type { Tr } from './workspace'
 import { sha256 } from '@noble/hashes/sha2.js'
 import { hex } from '@scure/base'
 import { dark } from './avatars'
-const pending = new Map<string, Promise<Token[]>>()
 async function load(account: string, source: Source) {
   const realm = selected()
+  const session = avatarSession()
+  const pending = session.loading
   const key = realm + source + sourceAccount(account, source, realm)
   const job = pending.get(key)
   if (job) return job
   const request = network(
-    () => selected() === realm,
+    () => selected() === realm && session === avatarSession(),
     (call, n) => avatarTokens(call, n, account, source, realm),
     true
   ).finally(() => pending.delete(key))
@@ -38,7 +40,8 @@ async function load(account: string, source: Source) {
 }
 export function Artwork({ token, size }: { token: Token; size: number }) {
   const [failed, fail] = useState(false)
-  const [media, setMedia] = useState<{ path: string; uri: string }>()
+  const session = avatarSession()
+  const [media, setMedia] = useState<{ path: string; uri: string; session: typeof session }>()
   const path = token.ipfs
   const realm = selected()
   useEffect(() => {
@@ -50,17 +53,21 @@ export function Artwork({ token, size }: { token: Token; size: number }) {
         (gateway, key) => NativeModules.XavuoDevice.nftMedia(gateway, key),
         () => realm === selected()
       ).then((uri) => {
-        if (live && uri && realm === selected()) setMedia({ path, uri })
+        if (live && uri && realm === selected() && session === avatarSession()) setMedia({ path, uri, session })
       })
     return () => {
       live = false
     }
-  }, [path, realm])
-  const uri = token.image ?? (media && media.path === path ? media.uri : undefined)
+  }, [path, realm, session])
+  const uri =
+    token.image ??
+    cachedThumbnail(path) ??
+    (media && media.path === path && media.session === session ? media.uri : undefined)
   if (uri && !failed)
     return (
       <Image
         source={{ uri }}
+        fadeDuration={0}
         style={{ width: size, height: size, borderRadius: size / 2 }}
         onError={() => fail(true)}
       />
@@ -104,7 +111,11 @@ export function VerifiedAvatar({
   const realm = selected()
   const c = useContext(Colors)
   const scope = realm + ':' + account + ':' + token
-  const [verified, update] = useState<{ scope: string; item: Token }>()
+  const session = avatarSession()
+  const [verified, update] = useState<{ scope: string; item: Token; session: typeof session } | undefined>(() => {
+    const item = session.verified.get(scope)
+    return item ? { scope, item, session } : undefined
+  })
   useEffect(() => {
     const parsed = parseNFT(token)
     if (!account || !parsed) return
@@ -116,14 +127,17 @@ export function VerifiedAvatar({
     }
     let active = true
     function check() {
-      if (!parsed || selected() !== realm) return
+      if (!parsed || selected() !== realm || session !== avatarSession()) return
       load(holder, parsed.source)
         .then((items) => {
           const item = items.find((x) => x.id === parsed.id)
-          if (active) update(item ? { scope, item } : undefined)
+          if (session !== avatarSession()) return
+          session.verified.remember(scope, item)
+          if (active) update(item ? { scope, item, session } : undefined)
         })
         .catch(() => {
-          if (active) update(undefined)
+          // A temporary error is not proof of a transfer. Never extend the cache on failure.
+          if (active && !session.verified.get(scope)) update(undefined)
         })
     }
     check()
@@ -132,8 +146,8 @@ export function VerifiedAvatar({
       active = false
       clearInterval(timer)
     }
-  }, [account, token, realm, scope])
-  if (!verified || verified.scope !== scope) return <>{fallback}</>
+  }, [account, token, realm, scope, session])
+  if (!verified || verified.scope !== scope || verified.session !== session) return <>{fallback}</>
   const image = <Artwork key={scope} token={verified.item} size={size} />
   if (!token.startsWith('w')) return image
   const badge = Math.max(14, Math.round(size * 0.32))

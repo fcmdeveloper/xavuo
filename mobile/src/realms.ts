@@ -1,5 +1,6 @@
 import type { Profile } from './core.ts'
 import { nodes, checkedLedger, financialKey } from './core.ts'
+import { resetAvatars } from './avatarCache.ts'
 import { appearance } from './avatars.ts'
 import { privateMode } from './privateMode.ts'
 export { privateMode }
@@ -73,6 +74,7 @@ export type PublicSpend = {
 type Confirm = (s: Spend | PublicSpend) => Promise<boolean>
 let current: { account: string; network: Realm; confirm?: Confirm } | undefined
 export function selectRuntime(p?: Profile, confirm?: Confirm) {
+  resetAvatars()
   current = p ? { account: p.account, network: realm(p), confirm } : undefined
 }
 export const selected = (): Realm => current?.network ?? 'Testnet'

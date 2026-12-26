@@ -1,3 +1,5 @@
+import { avatarSession } from './avatarCache.ts'
+
 // Only CIDs and simple path segments are passed to the native gateway clients.
 export function ipfsPath(uri: unknown) {
   if (typeof uri !== 'string' || uri.length > 512) return
@@ -36,11 +38,16 @@ export async function artwork(path: string, download: Download, active: () => bo
     path = next
   }
 }
-const cache = new Map<string, string>(),
-  pending = new Map<string, Promise<string | undefined>>()
+export function cachedThumbnail(path?: string) {
+  return path ? avatarSession().images.get(path) : undefined
+}
 let inflight = 0
 const waiting: Array<() => void> = []
 export function thumbnailFor(path: string, download: Download, active: () => boolean) {
+  const session = avatarSession()
+  const { images: cache, downloads: pending } = session
+  const live = () => session === avatarSession() && active()
+  if (!live()) return Promise.resolve(undefined)
   const cached = cache.get(path)
   if (cached) return Promise.resolve(cached)
   const job = pending.get(path)
@@ -49,8 +56,8 @@ export function thumbnailFor(path: string, download: Download, active: () => boo
     if (inflight >= 3) await new Promise<void>((done) => waiting.push(done))
     else inflight++
     try {
-      const data = await artwork(path, download, active)
-      if (data && active()) {
+      const data = await artwork(path, download, live)
+      if (data && live()) {
         if (cache.size >= 128) cache.delete(cache.keys().next().value!)
         cache.set(path, data)
         return data
