@@ -52,6 +52,7 @@ import {
   allowDeviceAccess,
   changePin,
   verifyCurrentPin,
+  verifyBio,
   PinStorageUncertain,
   PinBioCancelled,
   ReusedPin,
@@ -88,6 +89,8 @@ import { WordGuide, RecoveryGuide } from './src/WordGuide'
 import { prepareQuiz } from './src/wordCheck'
 import { BackupFields, readyWords } from './src/backup'
 
+import { PaymentsScreen } from './src/PaymentsScreen'
+import { TransferScreen } from './src/TransferScreen'
 type Page =
   | 'start'
   | 'welcome'
@@ -112,6 +115,8 @@ type Page =
   | 'audit'
   | 'editIdentity'
   | 'wallets'
+  | 'transfer'
+  | 'payments'
   | 'settings'
   | 'network'
   | 'fault'
@@ -408,7 +413,42 @@ function Client() {
       preferences([language, mode, Number(motion), Number(haptic)].join('')).catch(() => fail('storage'))
   }, [language, mode, motion, haptic, loaded])
 
+  const [picked, pick] = useState('')
+  const importedSettings = useRef('')
+  // Android's document picker backgrounds and locks the app. Retain ciphertext only.
+  useEffect(() => {
+    if (
+      picked &&
+      picked !== 'saved' &&
+      loaded &&
+      foreground &&
+      ((page === 'home' && profile) || page === 'welcome')
+    ) {
+      go('transfer')
+    }
+  }, [picked, loaded, foreground, page, profile])
+  useEffect(() => {
+    if (!picked) return
+    const timer = setTimeout(() => pick(''), picked === 'saved' ? 30000 : 300000)
+    return () => clearTimeout(timer)
+  }, [picked])
+  async function verifyAction(code: string) {
+    const session = key.current
+    if (!session || Date.now() < wait.current) return false
+    try {
+      if (biometric) await verifyBio(session, t('biometry'), t('cancel'))
+      else await verifyCurrentPin(code, session)
+      if (key.current !== session) return false
+      attempts.current = wait.current = 0
+      return true
+    } catch {
+      if (key.current === session && !biometric && ++attempts.current >= 3)
+        wait.current = Date.now() + Math.min(60000, 1000 * 2 ** (attempts.current - 3))
+      return false
+    }
+  }
   function wipe() {
+    importedSettings.current = ''
     input('')
     confirm('')
     backup(initial)
@@ -500,14 +540,14 @@ function Client() {
   const activity = useCallback(() => countdown.current?.touch(), [])
   const delay = openAccess ? 0 : profile ? delayFor(profile.idleMinutes) : 5
   useEffect(() => {
-    if (!profile && !words.mnemonic && !pending) return
+    if (!profile && !words.mnemonic && !pending && page !== 'transfer') return
     const timer = inactivity(delay, lockNow)
     countdown.current = timer
     return () => {
       timer.stop()
       countdown.current = undefined
     }
-  }, [profile?.account, !!words.mnemonic, !!pending, delay])
+  }, [profile?.account, !!words.mnemonic, !!pending, delay, page === 'transfer'])
   const [showDelay, toggleDelay] = useState(false)
   useEffect(() => {
     if (page !== 'settings') toggleDelay(false)
@@ -540,12 +580,17 @@ function Client() {
     }
     if (busy) return
     if ((page === 'chat' || page === 'audit') && chatBack.current?.()) return
+    if (page === 'transfer') {
+      pick('')
+      go(profile ? 'settings' : 'welcome')
+      return
+    }
     if (page === 'wallets') {
       fail(undefined)
       go('settings')
       return
     }
-    if (page === 'trust' || page === 'audit' || page === 'editIdentity') {
+    if (page === 'payments' || page === 'trust' || page === 'audit' || page === 'editIdentity') {
       go('profile')
       return
     }
@@ -919,7 +964,14 @@ function Client() {
           wait.current = 0
           key.current = next.session
           adopt(next.profile)
-          createdNow(page === 'pin')
+          const prefs = importedSettings.current
+          if (prefs && page === 'pin') {
+            lang(Number(prefs[0]))
+            theme(Number(prefs[1]))
+            mute(prefs[2] === '1')
+            vibrate(prefs[3] === '1')
+          }
+          createdNow(page === 'pin' && !prefs)
           wipe()
           go('success')
         } catch {
@@ -1269,6 +1321,25 @@ function Client() {
       return <NetworkSelector network={initialRealm} choose={setInitialRealm} busy={busy} />
     return <Button alt label={t('unlockWallets')} onPress={() => go(returnPage)} />
   }
+  const formScroll = useRef<React.ComponentRef<typeof ScrollView>>(null)
+  const startForm = useCallback(() => formScroll.current?.scrollTo({ y: 0, animated: false }), [])
+  function transferLink() {
+    return (
+      <>
+        {picked === 'saved' && <T color={c.accent}>{t('moveSaved')}</T>}
+        <Button
+          alt
+          icon="shield"
+          label={t(picked && picked !== 'saved' ? 'moveUnlock' : 'moveTitle')}
+          disabled={busy}
+          onPress={() => {
+            if (picked === 'saved') pick('')
+            go('transfer')
+          }}
+        />
+      </>
+    )
+  }
   function screen() {
     switch (page) {
       case 'fault':
@@ -1280,6 +1351,35 @@ function Client() {
         )
       case 'start':
         return null
+      case 'transfer':
+        return (
+          <TransferScreen
+            top={startForm}
+            p={profile}
+            t={t}
+            locked={!openAccess}
+            bio={biometric}
+            verify={verifyAction}
+            file={picked === 'saved' ? '' : picked}
+            pick={pick}
+            exit={() => go(profile ? 'settings' : 'welcome')}
+            settings={[language, mode, Number(motion), Number(haptic)].join('')}
+            save={async (next, prefs) => {
+              const session = key.current
+              if (profile) {
+                if (!session || profile !== latest.current || busy) throw Error()
+                await store(next, session, () => key.current === session)
+                if (key.current === session) go('home')
+              } else {
+                if (session || latest.current) throw Error()
+                wipe()
+                importedSettings.current = prefs
+                preview(next)
+                go('pin')
+              }
+            }}
+          />
+        )
       case 'welcome':
         return (
           <>
@@ -1306,6 +1406,7 @@ function Client() {
             <Rise delay={580} style={{ gap: 12 }}>
               <Button label={t('create')} icon="go" onPress={() => go('intro')} />
               <Button label={t('restore')} icon="recover" alt onPress={() => go('restore')} />
+              {transferLink()}
             </Rise>
             <Rise delay={720} style={{ paddingVertical: 8 }}>
               {initialRealm === 'Testnet' && hint('lab')}
@@ -1585,6 +1686,7 @@ function Client() {
                 <Icon name="go" />
               </Touch>
             )}
+            {profile && transferLink()}
             {profile &&
               section(
                 'protection',
@@ -1755,6 +1857,29 @@ function Client() {
             {profile && <Button alt label={t('lock')} disabled={busy} onPress={lockButton} icon="lock" />}
           </>
         )
+      case 'payments':
+        return (
+          profile && (
+            <PaymentsScreen
+              top={startForm}
+              p={profile}
+              t={t}
+              busy={busy}
+              bio={biometric}
+              verify={verifyAction}
+              run={(fn) => {
+                const session = key.current
+                if (!session || profile !== latest.current) return
+                job(async (active) =>
+                  fn(
+                    () => active() && key.current === session,
+                    (next) => store(next, session, active)
+                  )
+                )
+              }}
+            />
+          )
+        )
       case 'trust': {
         const session = key.current
         return (
@@ -1825,6 +1950,14 @@ function Client() {
                 <Icon name="go" color={c.muted} />
               </Touch>
             )}
+            {profile?.account ? (
+              <Button
+                icon="network"
+                disabled={busy}
+                label={t(profile.paymentJob ? 'payCheck' : 'payTitle')}
+                onPress={() => go('payments')}
+              />
+            ) : null}
             {profile && profile.account && (
               <PublicPanel
                 key={walletId(profile)}
@@ -2239,6 +2372,7 @@ function Client() {
                       <View style={{ flex: 1 }}>{screen()}</View>
                     ) : (
                       <ScrollView
+                        ref={formScroll}
                         key={page + tab + (profile ? walletId(profile) : '')}
                         refreshControl={pull}
                         contentContainerStyle={{ flexGrow: 1 }}

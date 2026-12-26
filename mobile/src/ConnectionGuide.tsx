@@ -11,6 +11,7 @@ const entries = [
   ['star', 'artData', 'artDetails'],
   ['plus', 'testFunds', 'testDetails'],
   ['messages', 'localAlerts', 'alertDetails'],
+  ['shield', 'moveTitle', 'moveNotice'],
 ] as const
 
 export function ConnectionGuide({ t }: { t: Tr }) {
@@ -29,6 +30,7 @@ export function ConnectionGuide({ t }: { t: Tr }) {
     ['ipfs.filebase.io', 'ipfs.aleph.cloud', 'gateway.pinata.cloud'],
     ['faucet.altnet.rippletest.net'],
     [endpoints('Testnet')[0].split('/')[2]],
+    [],
   ]
   return (
     <View style={{ gap: 10 }}>

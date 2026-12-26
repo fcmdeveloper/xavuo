@@ -91,7 +91,7 @@ const aad = (sender: string, recipient: string, mainnet?: boolean) =>
       '.' +
       url.encode(digest([mainnet ? 'XAVUO/mainnet/v2/direct' : 'XAVUO/testnet/v2/direct', sender, recipient]))
   )
-function wrapKey(secret: Uint8Array, pub: Uint8Array) {
+export function wrapKey(secret: Uint8Array, pub: Uint8Array) {
   const z = x25519.getSharedSecret(secret, pub)
   try {
     return sha256

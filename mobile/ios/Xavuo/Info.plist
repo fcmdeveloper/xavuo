@@ -12,8 +12,10 @@
 	</array>
 	<key>NSFaceIDUsageDescription</key>
 	<string>Desbloquea tu perfil local de XAVUO Testnet con Face ID.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Transfiere una copia cifrada entre tus teléfonos en la misma Wi-Fi al vincularlos con un QR.</string>
 	<key>NSCameraUsageDescription</key>
-	<string>Scan XAVUO Testnet contact and group encryption QR codes on this device.</string>
+	<string>Escanea códigos QR de contactos, grupos o migración de XAVUO.</string>
 	<key>CADisableMinimumFrameDurationOnPhone</key>
 	<true/>
 	<key>CFBundleDevelopmentRegion</key>

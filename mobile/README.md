@@ -2,6 +2,42 @@
 
 **Cliente experimental sin auditoría.** Testnet es la red inicial. Los laboratorios, el faucet, la gestión de grupos, los respaldos en XRPL y la creación de líneas de confianza siguen en Testnet. La compilación normal permite consultar direcciones públicas de Mainnet. La firma en Mainnet queda desactivada por defecto.
 
+## Copias y migración
+
+En **Ajustes → Copias y migración** o desde la bienvenida se puede recibir una copia. El origen debe estar desbloqueado y requiere una nueva autenticación. **Incluir claves privadas** está desactivado inicialmente y abarca todas las billeteras de ambas redes. Si lo activas, quien abra la copia puede firmar y gastar. El origen conserva el acceso. Si lo dejas apagado, cada billetera nueva requiere las dos frases originales, cuya identidad se comprueba antes de incorporarla.
+
+- **Guardar copia cifrada** genera un archivo .xavuo. Elige una contraseña exclusiva y aleatoria de al menos 16 caracteres. No se puede restablecer. El proveedor de archivos puede sincronizarlo en la nube. Elige almacenamiento local para evitarlo. En Android vuelve a desbloquear tras usar el selector y toca **Abrir copia elegida** si hace falta.
+- **Recibir por Wi-Fi** muestra un QR público de un solo uso durante tres minutos. En el origen selecciona **Enviar a otro teléfono**. Usa la misma Wi-Fi privada con comunicación IPv4 entre equipos y permite acceso local y cámara. Coteja el código en persona antes de enviar. Tras la entrega, compara el segundo código antes de importar. Cancela si no coinciden. Mantén ambos equipos en primer plano. El transporte no usa XRPL ni un servidor externo.
+- El destino conserva las billeteras existentes. Se omiten coincidencias por red y cuenta, sin mezclar sus historiales. Una instalación nueva define su propio PIN y recupera idioma, tema, movimiento y vibración. En una instalación existente prevalecen los ajustes globales locales. Los contactos, preferencias de billetera, chats, espacios, archivos de lectura MLS y las bóvedas con sus versiones viajan cifrados. Las contraseñas de bóveda siguen siendo necesarias. No se copian frases, PIN, biometría, envío inmediato, permisos de avisos ni sesiones MLS activas. Vuelve a vincular MLS. Resuelve primero las operaciones pendientes.
+- El formato versión 1 usa AES-256-GCM por billetera con HKDF-SHA256 y vincula red, dirección y huella. El archivo cifra también el conjunto con PBKDF2-HMAC-SHA256 de 600.000 iteraciones, sal de 32 bytes y nonce de 12 bytes. El transporte local usa JWE compacto ECDH-ES+A256KW con X25519 efímero y A256GCM. Se limita el paquete a 1.600.000 bytes y se comprueba el tamaño combinado antes de guardar en el almacén de 1 MiB. Conserva las frases originales fuera del teléfono. El mecanismo sigue pendiente de auditoría.
+
+## Transferencias y regalos
+
+Abre **Mi identidad → Enviar y recibir**. El QR de recepción contiene la dirección clásica sin etiqueta ni red. Comprueba la red en los dos equipos. En Testnet también está el faucet en el saldo. Para fondear desde otra billetera de XAVUO, abre la de origen y elige el destino en **Mis billeteras**. Solo aparecen las de la misma red. El depósito inicial de XRP debe cubrir la [reserva base](https://xrpl.org/docs/concepts/accounts/reserves).
+
+- Los [pagos](https://xrpl.org/docs/references/protocol/transactions/types/payment) permiten XRP y tokens de líneas con saldo positivo. Verifica importe, emisor, destino y etiqueta. Se exige una línea compatible con margen suficiente al recibir tokens, salvo devolución al emisor. Se excluyen conversiones, pagos parciales, MPT y rutas que requieran comisión de emisor.
+- **Regalar un NFT** crea una [oferta de venta dirigida](https://xrpl.org/docs/references/protocol/transactions/types/nftokencreateoffer) de 0 XRP sin fecha de caducidad. El propietario conserva el NFT hasta la aceptación. En **Buscar regalos por remitente** indica su dirección para consultar y [aceptar](https://xrpl.org/docs/references/protocol/transactions/types/nftokenacceptoffer). **Mis regalos enviados** permite cancelar una oferta abierta. Las ofertas abiertas al público y las compras no están disponibles. Se presupone conservadoramente una reserva incremental al aceptar o crear una oferta.
+- Revisa cada operación y autentícate con biometría si está activa o con el PIN, incluso con el bloqueo automático desactivado. Se vuelven a comprobar red, datos, secuencia, reserva y comisión (máximo 100 drops). La confirmación rápida de chat no se aplica. Un cambio de condiciones requiere otra revisión. Los importes, direcciones, etiquetas y operaciones NFT quedan públicos. Una operación fallida validada puede consumir comisión.
+- El cliente persiste el hash antes del único intento de envío. En caso de interrupción, usa **Comprobar transacción**. Solo consulta y coteja el resultado validado o verifica expiración con cobertura suficiente. Una respuesta provisional no acredita la entrega.
+
+### Comprobación en XRPL Testnet
+
+Con dos cuentas efímeras se validaron nueve operaciones. El cliente firmó y reconcilió el pago de XRP, la devolución al emisor y las cuatro operaciones de regalo. Un laboratorio local creó la línea, emitió el token ficticio XVT y acuñó el NFT. El laboratorio sustituyó el diálogo de autorización por un consentimiento acotado a esas cuentas. Este ensayo no evalúa la biometría ni usa fondos reales.
+
+| Operación | Hash en Testnet |
+| --- | --- |
+| 1 drop | `898188266DA9D33C50FA6C55784422EB99B16AA893515683D2B164431AB0EACC` |
+| Línea XVT | `706FF076CE5AAA3EFAEEB42BADCAE39E3322765ABBADA4C5658CA7B012EE5FD8` |
+| Emisión de 2 XVT | `296E6E5CFF1BF29878739211A5D93FCDC65E4FC6BFA759FA3BC8303219285908` |
+| Devolución de 1 XVT | `C8996E9B512E9160FCA6037A6748EF079580919A78D63BE0468F2F7ABD441BA2` |
+| Creación del NFT | `EF298056F3EB08E3A7FB632B33E80E02F7E87AA3B16E104FA8426041F11587AA` |
+| Primera oferta dirigida | `130697C750C133D2AD8CA9CE1C899A6E4C11B522B6D557B40928A67FBEE4AF0A` |
+| Cancelación | `AAD0F8040F54CB4B60B7DD784F81AB7E884850E85BD194A905C3A20B09CFB7E1` |
+| Segunda oferta dirigida | `F47E929F753AF1FBA899B4831B0037836CE82603A0E5BF81D7BE3ACAABE1CF1B` |
+| Aceptación | `7C0E6EADAA55DAD86A371E742AE8368CF766B8B4F0F175C6696931D2F62B066E` |
+
+Una lectura posterior de `account_nfts` confirmó el mismo identificador en la cuenta de destino. Las operaciones entre dos titulares de un token con un emisor distinto se cubrieron con respuestas simuladas.
+
 ## Creación y recuperación
 
 La primera identidad y **Ajustes → Red y billeteras → Crear billetera** usan el mismo recorrido. Solo se presenta la palabra actual al anotar. Repasar una frase reinicia su comprobación. Cancelar descarta el alta sin cambiar las billeteras existentes. El alta se interrumpe si XAVUO se bloquea. Nunca compartas las palabras ni hagas capturas.
@@ -18,7 +54,7 @@ En **Ajustes → Red y billeteras** selecciona una sola red y una identidad. Una
 
 - Una dirección clásica por sí sola no identifica la red. **Mi identidad → Billeteras NFT** guarda referencias de consulta asociadas a la red elegida. La lista se consulta al abrir una dirección y no concede derechos de avatar, acceso ni firma. Sin billetera activa se puede consultar desde el selector.
 - La compilación privada permite elegir la red al crear o recuperar una identidad XAVUO. Cada billetera nueva usa palabras propias. Es necesario conservar las dos frases de cada una. No introduzcas semillas de otras aplicaciones. Los dominios de derivación, huella y cifrado separan las redes. Los códigos de contacto llevan el prefijo `xavuo-tn-v2` o `xavuo-mn-v2`. Compara la huella con el contacto por un medio independiente.
-- La creación es local y gratuita. La activación de Mainnet requiere XRP real. **Esta versión no permite retirar el saldo ni eliminar una cuenta del ledger.** El chat directo, los eventos de contacto y los recibos tienen una confirmación de gasto por transacción. La app comprueba red, destinatario, saldo estimado por encima de la reserva y comisión. Solo permite entregar 1 drop y hasta 100 drops de comisión. No hay reenvío automático. Un pago fallido incluido en el ledger puede cobrar comisión.
+- La creación es local y gratuita. La activación de Mainnet requiere XRP real. Permite enviar saldo disponible. La reserva permanece en la cuenta y no se ofrece eliminarla. El chat directo, los eventos de contacto y los recibos tienen una confirmación de gasto por transacción. La app comprueba red, destinatario, saldo estimado por encima de la reserva y comisión. Cada entrega de mensajería usa 1 drop y hasta 100 drops de comisión. No hay reenvío automático. Un pago fallido incluido en el ledger puede cobrar comisión.
 - Mainnet admite mensajes directos, contactos, notas locales, NFT y consultas de saldo, actividad y líneas. La app mantiene el bloqueo mientras haya claves de Mainnet en cualquier perfil. Las identidades comparten el mismo almacén local cifrado y el mismo desbloqueo del dispositivo. La separación de datos es lógica. Una persona que desbloquee la app puede cambiar de billetera.
 - El lector comprueba la red 1 o 0, la frescura y la cobertura mediante [server_info](https://xrpl.org/docs/references/http-websocket-apis/public-api-methods/server-info-methods/server_info) en [nodos públicos XRPL](https://xrpl.org/docs/tutorials/public-servers). El nodo ve la IP y las consultas. El ledger publica direcciones, horas, importes, comisiones y Memos cifrados. El primer inicio y el logo de XAVUO muestran el recorrido de un mensaje directo.
 - El indicador de compilación privada se resuelve al empaquetar con Metro. Su ausencia deshabilita la firma real. No es una barrera contra quien modifique el código. Ninguna compilación está aprobada para distribución. Las pruebas automatizadas del flujo de gasto usan conexiones simuladas y material efímero.

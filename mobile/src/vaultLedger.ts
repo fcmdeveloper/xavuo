@@ -45,6 +45,7 @@ export async function prepareNote(
     p.mainnet ||
     !p.keys ||
     p.pending ||
+    p.paymentJob ||
     p.publicJob ||
     p.trustJob ||
     p.vaultJob ||

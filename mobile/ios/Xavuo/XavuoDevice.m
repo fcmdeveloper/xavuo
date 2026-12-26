@@ -26,4 +26,9 @@ RCT_EXTERN_METHOD(hasTones:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseR
 RCT_EXTERN_METHOD(alertTone:(nonnull NSNumber *)choice)
 RCT_EXTERN_METHOD(mls:(NSString *)input resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
 RCT_EXTERN_METHOD(mlsCheck:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
+RCT_EXTERN_METHOD(backupDocument:(NSString *)payload resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
+RCT_EXTERN_METHOD(listenMove:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
+RCT_EXTERN_METHOD(readMove:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
+RCT_EXTERN_METHOD(sendMove:(NSString *)host port:(nonnull NSNumber *)port packet:(NSString *)packet resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
+RCT_EXTERN_METHOD(stopMove)
 @end

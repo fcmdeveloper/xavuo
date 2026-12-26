@@ -72,13 +72,137 @@ class XavuoDevice(private val app: ReactApplicationContext) : ReactContextBaseJa
     return "data:image/jpeg;base64," + Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
   }
 
+  // The document provider only receives or returns ciphertext.
+  private var document: Pair<String,Promise>? = null
+  private val picker = object : BaseActivityEventListener() {
+    override fun onActivityResult(activity: android.app.Activity, requestCode: Int, resultCode: Int, data: android.content.Intent?) {
+      if (requestCode != 47021) return
+      val (payload, promise) = document ?: return
+      document = null
+      val uri = data?.data
+      if (resultCode != android.app.Activity.RESULT_OK || uri == null) { promise.resolve(null); return }
+      Thread {
+        runSafe(promise) {
+          require(uri.scheme == "content")
+          if (payload.isEmpty()) {
+            val output = java.io.ByteArrayOutputStream()
+            checkNotNull(app.contentResolver.openInputStream(uri)).use { input ->
+              val bytes = ByteArray(16384)
+              while (true) {
+                val n = input.read(bytes)
+                if (n < 0) break
+                require(output.size()+n <= 1600000)
+                output.write(bytes,0,n)
+              }
+            }
+            val fileData = output.toString("US-ASCII")
+            require(fileData.startsWith("XAVUO-BACKUP-1."))
+            fileData
+          } else {
+            checkNotNull(app.contentResolver.openOutputStream(uri,"wt")).use { it.write(payload.toByteArray(Charsets.US_ASCII)) }
+            "saved"
+          }
+        }
+      }.start()
+    }
+  }
+  @ReactMethod fun backupDocument(payload: String, p: Promise) {
+    app.runOnUiQueueThread {
+      try {
+        require(document==null && (payload.isEmpty() || (payload.startsWith("XAVUO-BACKUP-1.") && payload.length<=1600000)))
+        val save = payload.isNotEmpty()
+        val intent = android.content.Intent(if (save) android.content.Intent.ACTION_CREATE_DOCUMENT else android.content.Intent.ACTION_OPEN_DOCUMENT)
+        intent.type = if (save) "application/octet-stream" else "*/*"
+        intent.addCategory(android.content.Intent.CATEGORY_OPENABLE)
+        if(save) intent.putExtra(android.content.Intent.EXTRA_TITLE,"XAVUO-"+System.currentTimeMillis()+".xavuo")
+        checkNotNull(app.currentActivity).startActivityForResult(intent,47021)
+        document = Pair(payload,p)
+      } catch (_: Exception) { p.reject("DOCUMENT","Unavailable") }
+    }
+  }
+  @Volatile private var listener: java.net.ServerSocket? = null
+  @Volatile private var connection: java.net.Socket? = null
+  private fun wifi(): android.net.LinkAddress {
+    val manager = app.getSystemService(android.net.ConnectivityManager::class.java)
+    val net = checkNotNull(manager.activeNetwork)
+    require(manager.getNetworkCapabilities(net)?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI)==true)
+    return checkNotNull(manager.getLinkProperties(net)).linkAddresses.first { it.address is java.net.Inet4Address && it.address.isSiteLocalAddress && it.prefixLength in 1..30 }
+  }
+  private fun neighbor(local: android.net.LinkAddress, peer: java.net.InetAddress) {
+    require(peer is java.net.Inet4Address && peer.isSiteLocalAddress && peer != local.address)
+    val mask = -1 shl (32-local.prefixLength)
+    fun subnet(ip:java.net.InetAddress)=java.nio.ByteBuffer.wrap(ip.address).int and mask
+    require(subnet(peer)==subnet(local.address))
+  }
+  @ReactMethod fun stopMove() {
+    runCatching { listener?.close() }
+    runCatching { connection?.close() }
+    listener=null
+    connection=null
+  }
+  @ReactMethod fun listenMove(p:Promise) {
+    stopMove()
+    runSafe(p) {
+      val address=wifi().address
+      val server=java.net.ServerSocket(0,1,address)
+      server.soTimeout=180000
+      listener=server
+      address.hostAddress + "|" + server.localPort
+    }
+  }
+  @ReactMethod fun readMove(p:Promise) {
+    val server=listener
+    Thread {
+      runSafe(p) {
+        checkNotNull(server).use {
+          server.accept().use { peer ->
+            if(listener!==server) throw java.io.IOException()
+            connection=peer
+            server.close()
+            neighbor(wifi(),peer.inetAddress)
+            peer.soTimeout=15000
+            val input=java.io.DataInputStream(peer.getInputStream())
+            val size=input.readInt()
+            require(size in 100..1600000)
+            val content=ByteArray(size)
+            input.readFully(content)
+            String(content,Charsets.US_ASCII)
+          }
+        }
+      }
+    }.start()
+  }
+  @ReactMethod fun sendMove(host:String,port:Int,packet:String,p:Promise) {
+    stopMove()
+    val socket=java.net.Socket()
+    connection=socket
+    Thread {
+      runSafe(p) {
+        socket.use {
+          require(port in 10240..65535 && packet.length in 100..1600000 && host.matches(Regex("[0-9.]{7,15}")))
+          val local=wifi()
+          val remote=java.net.InetAddress.getByName(host)
+          neighbor(local,remote)
+          socket.bind(java.net.InetSocketAddress(local.address,0))
+          socket.connect(java.net.InetSocketAddress(remote,port),10000)
+          val output=java.io.DataOutputStream(socket.getOutputStream())
+          output.writeInt(packet.length)
+          output.write(packet.toByteArray(Charsets.US_ASCII))
+          output.flush()
+          true
+        }
+      }
+    }.start()
+  }
   override fun getName() = "XavuoDevice"
   private val rng = SecureRandom()
   private var scanner: Dialog? = null
 
   init {
+    app.addActivityEventListener(picker)
     app.addLifecycleEventListener(object: LifecycleEventListener {
       override fun onHostPause() {
+        stopMove()
         auth?.cancel()
         scanner?.dismiss()
         runCatching { TestnetAlerts.pause(app) }

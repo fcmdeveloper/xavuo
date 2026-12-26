@@ -67,11 +67,6 @@ export function Balance({
       ) : (
         <T>{t(data === undefined ? 'checking' : data === null ? 'unfundedWallet' : 'disconnected')}</T>
       )}
-      {p.mainnet && (
-        <T size={14} color={c.muted}>
-          {t('noWithdraw')}
-        </T>
-      )}
       {data === null && !p.mainnet && <Button disabled={busy} label={t('faucet')} onPress={activate} />}
       <T size={14} w={2}>
         {t('chatUsage')}

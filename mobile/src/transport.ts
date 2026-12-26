@@ -1,3 +1,4 @@
+import { plan, sameReview, receipt, canPay, PaymentError, type Intent, type Review } from './payments.ts'
 import { selected, privateMode, requireWallet, endpoints, verifiedHeight, approveSpend } from './realms.ts'
 import { snapshot, quoteFee, InsufficientFunds } from './cost.ts'
 import {
@@ -76,6 +77,7 @@ function connect(endpoint: string, active: Active) {
             'tx',
             'account_nfts',
             'account_lines',
+            'account_objects',
             'fee',
           ].includes(command)
         )
@@ -245,6 +247,7 @@ export async function prepare(
   if (
     !p.keys ||
     p.pending ||
+    p.paymentJob ||
     p.publicJob ||
     p.trustJob ||
     p.vaultJob ||
@@ -617,6 +620,7 @@ export async function publishIdentity(
   requireWallet(p)
   if (
     !p.keys ||
+    p.paymentJob ||
     p.publicJob ||
     p.pending ||
     p.vaultJob ||
@@ -690,4 +694,76 @@ export async function publishIdentity(
     } catch {}
     return next
   })
+}
+
+export async function reviewPayment(p: Profile, input: Intent, active: Active) {
+  requireWallet(p)
+  if (p.mainnet && !privateMode) throw Error('Disabled')
+  return network(active, (call, seq) => plan(call, p, input, seq))
+}
+
+// A successful prompt authorizes exactly this immutable preview for this active wallet.
+// The second query can only reproduce it or abort. No generic signing / submit API.
+export async function submitPayment(
+  p: Profile,
+  input: Intent,
+  review: Review,
+  active: Active,
+  authenticate: () => Promise<boolean>,
+  save: Save
+) {
+  requireWallet(p)
+  canPay(p)
+  check(active)
+  if ((p.mainnet && !privateMode) || review.tx.Account !== p.account || review.network !== selected())
+    throw Error('Disabled')
+  const expected: Review = JSON.parse(JSON.stringify(review))
+  const intent: Intent = JSON.parse(JSON.stringify(input))
+  if (!(await authenticate())) throw new PaymentError('authFail')
+  const limit = Date.now() + 30000
+  requireWallet(p)
+  check(active)
+  return network(active, async (call, seq) => {
+    const fresh = await plan(call, p, intent, seq)
+    requireWallet(p)
+    check(active)
+    if (!sameReview(expected, fresh) || Date.now() > limit) throw new PaymentError('payChanged')
+    const transport = base64.decode(p.keys!.transport)
+    const last = fresh.ledger + 12
+    let blob: string
+    try {
+      const pair = deriveKeypair(generateSeed({ entropy: transport, algorithm: 'ed25519' }))
+      if (deriveAddress(pair.publicKey) !== p.account) throw Error('Signer')
+      const data = { ...fresh.tx, SigningPubKey: pair.publicKey, LastLedgerSequence: last }
+      const payload = encodeForSigning(data)
+      const signature = sign(payload, pair.privateKey)
+      if (!verify(payload, signature, pair.publicKey)) throw Error('Signature')
+      blob = encode({ ...data, TxnSignature: signature })
+    } finally {
+      transport.fill(0)
+    }
+    const job = {
+      hash: hash(blob),
+      sequence: fresh.tx.Sequence,
+      first: fresh.ledger,
+      last,
+      type: String(fresh.tx.TransactionType),
+    }
+    await save({ ...p, paymentJob: job })
+    requireWallet(p)
+    check(active)
+    if (p.mainnet) permitted.set(call, blob)
+    try {
+      await call('submit', { tx_blob: blob, fail_hard: true })
+    } catch {}
+    return job
+  })
+}
+export async function checkPayment(p: Profile, active: Active, save: Save) {
+  requireWallet(p)
+  const result = await network(active, (call, n, range) => receipt(call, p, range.low, n, hash), true)
+  check(active)
+  requireWallet(p)
+  if (result !== 'pending') await save({ ...p, paymentJob: undefined })
+  return result
 }

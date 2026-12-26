@@ -6,6 +6,12 @@ import { base64, utf8 } from '@scure/base'
 import { encodeProfile, decodeProfile, type Profile, type Session } from './core'
 
 const native = NativeModules.XavuoDevice as {
+  backupDocument(value: string): Promise<string | null>
+  scan(): Promise<string | null>
+  stopMove(): void
+  listenMove(): Promise<string>
+  readMove(): Promise<string>
+  sendMove(host: string, port: number, packet: string): Promise<boolean>
   scanMLS(): Promise<string | null>
   mls(input: string): Promise<string | false>
   copyAddress(address: string): Promise<boolean>
@@ -286,10 +292,27 @@ export const runMLS: import('./epochs').Worker = async (q) => {
   return JSON.parse(utf8.encode(base64.decode(value)))
 }
 
-export async function scanMLS() {
+export const migration = {
+  listenMove: () => native.listenMove(),
+  stopMove: () => native.stopMove(),
+  sendMove: (host: string, port: number, packet: string) => native.sendMove(host, port, packet),
+  readMove: () => native.readMove(),
+  backupDocument: (ciphertext: string) => native.backupDocument(ciphertext),
+}
+export async function scanCode(group = false) {
   if (Platform.OS === 'android') {
     const status = await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.CAMERA)
     if (status !== PermissionsAndroid.RESULTS.GRANTED) throw Error('Camera')
   }
-  return native.scanMLS()
+  return group ? native.scanMLS() : native.scan()
+}
+
+export const scanMLS = () => scanCode(true)
+export async function verifyBio(expected: Session, title: string, cancel: string) {
+  const { session } = await unlockBio(title, cancel)
+  try {
+    if (session.proof !== expected.proof || !equalBytes(session.key, expected.key)) throw Error()
+  } finally {
+    session.key.fill(0)
+  }
 }

@@ -1,4 +1,6 @@
 import Foundation
+import UniformTypeIdentifiers
+import Darwin
 import ImageIO
 import CommonCrypto
 import Security
@@ -25,6 +27,48 @@ final class XavuoDevice: NSObject {
     let session = URLSession(configuration: config, delegate: NFTMedia(resolve), delegateQueue: nil)
     session.dataTask(with: url).resume()
     session.finishTasksAndInvalidate()
+  }
+  private let move = LocalMove()
+  @objc func stopMove() { move.stop() }
+  @objc func listenMove(_ resolve: RCTPromiseResolveBlock, rejecter reject: RCTPromiseRejectBlock) {
+    do { resolve(try move.listen()) } catch { reject("WIFI","Wi-Fi unavailable",nil) }
+  }
+  @objc func readMove(_ resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
+    DispatchQueue.global().async {
+      do { resolve(try self.move.read()) } catch { reject("WIFI","Transfer unavailable",nil) }
+    }
+  }
+  @objc func sendMove(_ host: String, port: NSNumber, packet: String, resolver resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
+    DispatchQueue.global().async {
+      do { try self.move.send(host,port.intValue,packet); resolve(true) } catch { reject("WIFI","Transfer unavailable",nil) }
+    }
+  }
+  private var document: BackupPicker?
+  @objc func backupDocument(_ payload:String, resolver resolve:@escaping RCTPromiseResolveBlock, rejecter reject:@escaping RCTPromiseRejectBlock) {
+    DispatchQueue.main.async {
+      guard self.document == nil, let host = RCTPresentedViewController() else {reject("FILE","Unavailable",nil);return}
+      let delegate = BackupPicker()
+      self.document = delegate
+      delegate.finish = { [weak self] result in
+        self?.document = nil
+        if let result = result, result.isEmpty { reject("FILE","Unavailable",nil) } else { resolve(result) }
+      }
+      do {
+        let picker: UIDocumentPickerViewController
+        if payload.isEmpty {
+          picker = UIDocumentPickerViewController(forOpeningContentTypes:[.data],asCopy:false)
+        } else {
+          guard payload.hasPrefix("XAVUO-BACKUP-1."), payload.utf8.count<=1600000 else { throw LocalMove.Failure.invalid }
+          let url = FileManager.default.temporaryDirectory.appendingPathComponent("XAVUO-"+UUID().uuidString+".xavuo")
+          delegate.file = url
+          try Data(payload.utf8).write(to:url,options:[.atomic,.completeFileProtection])
+          picker = UIDocumentPickerViewController(forExporting:[url],asCopy:true)
+        }
+        picker.delegate = delegate
+        picker.modalPresentationStyle = .fullScreen
+        host.present(picker,animated:true)
+      } catch { delegate.complete("") }
+    }
   }
   private var lab: WKWebView?
   @objc func mls(_ input: String, resolver resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
@@ -486,5 +530,168 @@ private final class NFTMedia: NSObject, URLSessionDataDelegate, @unchecked Senda
           let preview = CGImageSourceCreateThumbnailAtIndex(source,0,[kCGImageSourceCreateThumbnailFromImageAlways:true,kCGImageSourceThumbnailMaxPixelSize:224,kCGImageSourceCreateThumbnailWithTransform:true] as CFDictionary),
           let jpeg = UIImage(cgImage:preview).jpegData(compressionQuality:0.89) else { resolve(nil); return }
     resolve("data:image/jpeg;base64," + jpeg.base64EncodedString())
+  }
+}
+
+private final class BackupPicker:NSObject, UIDocumentPickerDelegate {
+  var finish: ((String?) -> Void)?
+  var file: URL?
+  func complete(_ result:String?) {
+    if let file = file { try? FileManager.default.removeItem(at:file) }
+    finish?(result)
+    finish=nil
+  }
+  func documentPickerWasCancelled(_ controller:UIDocumentPickerViewController) { complete(nil) }
+  func documentPicker(_ controller:UIDocumentPickerViewController,didPickDocumentsAt urls:[URL]) {
+    if file != nil { complete("saved");return }
+    guard let url=urls.first else {complete(nil);return}
+    DispatchQueue.global().async {
+      let scoped=url.startAccessingSecurityScopedResource()
+      defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+      var result=""
+      if let input=try? FileHandle(forReadingFrom:url) {
+        defer { try? input.close() }
+        if let data=try? input.read(upToCount:1600001), data.count<=1600000,
+           let str=String(data:data,encoding:.ascii),str.hasPrefix("XAVUO-BACKUP-1.") { result=str }
+      }
+      DispatchQueue.main.async { [result] in self.complete(result) }
+    }
+  }
+}
+
+// A single length-prefixed encrypted packet, on the current Wi-Fi subnet only.
+private final class LocalMove {
+  enum Failure:Error { case invalid }
+  private let lock=NSLock()
+  private var listener:Int32 = -1
+  private var active:Int32 = -1
+  private var observer:NSObjectProtocol?
+  init(){
+    observer=NotificationCenter.default.addObserver(forName:UIApplication.didEnterBackgroundNotification, object:nil,queue:nil){[weak self] _ in self?.stop()}
+  }
+  deinit { if let observer=observer { NotificationCenter.default.removeObserver(observer) }; stop() }
+  func stop(){
+    lock.lock(); defer{lock.unlock()}
+    if listener>=0 { Darwin.close(listener);listener = -1 }
+    if active>=0 { Darwin.shutdown(active, SHUT_RDWR);active = -1 }
+  }
+  private func wifi() throws -> (sockaddr_in, UInt32) {
+    var head:UnsafeMutablePointer<ifaddrs>?
+    guard getifaddrs(&head)==0 else {throw Failure.invalid}
+    defer{freeifaddrs(head)}
+    var node=head
+    while let p=node {
+      let a=p.pointee
+      node=a.ifa_next
+      if String(cString:a.ifa_name)=="en0",let ptr=a.ifa_addr,Int32(ptr.pointee.sa_family)==AF_INET,let net=a.ifa_netmask {
+        var ip=ptr.withMemoryRebound(to:sockaddr_in.self,capacity:1){$0.pointee}
+        let mask=net.withMemoryRebound(to:sockaddr_in.self,capacity:1){$0.pointee.sin_addr.s_addr}
+        let n=ip.sin_addr.s_addr.bigEndian
+        guard mask != 0, n>>24==10 || n>>20==0xac1 || n>>16==0xc0a8 else {throw Failure.invalid}
+        ip.sin_port=0
+        return (ip,mask)
+      }
+    }
+    throw Failure.invalid
+  }
+  private func open() throws -> Int32 {
+    let fd=socket(AF_INET,SOCK_STREAM,0)
+    guard fd>=0 else {throw Failure.invalid}
+    var timeout=timeval(tv_sec:15,tv_usec:0)
+    var flag:Int32=1
+    setsockopt(fd,SOL_SOCKET,SO_NOSIGPIPE,&flag,4)
+    setsockopt(fd,SOL_SOCKET,SO_RCVTIMEO,&timeout,socklen_t(MemoryLayout<timeval>.size))
+    setsockopt(fd,SOL_SOCKET,SO_SNDTIMEO,&timeout,socklen_t(MemoryLayout<timeval>.size))
+    return fd
+  }
+  private let size=socklen_t(MemoryLayout<sockaddr_in>.size)
+  private func bindLocal(_ fd:Int32,_ address:sockaddr_in)throws{
+    var ip=address
+    let r=withUnsafePointer(to:&ip){p in p.withMemoryRebound(to:sockaddr.self,capacity:1){Darwin.bind(fd,$0,size)}}
+    guard r==0 else {throw Failure.invalid}
+  }
+  func listen() throws -> String {
+    stop()
+    var (address,_)=try wifi()
+    let fd=try open()
+    do {
+      try bindLocal(fd,address)
+      var len=size
+      let r=withUnsafeMutablePointer(to:&address){p in p.withMemoryRebound(to:sockaddr.self,capacity:1){getsockname(fd,$0,&len)}}
+      guard r==0,Darwin.listen(fd,1)==0 else {throw Failure.invalid}
+      lock.lock();listener=fd;lock.unlock()
+      let n=address.sin_addr.s_addr.bigEndian
+      let host=[24,16,8,0].map{String((n >> $0) & 255)}.joined(separator:".")
+      return host+"|"+String(address.sin_port.bigEndian)
+    }catch{Darwin.close(fd);throw error}
+  }
+  private func finish(_ fd:Int32){
+    lock.lock();if active==fd {active = -1};lock.unlock()
+    Darwin.close(fd)
+  }
+  func read() throws -> String {
+    lock.lock()
+    let server=listener
+    listener = -1
+    active=server
+    lock.unlock()
+    guard server>=0 else {throw Failure.invalid}
+    var poller=pollfd(fd:server,events:Int16(POLLIN),revents:0)
+    let deadline = ProcessInfo.processInfo.systemUptime + 180
+    while ProcessInfo.processInfo.systemUptime < deadline {
+      lock.lock();let cancelled = active != server;lock.unlock()
+      if cancelled || poll(&poller,1,200) != 0 { break }
+    }
+    guard poller.revents & Int16(POLLIN) != 0 else {finish(server);throw Failure.invalid}
+    var remote=sockaddr_in(),len=size
+    let fd=withUnsafeMutablePointer(to:&remote){p in p.withMemoryRebound(to:sockaddr.self,capacity:1){Darwin.accept(server,$0,&len)}}
+    finish(server)
+    guard fd>=0 else {throw Failure.invalid}
+    lock.lock();active=fd;lock.unlock()
+    defer {finish(fd)}
+    var timeout=timeval(tv_sec:15,tv_usec:0)
+    setsockopt(fd,SOL_SOCKET,SO_RCVTIMEO,&timeout,socklen_t(MemoryLayout<timeval>.size))
+    let (local,mask)=try wifi()
+    guard remote.sin_addr.s_addr != local.sin_addr.s_addr, (remote.sin_addr.s_addr & mask)==(local.sin_addr.s_addr & mask) else {throw Failure.invalid}
+    func exact(_ n:Int)throws->[UInt8]{
+      var data=[UInt8](repeating:0,count:n)
+      try data.withUnsafeMutableBytes{buf in
+        var pos=0
+        while pos<n {
+          let got=recv(fd,buf.baseAddress!.advanced(by:pos),n-pos,0)
+          guard got>0 else {throw Failure.invalid}
+          pos+=got
+        }
+      }
+      return data
+    }
+    let count=try exact(4).reduce(0){$0*256+Int($1)}
+    guard (100...1600000).contains(count),let packet=String(bytes:try exact(count),encoding:.ascii) else {throw Failure.invalid}
+    return packet
+  }
+  func send(_ host:String,_ port:Int,_ packet:String)throws{
+    guard (10240...65535).contains(port),(100...1600000).contains(packet.utf8.count) else {throw Failure.invalid}
+    let (local,mask)=try wifi()
+    var dest=local
+    guard inet_pton(AF_INET,host,&dest.sin_addr)==1,dest.sin_addr.s_addr != local.sin_addr.s_addr,
+          (dest.sin_addr.s_addr & mask)==(local.sin_addr.s_addr & mask) else {throw Failure.invalid}
+    dest.sin_port=UInt16(port).bigEndian
+    let fd=try open()
+    lock.lock();active=fd;lock.unlock()
+    defer{finish(fd)}
+    try bindLocal(fd,local)
+    let result=withUnsafePointer(to:&dest){p in p.withMemoryRebound(to:sockaddr.self,capacity:1){Darwin.connect(fd,$0,size)}}
+    guard result==0 else {throw Failure.invalid}
+    var count=UInt32(packet.utf8.count).bigEndian
+    var data=Data(bytes:&count,count:4)
+    data.append(contentsOf:packet.utf8)
+    try data.withUnsafeBytes{buf in
+      var pos=0
+      while pos<buf.count {
+        let sent=Darwin.send(fd,buf.baseAddress!.advanced(by:pos),buf.count-pos,0)
+        guard sent>0 else {throw Failure.invalid}
+        pos+=sent
+      }
+    }
   }
 }
