@@ -34,13 +34,28 @@ Usa datos ficticios. La primera entrega admite texto plano. **Guardar en el tel�
 
 Las pruebas locales de `test/vault.test.ts` cubren migración, autoguardado, recuperación, conflictos, manipulación de datos y reintento tras una interrupción simulada. Ejecuta `npm test` en `mobile` para repetirlas sin escribir en Testnet.
 
-En un ensayo independiente con el código móvil en Node, una cuenta de prueba publicó dos versiones cifradas de 389 y 433 bytes. Se validaron en los ledgers 810919 y 810921 con 10 drops de comisión cada una. Desde la identidad reconstruida se recuperaron ambas con la contraseña adicional. La segunda lectura mantuvo una nota, dos versiones y una sola versión actual. La consulta llegó al origen de esa cuenta. Falta comprobar este flujo en teléfonos físicos.
+En un ensayo independiente con el código móvil en Node, una cuenta de prueba publicó dos versiones cifradas de 389 y 433 bytes. Se validaron en los ledgers 810919 y 810921 con 10 drops de comisión cada una. Desde la identidad reconstruida se recuperaron ambas con la contraseña adicional. La segunda lectura mantuvo una nota, dos versiones y una sola versión actual. La consulta llegó al origen de esa cuenta. Esta prueba desde cero se realizó en memoria para conservar los perfiles de los teléfonos.
 
 ### Ensayo con dos teléfonos
 
 La compilación `803c2c5` se instaló como actualización de la app existente en iOS y Android. Se verificaron la firma y el arranque de ambos clientes y la coincidencia del APK instalado con el de desarrollo. Se conservaron los perfiles y se observaron dos versiones por nota de prueba. En Android la creación de la bóveda protegida tardó en completarse y en iOS la espera se repitió al volver a abrirla. La versión inicial derivaba la clave en JavaScript dos veces durante la creación y una vez al volver a abrir.
 
 La corrección usa las funciones nativas de Android e iOS en segundo plano. La creación deriva la clave de la contraseña una sola vez y abre la bóveda con la clave recién generada. La primera operación protegida del proceso comprueba además la compatibilidad UTF-8 con un vector de prueba público. El cliente espera como máximo 15 segundos por llamada al proveedor. Si la prueba falla o la llamada excede ese tiempo, la aplicación interrumpe la operación y conserva intacto el perfil. El formato XV05, las iteraciones y los perfiles existentes se conservan. Si interrumpiste la creación, comprueba primero si la bóveda aparece en la lista antes de volver a crearla.
+
+### Resultados de la corrección `2d0ef44`
+
+Se actualizó la aplicación en los dos teléfonos sin desinstalar. Se verificaron las firmas, el arranque de ambos procesos y la coincidencia del APK instalado. La prueba manual confirmó los siguientes resultados.
+
+| Comprobación | Resultado |
+| --- | --- |
+| Abrir en iOS y Android las bóvedas protegidas creadas con la versión anterior | Ambas abrieron con rapidez y conservaron las versiones. No se cronometró la apertura. |
+| Restaurar un texto anterior como nueva versión y repetir la consulta | La revisión restaurada y el historial se conservaron sin duplicados. |
+| Respaldo de una nota ficticia desde un teléfono | La app indicó que el respaldo estaba validado y la consulta repetida recuperó la versión sin duplicarla. |
+| Exportación e importación de una copia cifrada en el otro teléfono | La misma identidad conservó una sola bóveda con todas las revisiones. |
+
+Las pruebas automáticas cubren además edición y borrado concurrentes, compatibilidad con el formato anterior y fallo de la derivación sin degradar la protección. Se ejecutaron `npm run typecheck` y `npm test` en la raíz y en `mobile`. Pasaron las 30 pruebas del laboratorio y las 37 del cliente.
+
+### Repetir la prueba en dos teléfonos
 
 Para repetir la prueba, conserva las identidades independientes de ambos teléfonos. No copies secretos ni códigos de una cuenta a la otra. Cada bóveda privada pertenece a su propia identidad.
 
