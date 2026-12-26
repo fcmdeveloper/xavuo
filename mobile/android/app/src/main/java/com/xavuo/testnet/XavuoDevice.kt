@@ -37,6 +37,41 @@ class DevicePackage : ReactPackage {
 }
 
 class XavuoDevice(private val app: ReactApplicationContext) : ReactContextBaseJavaModule(app) {
+  private val mediaPool = java.util.concurrent.Executors.newFixedThreadPool(3)
+  private val mediaClient = okhttp3.OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
+    .callTimeout(15, java.util.concurrent.TimeUnit.SECONDS).build()
+
+  @ReactMethod fun nftMedia(gateway: Int, path: String, promise: Promise) {
+    mediaPool.execute { promise.resolve(runCatching { fetchNft(gateway, path) }.getOrNull()) }
+  }
+  private fun fetchNft(gateway: Int, path: String): String? {
+    val host = listOf("ipfs.filebase.io","ipfs.aleph.cloud","gateway.pinata.cloud").getOrNull(gateway) ?: return null
+    if (path.length > 512 || !Regex("(Qm[1-9A-HJ-NP-Za-km-z]{44}|b[a-z2-7]{50,110})(/[a-zA-Z0-9_-][a-zA-Z0-9_.-]{0,127})*").matches(path)) return null
+    val request = okhttp3.Request.Builder().url("https://$host/ipfs/$path").build()
+    val bytes = mediaClient.newCall(request).execute().use { response ->
+      if (response.code != 200) return null
+      val source = response.body?.source() ?: return null
+      if (source.request(8388609L)) return null
+      source.readByteArray()
+    }
+    if (bytes.size <= 65536) {
+      val text = bytes.toString(Charsets.UTF_8)
+      if (text.trimStart().startsWith("{")) return text
+    }
+    val options = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+    if (options.outMimeType !in listOf("image/png","image/jpeg") || options.outWidth !in 1..4096 || options.outHeight !in 1..4096) return null
+    options.inJustDecodeBounds = false
+    options.inSampleSize = 1
+    while (maxOf(options.outWidth, options.outHeight) / options.inSampleSize > 384) options.inSampleSize *= 2
+    val bitmap = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options) ?: return null
+    val out = java.io.ByteArrayOutputStream()
+    try {
+      if (!bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 89, out)) return null
+    } finally { bitmap.recycle() }
+    return "data:image/jpeg;base64," + Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+  }
+
   override fun getName() = "XavuoDevice"
   private val rng = SecureRandom()
   private var scanner: Dialog? = null

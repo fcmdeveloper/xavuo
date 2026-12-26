@@ -140,6 +140,7 @@ export async function quoteLine(call: Request, address: string, limit: Limit, mi
 export function prepareLine(p: Profile, q: Quote) {
   if (
     !p.keys ||
+    p.publicJob ||
     p.trustJob ||
     p.pending ||
     p.vaultJob ||

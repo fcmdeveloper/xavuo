@@ -1,4 +1,5 @@
 import Foundation
+import ImageIO
 import CommonCrypto
 import Security
 import React
@@ -11,6 +12,20 @@ import UserNotifications
 @objc(XavuoDevice)
 final class XavuoDevice: NSObject {
   @objc static func requiresMainQueueSetup() -> Bool { false }
+  @objc func nftMedia(_ gateway: NSNumber, path: String, resolver resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
+    let hosts = ["ipfs.filebase.io", "ipfs.aleph.cloud", "gateway.pinata.cloud"]
+    guard hosts.indices.contains(gateway.intValue), path.count <= 512,
+          path.range(of: #"^(Qm[1-9A-HJ-NP-Za-km-z]{44}|b[a-z2-7]{50,110})(/[a-zA-Z0-9_-][a-zA-Z0-9_.-]{0,127})*\z"#, options: .regularExpression) != nil,
+          let url = URL(string: "https://" + hosts[gateway.intValue] + "/ipfs/" + path) else { resolve(nil); return }
+    let config = URLSessionConfiguration.ephemeral
+    config.httpShouldSetCookies = false
+    config.urlCredentialStorage = nil
+    config.urlCache = nil
+    config.timeoutIntervalForResource = 15
+    let session = URLSession(configuration: config, delegate: NFTMedia(resolve), delegateQueue: nil)
+    session.dataTask(with: url).resume()
+    session.finishTasksAndInvalidate()
+  }
   private var lab: WKWebView?
   @objc func mls(_ input: String, resolver resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
     guard !input.isEmpty, input.utf8.count <= 180000, Data(base64Encoded: input)?.base64EncodedString() == input else { resolve(false); return }
@@ -443,5 +458,33 @@ private final class ContactScanner: UIViewController, AVCaptureMetadataOutputObj
         finish((0..<count).compactMap { frames[$0] }.joined(separator: "\n"))
       }
     }
+  }
+}
+
+private final class NFTMedia: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+  private var data = Data()
+  private let limit = 8 * 1024 * 1024
+  private let resolve: RCTPromiseResolveBlock
+  init(_ resolve: @escaping RCTPromiseResolveBlock) { self.resolve = resolve }
+  func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+    completionHandler(nil)
+  }
+  func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive chunk: Data) {
+    guard data.count + chunk.count <= limit else { dataTask.cancel(); return }
+    data.append(chunk)
+  }
+  func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+    guard error == nil, (task.response as? HTTPURLResponse)?.statusCode == 200 else { resolve(nil); return }
+    if data.count <= 65536, let text = String(data:data, encoding:.utf8), text.trimmingCharacters(in:.whitespacesAndNewlines).first == "{" {
+      resolve(text); return
+    }
+    guard data.starts(with:[137,80,78,71,13,10,26,10]) || data.starts(with:[255,216,255]),
+          let source = CGImageSourceCreateWithData(data as CFData,nil),
+          let props = CGImageSourceCopyPropertiesAtIndex(source,0,nil) as? [CFString:Any],
+          let w = props[kCGImagePropertyPixelWidth] as? Int, let h = props[kCGImagePropertyPixelHeight] as? Int,
+          (1...4096).contains(w), (1...4096).contains(h),
+          let preview = CGImageSourceCreateThumbnailAtIndex(source,0,[kCGImageSourceCreateThumbnailFromImageAlways:true,kCGImageSourceThumbnailMaxPixelSize:224,kCGImageSourceCreateThumbnailWithTransform:true] as CFDictionary),
+          let jpeg = UIImage(cgImage:preview).jpegData(compressionQuality:0.89) else { resolve(nil); return }
+    resolve("data:image/jpeg;base64," + jpeg.base64EncodedString())
   }
 }

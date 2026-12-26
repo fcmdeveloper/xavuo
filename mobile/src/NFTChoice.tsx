@@ -1,23 +1,25 @@
 import React, { useState, useEffect, useContext } from 'react'
-import { View, Image } from 'react-native'
+import { View, Image, NativeModules } from 'react-native'
 import Svg, { Rect, Circle } from 'react-native-svg'
 import { Colors, Touch, Icon, Rise } from './motion'
 import { T, row } from './ui'
 import { selected } from './realms'
 import { network } from './transport'
-import { gallery, nftOwner, readNFTs, type Token } from './nfts'
+import { gnocchito, sourceAccount, avatarTokens, type Source, type Token } from './nfts'
+import { thumbnailFor } from './ipfs'
 import type { Tr } from './workspace'
 import { sha256 } from '@noble/hashes/sha2.js'
 import { hex } from '@scure/base'
 import { dark } from './avatars'
 const pending = new Map<string, Promise<Token[]>>()
-function load(account: string) {
-  const key = selected() + '.' + account
+async function load(account: string, source: Source) {
+  const realm = selected()
+  const key = realm + source + sourceAccount(account, source, realm)
   const job = pending.get(key)
   if (job) return job
   const request = network(
-    () => true,
-    (call, n) => readNFTs(call, account, n),
+    () => selected() === realm,
+    (call, n) => avatarTokens(call, n, account, source, realm),
     true
   ).finally(() => pending.delete(key))
   pending.set(key, request)
@@ -25,10 +27,29 @@ function load(account: string) {
 }
 export function Artwork({ token, size }: { token: Token; size: number }) {
   const [failed, fail] = useState(false)
-  if (token.image && !failed)
+  const [media, setMedia] = useState<{ path: string; uri: string }>()
+  const path = token.ipfs
+  const realm = selected()
+  useEffect(() => {
+    fail(false)
+    let live = true
+    if (path)
+      void thumbnailFor(
+        path,
+        (gateway, key) => NativeModules.XavuoDevice.nftMedia(gateway, key),
+        () => realm === selected()
+      ).then((uri) => {
+        if (live && uri && realm === selected()) setMedia({ path, uri })
+      })
+    return () => {
+      live = false
+    }
+  }, [path, realm])
+  const uri = token.image ?? (media && media.path === path ? media.uri : undefined)
+  if (uri && !failed)
     return (
       <Image
-        source={{ uri: token.image }}
+        source={{ uri }}
         style={{ width: size, height: size, borderRadius: size / 2 }}
         onError={() => fail(true)}
       />
@@ -69,13 +90,14 @@ export function VerifiedAvatar({
   size: number
   fallback: React.ReactNode
 }) {
-  const address = nftOwner(account, token)
+  const source = token[0] as Source,
+    realm = selected()
   const [owned, update] = useState<Token>()
   useEffect(() => {
     let active = true
     function check() {
-      if (address)
-        load(address)
+      if (account && (source === 'p' || realm === 'Mainnet'))
+        load(account, source)
           .then((items) => {
             if (active) update(items.find((x) => x.id === token.slice(1)))
           })
@@ -89,112 +111,176 @@ export function VerifiedAvatar({
       active = false
       clearInterval(timer)
     }
-  }, [address, token])
+  }, [account, token, realm, source])
   return owned && owned.id === token.slice(1) ? (
     <Artwork key={owned.id} token={owned} size={size} />
   ) : (
     <>{fallback}</>
   )
 }
-export function NFTChoice({
+type Picker = { account: string; value?: string; t: Tr; onPick: (value?: string) => void; busy: boolean }
+function TokenGrid({
   account,
-  value,
+  source,
   t,
+  value,
   onPick,
   busy,
-}: {
-  account: string
-  value?: string
-  t: Tr
-  onPick: (value?: string) => void
-  busy: boolean
-}) {
+}: Omit<Picker, 'onPick'> & { source: Source; onPick?: Picker['onPick'] }) {
   const c = useContext(Colors)
-  const [source, open] = useState<'p' | 'g'>(),
-    [items, set] = useState<Token[]>(),
-    [error, fail] = useState(false),
-    [limit, more] = useState(6)
+  const [items, set] = useState<Token[] | null>(),
+    [page, move] = useState(0),
+    [detail, inspect] = useState<Token>()
+  const realm = selected()
+  const per = 6
   useEffect(() => {
-    let active = true
-    set(undefined)
-    fail(false)
-    more(6)
-    if (source)
-      load(source === 'p' ? account : gallery)
-        .then((list) => {
-          if (active) set(list)
-        })
-        .catch(() => {
-          if (active) fail(true)
-        })
+    let live = true
+    load(account, source)
+      .then((list) => {
+        if (live && selected() === realm) {
+          set(list)
+          move(Math.max(0, Math.floor(list.findIndex((x) => source + x.id === value) / per)))
+        }
+      })
+      .catch(() => {
+        if (live) set(null)
+      })
     return () => {
-      active = false
+      live = false
     }
-  }, [source, account])
+  }, [source, account, realm])
+  if (!items?.length)
+    return <T color={c.muted}>{t(items === null ? 'readFailure' : items ? 'nftEmpty' : 'wait')}</T>
+  const pages = Math.ceil(items.length / per)
+  return (
+    <Rise style={{ gap: 8 }}>
+      {source === 'g' && (
+        <>
+          <T w={2}>Gnocchito · {items.length} NFT</T>
+          <T select size={12} color={c.muted}>
+            {gnocchito}
+          </T>
+          <T size={13}>{t('galleryRights')}</T>
+        </>
+      )}
+      <T size={13} color={c.muted}>
+        {t('nftHint')}
+      </T>
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap' }}>
+        {items.slice(page * per, (page + 1) * per).map((x) => {
+          const chosen = onPick ? value === source + x.id : detail?.id === x.id
+          return (
+            <View key={x.id} style={{ width: '33.33%' }}>
+              <Touch
+                label={'NFT ' + x.id}
+                selected={chosen}
+                disabled={busy}
+                onPress={() => (onPick ? onPick(source + x.id) : inspect(x))}
+                style={{
+                  gap: 5,
+                  paddingVertical: 8,
+                  borderRadius: 15,
+                  backgroundColor: chosen ? c.accent + '26' : 'transparent',
+                }}
+              >
+                <Artwork token={x} size={64} />
+                <T size={13}>…{x.id.slice(-7)}</T>
+              </Touch>
+            </View>
+          )
+        })}
+      </View>
+      {pages > 1 && (
+        <View style={{ ...row, justifyContent: 'space-around' }}>
+          <Touch
+            label={t('back')}
+            disabled={!page}
+            onPress={() => {
+              move(page - 1)
+              inspect(undefined)
+            }}
+          >
+            <Icon name="back" color={c.accent} />
+          </Touch>
+          <T w={2}>
+            {page + 1} / {pages}
+          </T>
+          <Touch
+            label={t('next')}
+            disabled={page >= pages - 1}
+            onPress={() => {
+              move(page + 1)
+              inspect(undefined)
+            }}
+          >
+            <Icon name="go" color={c.accent} />
+          </Touch>
+        </View>
+      )}
+      {detail && (
+        <View style={{ alignItems: 'center', gap: 8 }}>
+          <Artwork token={detail} size={156} />
+          <T size={12} select>
+            {detail.id}
+          </T>
+        </View>
+      )}
+    </Rise>
+  )
+}
+export function GnocchitoGallery({ t }: { t: Tr }) {
+  const [show, toggle] = useState(false),
+    c = useContext(Colors)
+  return (
+    <>
+      <Touch label="Gnocchito" selected={show} style={row} onPress={() => toggle(!show)}>
+        <Icon name="star" color={c.accent} />
+        <T w={2} color={c.accent} style={{ flex: 1 }}>
+          {t('nftGallery')} · Gnocchito
+        </T>
+        <Icon name={show ? 'close' : 'go'} />
+      </Touch>
+      {show && <TokenGrid source="g" account="" t={t} busy={false} />}
+    </>
+  )
+}
+export function NFTChoice(props: Picker) {
+  const { account, t, value, busy, onPick } = props
+  const c = useContext(Colors)
+  const [source, open] = useState<Source>()
+  const realm = selected()
   return (
     <View style={{ gap: 8, width: '100%' }}>
       <View style={{ ...row, justifyContent: 'space-evenly' }}>
-        {(['p', 'g'] as const).map((s) =>
-          s === 'g' && !gallery ? null : (
+        {(['p', 'g'] as const).map((s) => {
+          if (s === 'g' && realm !== 'Mainnet') return null
+          const label = s === 'p' ? t('nftOwn') : 'Gnocchito'
+          return (
             <Touch
               key={s}
-              label={t(s === 'p' ? 'nftOwn' : 'nftGallery')}
+              label={label}
               selected={source === s}
               onPress={() => open(s === source ? undefined : s)}
-              style={row}
+              style={{
+                ...row,
+                paddingHorizontal: 8,
+                borderRadius: 14,
+                backgroundColor: source === s ? c.accent + '24' : 'transparent',
+              }}
             >
-              <Icon name="star" color={c.accent} />
+              <Icon name="star" color={c.accent} size={17} />
               <T w={2} color={c.accent}>
-                {t(s === 'p' ? 'nftOwn' : 'nftGallery')}
+                {label}
               </T>
             </Touch>
           )
-        )}
+        })}
       </View>
-      {source && (
-        <Rise style={{ gap: 8 }}>
-          {error || !items || !items.length ? (
-            <T style={{ textAlign: 'center' }} color={c.muted}>
-              {t(error ? 'readFailure' : items ? 'nftEmpty' : 'wait')}
-            </T>
-          ) : (
-            <>
-              <View style={{ flexDirection: 'row', flexWrap: 'wrap' }}>
-                {items.slice(0, limit).map((x) => (
-                  <View key={x.id} style={{ width: '33.33%' }}>
-                    <Touch
-                      disabled={busy}
-                      label={'NFT ' + x.id}
-                      selected={value === source + x.id}
-                      onPress={() => onPick(source + x.id)}
-                      style={{
-                        gap: 5,
-                        paddingVertical: 8,
-                        borderRadius: 15,
-                        backgroundColor: value === source + x.id ? c.accent + '26' : 'transparent',
-                      }}
-                    >
-                      <Artwork token={x} size={64} />
-                      <T size={13}>…{x.id.slice(-7)}</T>
-                    </Touch>
-                  </View>
-                ))}
-              </View>
-              {limit < items.length && (
-                <Touch label={t('nftMore')} onPress={() => more(limit + 6)}>
-                  <T color={c.accent}>{t('nftMore')}</T>
-                </Touch>
-              )}
-              <T size={13} color={c.muted}>
-                {t('nftHint')}
-              </T>
-            </>
-          )}
-        </Rise>
-      )}
+      {source && <TokenGrid key={realm + account + source} {...props} source={source} />}
       {value && (
         <>
           <T select size={12} color={c.muted}>
+            {value[0] === 'g' ? 'Gnocchito · ' : ''}
             {value.slice(1)}
           </T>
           <Touch label={t('nftClear')} disabled={busy} onPress={() => onPick()}>

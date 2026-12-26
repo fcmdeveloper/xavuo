@@ -64,6 +64,7 @@ export type Profile = {
   rooms?: Record<string, import('./epochs.ts').Room>
   spaces?: import('./groups.ts').Space[]
   vaults?: import('./vault.ts').Vault[]
+  publicJob?: { hash: string; last: number; sequence: number }
   trustJob?: import('./trust.ts').TrustJob
   vaultJob?: { blob: string; hash: string; last: number; sequence: number; record: string; vault: string }
   persona?: Persona

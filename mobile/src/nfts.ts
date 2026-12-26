@@ -1,7 +1,26 @@
 import { base64, hex, utf8 } from '@scure/base'
 import { isValidClassicAddress } from 'ripple-address-codec'
 import type { Request } from './transport.ts'
-export const gallery: string = ''
+import type { Realm } from './realms.ts'
+import { ipfsPath } from './ipfs.ts'
+export const gnocchito = 'rGmuwUhyPihWn39vTBYhqZ8VjEppoasgtV'
+export const quorumGallery = 'rfrn8qHd6qrYXokM1du4vEFF8qUin9kirE'
+export type Source = 'p' | 'g'
+export function sourceAccount(account: string, source: Source, network: Realm) {
+  if (source === 'p') return account
+  if (source === 'g' && network === 'Mainnet') return gnocchito
+  throw Error('Inactive gallery')
+}
+export async function avatarTokens(
+  call: Request,
+  ledger: number,
+  account: string,
+  source: Source,
+  network: Realm
+) {
+  const list = await readNFTs(call, sourceAccount(account, source, network), ledger)
+  return source === 'p' ? list : list.filter((x) => x.issuer === gnocchito && x.taxon === 1)
+}
 export type Collection = [issuer: string, taxon: number]
 export function validCollection(v: unknown): v is Collection {
   return (
@@ -19,12 +38,12 @@ export function collection(issuer: string, taxon: string): Collection {
   if (!/^(0|[1-9][0-9]{0,9})$/.test(taxon) || !validCollection(value)) throw Error('Invalid collection')
   return value
 }
-export type Token = { taxon?: number; id: string; issuer: string; image?: string }
+export type Token = { taxon?: number; id: string; issuer: string; image?: string; ipfs?: string }
 export const validNFT = (ref: unknown): ref is string =>
   typeof ref === 'string' && /^[pg][A-F0-9]{64}$/.test(ref)
-export function nftOwner(account: string, ref: string) {
+export function nftOwner(account: string, ref: string, network: Realm = 'Testnet') {
   if (!validNFT(ref)) throw Error('Invalid NFT')
-  return ref[0] === 'g' ? gallery : account
+  return sourceAccount(account, ref[0] as Source, network)
 }
 // No remote URI resolution. Accept only small inline, static PNG thumbnails.
 export function thumbnail(uri: unknown) {
@@ -77,6 +96,10 @@ export async function readNFTs(call: Request, address: string, ledger: number) {
         issuer: x.Issuer,
         taxon: x.NFTokenTaxon,
         image: thumbnail(x.URI),
+        ipfs:
+          typeof x.URI === 'string' && /^[a-fA-F0-9]{2,512}$/.test(x.URI) && x.URI.length % 2 === 0
+            ? ipfsPath(utf8.encode(hex.decode(x.URI.toLowerCase())))
+            : undefined,
       })
     }
     marker = r.marker

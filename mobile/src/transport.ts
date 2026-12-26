@@ -1,4 +1,14 @@
 import { selected, privateMode, requireWallet, endpoints, verifiedHeight, approveSpend } from './realms.ts'
+import { snapshot, quoteFee, InsufficientFunds } from './cost.ts'
+import {
+  locator,
+  cleared,
+  resolvePin,
+  profileSettings,
+  publicStatus,
+  type Changes,
+  type PublicIdentity,
+} from './publicProfile.ts'
 import { validPlan } from './validPlan.ts'
 import { requireCollection, CollectionError } from './nfts.ts'
 import type { GroupEvent } from './groups.ts'
@@ -235,6 +245,7 @@ export async function prepare(
   if (
     !p.keys ||
     p.pending ||
+    p.publicJob ||
     p.trustJob ||
     p.vaultJob ||
     p.blocked?.includes(peer.card.account) ||
@@ -545,6 +556,11 @@ export async function sync(
       let next: Profile = { ...merge(p, batch.rows, seq), coverage: batch.coverage }
       const queued = next.pending
       let outcome: 'gHeld' | 'pending' | 'expired' | 'failed' | 'synced' = queued ? 'pending' : 'synced'
+      if (next.publicJob) {
+        const status = await publicStatus(call, next, seq, range.low)
+        if (status !== 'pending') next = { ...next, publicJob: undefined }
+        if (!queued) outcome = status
+      }
       if (queued) {
         if (hash(queued.blob) !== queued.hash) throw Error()
         const record = await call('tx', { transaction: queued.hash, binary: false })
@@ -587,4 +603,91 @@ export async function sync(
     },
     !retry
   )
+}
+
+// This path can only publish the two public text fields and/or WalletLocator.
+// The confirmation and the signed bytes are both built from the same normalized values.
+export async function publishIdentity(
+  p: Profile,
+  prior: PublicIdentity,
+  input: Changes,
+  active: Active,
+  save: Save
+) {
+  requireWallet(p)
+  if (
+    !p.keys ||
+    p.publicJob ||
+    p.pending ||
+    p.vaultJob ||
+    p.trustJob ||
+    p.groupQueue?.length ||
+    (p.mainnet && !privateMode)
+  )
+    throw Error('Unavailable')
+  const keys = p.keys
+  const change: Changes = {
+    ...(input.fields ? { fields: { name: input.fields.name, bio: input.fields.bio } } : {}),
+    ...(input.locator !== undefined ? { locator: locator(input.locator) } : {}),
+  }
+  const settings = profileSettings(change)
+  const previous = prior.locator,
+    sequence = prior.sequence
+  const expected = selected()
+  const verifySnapshot = async (call: Request, seq: number, fee: string) => {
+    const wallet = await snapshot(call, p.account, seq)
+    if (!wallet || wallet.available < BigInt(fee)) throw new InsufficientFunds()
+    if (locator(wallet.locator) !== previous || !uint(sequence) || wallet.sequence !== sequence)
+      throw Error('Changed')
+    if (
+      change.locator &&
+      change.locator !== cleared &&
+      !(await resolvePin(call, wallet.ledger, p.account, change.locator, expected))
+    )
+      throw Error('Ownership')
+    return wallet.ledger
+  }
+  const fee = await network(
+    active,
+    async (call, seq) => {
+      const fee = await quoteFee(call)
+      await verifySnapshot(call, seq, fee)
+      return fee
+    },
+    true
+  )
+  check(active)
+  await approveSpend(p, { account: p.account, kind: 'public', previous, change, fee }, active)
+  return network(active, async (call, seq) => {
+    const ledger = await verifySnapshot(call, seq, fee)
+    requireWallet(p)
+    check(active)
+    const transport = base64.decode(keys.transport)
+    let blob: string
+    try {
+      const pair = deriveKeypair(generateSeed({ entropy: transport, algorithm: 'ed25519' }))
+      if (deriveAddress(pair.publicKey) !== p.account) throw Error('Wrong signer')
+      const tx = {
+        TransactionType: 'AccountSet',
+        Account: p.account,
+        Fee: fee,
+        Sequence: sequence,
+        LastLedgerSequence: ledger + 12,
+        SigningPubKey: pair.publicKey,
+        ...settings,
+      }
+      blob = encode({ ...tx, TxnSignature: sign(encodeForSigning(tx), pair.privateKey) })
+    } finally {
+      transport.fill(0)
+    }
+    const next = { ...p, publicJob: { hash: hash(blob), last: ledger + 12, sequence } }
+    await save(next)
+    requireWallet(p)
+    check(active)
+    if (p.mainnet) permitted.set(call, blob)
+    try {
+      await call('submit', { tx_blob: blob, fail_hard: true })
+    } catch {}
+    return next
+  })
 }

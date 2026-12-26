@@ -9,7 +9,7 @@ import { realm, walletId, wallets, privateMode, type Realm } from './realms'
 import { entropy } from './device'
 import type { Tr } from './workspace'
 import type { Key } from './i18n'
-import { Artwork } from './NFTChoice'
+import { Artwork, GnocchitoGallery } from './NFTChoice'
 import { watchNFTs, addWatch, watchKey, watchAddress, type WatchAddress } from './nftWatch'
 import { short } from './social'
 type Props = { p: Profile; t: Tr; busy: boolean }
@@ -59,6 +59,7 @@ export function WatchPanel({ p, t, busy, save }: Props & { save: (list: WatchAdd
       </Touch>
       {opened && (
         <>
+          {network === 'Mainnet' && <GnocchitoGallery t={t} />}
           <T size={14} color={c.muted}>
             {t('watchHelp')}
           </T>
@@ -172,6 +173,46 @@ export function WatchPanel({ p, t, busy, save }: Props & { save: (list: WatchAdd
   )
 }
 
+export function NetworkSelector({
+  network,
+  busy,
+  choose,
+}: {
+  network: Realm
+  busy: boolean
+  choose: (network: Realm) => void
+}) {
+  const c = useContext(Colors)
+  return (
+    <View style={row}>
+      {(['Testnet', 'Mainnet'] as const).map((n) => (
+        <View key={n} style={{ flex: 1 }}>
+          <Touch
+            selected={network === n}
+            disabled={busy}
+            label={n}
+            style={{
+              ...row,
+              justifyContent: 'center',
+              backgroundColor: network === n ? c.accent + '24' : c.surface,
+              borderRadius: 16,
+              borderColor: network === n ? c.accent : c.surface,
+              borderWidth: 1,
+            }}
+            onPress={() => {
+              if (network !== n) choose(n)
+            }}
+          >
+            {network === n && <Icon name="check" size={16} color={c.accent} />}
+            <T w={2} color={network === n ? c.accent : c.muted}>
+              {n}
+            </T>
+          </Touch>
+        </View>
+      ))}
+    </View>
+  )
+}
 const blank = { mnemonic: '', passphrase: '' }
 export function Wallets({
   p,
@@ -257,30 +298,7 @@ export function Wallets({
       </T>
       {step === 'list' ? (
         <>
-          <View style={row}>
-            {(['Testnet', 'Mainnet'] as const).map((n) => (
-              <View key={n} style={{ flex: 1 }}>
-                <Touch
-                  selected={network === n}
-                  disabled={busy}
-                  label={n}
-                  style={{
-                    backgroundColor: network === n ? c.accent + '24' : c.surface,
-                    borderRadius: 16,
-                    borderColor: network === n ? c.accent : c.surface,
-                    borderWidth: 1,
-                  }}
-                  onPress={() => {
-                    if (network !== n) choose(n)
-                  }}
-                >
-                  <T w={2} color={network === n ? c.accent : c.muted}>
-                    {n}
-                  </T>
-                </Touch>
-              </View>
-            ))}
-          </View>
+          <NetworkSelector network={network} busy={busy} choose={choose} />
           {p.mainnet && (
             <T color={toneColor(c, 'warning')} size={14}>
               {t(privateMode ? 'privateWarning' : 'mainReadOnly')}

@@ -1,4 +1,4 @@
-import { NFTChoice, VerifiedAvatar } from './NFTChoice'
+import { Artwork, NFTChoice, VerifiedAvatar } from './NFTChoice'
 import { shades, dark, light } from './avatars'
 import { themes } from './brand'
 import React, { useContext, useEffect, useRef, useState } from 'react'
@@ -15,12 +15,15 @@ export function Avatar({
   size = 52,
   nft,
   account,
+  publicToken,
 }: {
   index: number
   size?: number
   nft?: string
   account?: string
+  publicToken?: import('./nfts').Token
 }) {
+  if (publicToken) return <Artwork key={publicToken.id} token={publicToken} size={size} />
   const fallback = <SymbolIcon index={index} size={size} />
   return account && nft ? (
     <VerifiedAvatar key={account + nft} token={nft} account={account} fallback={fallback} size={size} />

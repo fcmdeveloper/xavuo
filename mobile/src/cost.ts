@@ -13,7 +13,7 @@ export function xrp(n: bigint) {
     .replace(/0+$/, '')
   return String(n / 1000000n) + (fraction ? '.' + fraction : '') + ' XRP'
 }
-async function snapshot(call: Request, address: string, min: number) {
+export async function snapshot(call: Request, address: string, min: number) {
   const ledger = (await call('server_state')).state?.validated_ledger
   if (!Number.isSafeInteger(ledger?.seq) || ledger.seq < min) throw Error('Ledger')
   const result = await call('account_info', { account: address, ledger_index: ledger.seq })
@@ -24,6 +24,7 @@ async function snapshot(call: Request, address: string, min: number) {
   const balance = drops(data.Balance)
   const reserve = drops(ledger.reserve_base) + drops(ledger.reserve_inc) * drops(data.OwnerCount)
   return {
+    locator: data.WalletLocator,
     sequence: data.Sequence,
     ledger: ledger.seq as number,
     balance,
@@ -35,7 +36,7 @@ async function snapshot(call: Request, address: string, min: number) {
 export async function readWallet(call: Request, address: string, min: number) {
   const data = await snapshot(call, address, min)
   if (!data) return null
-  const { sequence, ...wallet } = data
+  const { sequence, locator, ...wallet } = data
   return wallet
 }
 export class InsufficientFunds extends Error {}

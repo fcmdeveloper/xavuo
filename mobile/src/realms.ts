@@ -47,7 +47,14 @@ export type Spend = {
   fee: string
   kind: 'text' | 'read' | 'request' | 'edit' | 'profile'
 }
-type Confirm = (s: Spend) => Promise<boolean>
+export type PublicSpend = {
+  kind: 'public'
+  account: string
+  fee: string
+  previous: string
+  change: import('./publicProfile.ts').Changes
+}
+type Confirm = (s: Spend | PublicSpend) => Promise<boolean>
 let current: { account: string; network: Realm; confirm?: Confirm } | undefined
 export function selectRuntime(p?: Profile, confirm?: Confirm) {
   current = p ? { account: p.account, network: realm(p), confirm } : undefined
@@ -61,12 +68,12 @@ export function requireWallet(p: Profile) {
     throw Error('Inactive wallet')
 }
 export class CancelledSpend extends Error {}
-export async function approveSpend(p: Profile, spend: Spend, active: () => boolean) {
+export async function approveSpend(p: Profile, spend: Spend | PublicSpend, active: () => boolean) {
   requireWallet(p)
   const scope = current
   if (
-    !p.mainnet ||
-    !privateMode ||
+    (spend.kind !== 'public' && !p.mainnet) ||
+    (p.mainnet && !privateMode) ||
     !scope?.confirm ||
     !active() ||
     p.account !== spend.account ||

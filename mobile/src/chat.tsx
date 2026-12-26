@@ -1,3 +1,4 @@
+import { useContacts } from './PublicPanel'
 import { useDeliveryCost } from './useDeliveryCost'
 import { useMessageMenu } from './messageMenu'
 import { hideKey } from './social'
@@ -109,7 +110,7 @@ export function Chat({
     peer = peers.find((x) => x.pin === selected) ?? peers[0]
   const address = peer?.card.account
   const [expected, expect] = useState(destination.expected)
-  const contact = useMemo(() => conversations(p).find((x) => x.address === address), [p, address])
+  const contact = useContacts(p, address ?? '').find((x) => x.address === address)
   const [search, find] = useState<string>()
   const [typing, focus] = useState(false)
   const [revision, inspectRevision] = useState<ThreadEntry>()
@@ -636,14 +637,20 @@ export function Chat({
         {label('details')}
         <Rise style={panel}>
           <View style={row}>
-            <Avatar account={address} nft={contact?.persona?.nft} index={avatar} size={62} />
+            <Avatar
+              account={address}
+              publicToken={contact?.publicToken}
+              nft={contact?.persona?.nft}
+              index={avatar}
+              size={62}
+            />
             <View style={{ flex: 1, gap: 4 }}>
               <T w={2} size={18}>
                 {contact?.name ?? short(address)}
               </T>
             </View>
           </View>
-          {!!contact?.persona?.bio && <T>{contact.persona.bio}</T>}
+          {!!contact?.about && <T>{contact.about}</T>}
           {hint('address')}
           <T size={14} select>
             {address}
@@ -830,7 +837,13 @@ export function Chat({
             style={{ ...row, width: '100%', justifyContent: 'flex-start' }}
           >
             <Rise key={avatar}>
-              <Avatar account={address} nft={contact?.persona?.nft} index={avatar} size={46} />
+              <Avatar
+                account={address}
+                publicToken={contact?.publicToken}
+                nft={contact?.persona?.nft}
+                index={avatar}
+                size={46}
+              />
             </Rise>
             <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
               <T size={17} w={2} limit={1}>

@@ -1,5 +1,7 @@
+import { PublicPanel, SelfAvatar } from './src/PublicPanel'
+import { cleared } from './src/publicProfile'
 import { TrustScreen } from './src/TrustScreen'
-import { Wallets, WatchPanel } from './src/Wallets'
+import { Wallets, WatchPanel, NetworkSelector } from './src/Wallets'
 import { MessageJourney } from './src/MessageJourney'
 import {
   realm,
@@ -10,6 +12,7 @@ import {
   walletId,
   CancelledSpend,
   type Spend,
+  type PublicSpend,
   type Realm,
 } from './src/realms'
 import { xrp } from './src/cost'
@@ -154,12 +157,13 @@ function Client() {
     return strings[key][language].replace(/Testnet/g, 'Mainnet')
   }
   const spend = useRef<((ok: boolean) => void) | undefined>(undefined)
-  const requestSpend = useRef<(s: Spend) => Promise<boolean>>(async () => false)
+  const requestSpend = useRef<(s: Spend | PublicSpend) => Promise<boolean>>(async () => false)
   requestSpend.current = (s) =>
     new Promise((resolve) => {
       if (
-        openAccess ||
-        !profile?.mainnet ||
+        !profile ||
+        (openAccess && profile.mainnet) ||
+        (s.kind !== 'public' && !profile.mainnet) ||
         profile.account !== s.account ||
         spend.current ||
         AppState.currentState !== 'active'
@@ -178,6 +182,34 @@ function Client() {
         }
       }, 30000)
       spend.current = finish
+      if (s.kind === 'public') {
+        const { fields, locator } = s.change
+        const message = [
+          'XRPL ' + realm(profile) + ' · AccountSet',
+          s.account,
+          ...(fields
+            ? [t('displayName') + ' · ' + (fields.name || '—'), t('publicBio') + ' · ' + (fields.bio || '—')]
+            : []),
+          ...(locator
+            ? [
+                ...(s.previous !== cleared ? [t('publicReplace'), s.previous] : []),
+                locator === cleared ? t('publicRemove') : 'NFT · ' + locator,
+              ]
+            : []),
+          t('txFee') + ' · ' + s.fee + ' drops · ' + xrp(BigInt(s.fee)),
+          t('publicWarning'),
+        ].join('\n\n')
+        showDialog(
+          t(profile.mainnet ? 'mainConfirm' : 'publicTitle'),
+          message,
+          [
+            { text: t('cancel'), style: 'cancel', onPress: () => finish(false) },
+            { text: t('publicCommit'), style: 'destructive', onPress: () => finish(true) },
+          ],
+          'danger'
+        )
+        return
+      }
       const label: Key = (
         {
           text: 'publish',
@@ -1203,6 +1235,12 @@ function Client() {
       go(next.account ? 'home' : 'wallets')
     }, 'storage')
   }
+  function networkSwitch() {
+    if (profile) return <NetworkSelector network={networkName} choose={changeWallet} busy={busy} />
+    if (returnPage === 'welcome' && privateMode)
+      return <NetworkSelector network={initialRealm} choose={setInitialRealm} busy={busy} />
+    return <Button alt label={t('unlockWallets')} onPress={() => go(returnPage)} />
+  }
   function screen() {
     switch (page) {
       case 'fault':
@@ -1229,9 +1267,7 @@ function Client() {
             {privateMode && (
               <View style={{ gap: 8 }}>
                 <T w={2}>{t('network')}</T>
-                {picker(['Testnet', 'Mainnet'], initialRealm === 'Mainnet' ? 1 : 0, (i) =>
-                  setInitialRealm(i ? 'Mainnet' : 'Testnet')
-                )}
+                <NetworkSelector network={initialRealm} choose={setInitialRealm} busy={busy} />
                 {initialRealm === 'Mainnet' && (
                   <T size={14} color={toneColor(c, 'warning')}>
                     {t('privateWarning')}
@@ -1504,6 +1540,7 @@ function Client() {
         return (
           <>
             {title('network')}
+            {networkSwitch()}
             <View style={{ backgroundColor: c.surface, borderRadius: 12, padding: 20, gap: 12 }}>
               <T color={c.accent} w={2}>
                 XRPL {networkName}
@@ -1534,7 +1571,7 @@ function Client() {
                 run={job}
                 choose={changeWallet}
               />
-              {!profile.account && (
+              {(!profile.account || profile.mainnet) && (
                 <WatchPanel
                   p={profile}
                   t={t}
@@ -1549,6 +1586,8 @@ function Client() {
         return (
           <>
             {title('settings')}
+            {!profile && <T w={2}>{t('wallets')}</T>}
+            {networkSwitch()}
             {profile && (
               <Touch
                 disabled={busy}
@@ -1806,6 +1845,22 @@ function Client() {
                 </View>
                 <Icon name="go" color={c.muted} />
               </Touch>
+            )}
+            {profile && profile.account && (
+              <PublicPanel
+                key={walletId(profile)}
+                p={profile}
+                t={t}
+                busy={busy}
+                run={(fn) => {
+                  const session = key.current
+                  if (!session || !latest.current) return
+                  job(
+                    (active) => fn(active, (next) => store(next, session, active), latest.current!),
+                    'publicError'
+                  )
+                }}
+              />
             )}
             {profile && <ContactCode p={profile} t={t} />}
             {profile && (
@@ -2167,16 +2222,18 @@ function Client() {
                             <View style={row}>
                               {page === 'home' && !!profile?.account && (
                                 <Touch label={t('profile')} onPress={() => go('profile')}>
-                                  {profile?.persona ? (
-                                    <Avatar
-                                      account={profile.account}
-                                      nft={profile.persona?.nft}
-                                      index={profile.persona.avatar}
-                                      size={38}
-                                    />
-                                  ) : (
-                                    <Icon name="contacts" />
-                                  )}
+                                  <SelfAvatar p={profile} size={38}>
+                                    {profile?.persona ? (
+                                      <Avatar
+                                        account={profile.account}
+                                        nft={profile.persona?.nft}
+                                        index={profile.persona.avatar}
+                                        size={38}
+                                      />
+                                    ) : (
+                                      <Icon name="contacts" />
+                                    )}
+                                  </SelfAvatar>
                                 </Touch>
                               )}
                               <Touch label={t('settings')} onPress={() => settings('settings')}>

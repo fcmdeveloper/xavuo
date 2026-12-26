@@ -1,3 +1,4 @@
+import { useContacts } from './PublicPanel'
 import { DialogContext } from './dialog'
 import React, { useContext, useMemo, useState } from 'react'
 import { View } from 'react-native'
@@ -46,7 +47,9 @@ export function Inbox({
     [requests, toggle] = useState(false)
   const counts = useMemo(() => unreadCounts(p), [p])
   const [expanded, expand] = useState(false)
-  const threads = useMemo(() => conversations(p, query).filter((x) => !x.hidden), [p, query])
+  const threads = useContacts(p).filter(
+    (x) => !x.hidden && [x.name, x.address].some((s) => s.toLowerCase().includes(query.trim().toLowerCase()))
+  )
   const hidden = useMemo(
     () => (contacts && p.hiddenPeers?.length ? conversations(p).filter((x) => x.hidden) : []),
     [p, contacts]
@@ -263,89 +266,92 @@ export function Inbox({
           )}
           {!threads.length && (query.length > 0 || !hidden.length) && <T color={c.muted}>{t('noMatches')}</T>}
           <View>
-            {threads.map(({ address, peer, name, state, persona, last, sharing, concealed }, i) => {
-              const unread = contacts ? 0 : (counts.get(address) ?? 0)
-              const note =
-                sharing === 'contactBlocked'
-                  ? t('contactBlocked')
-                  : contacts
-                    ? short(address)
-                    : state
-                      ? t(state)
-                      : concealed
-                        ? t('messageHidden')
-                        : preview(last, t)
-              return (
-                <Rise key={peer.pin} delay={Math.min(i, 5) * 45}>
-                  <View style={{ ...row, gap: 0, width: '100%' }}>
-                    <View style={{ flex: 1, minWidth: 0 }}>
-                      <Touch
-                        label={name + ' · ' + note + (unread ? ' · ' + unread + ' ' + t('unread') : '')}
-                        disabled={busy}
-                        onPress={() => chat({ pin: peer.pin })}
-                        style={{
-                          ...row,
-                          width: '100%',
-                          paddingVertical: 14,
-                          borderBottomWidth: 1,
-                          borderColor: c.surface,
-                        }}
-                      >
-                        <Rise key={persona?.avatar ?? 'default'}>
-                          <Avatar
-                            account={address}
-                            nft={persona?.nft}
-                            index={persona?.avatar ?? parseInt(peer.pin.slice(0, 2), 16) % 6}
-                          />
-                        </Rise>
-                        <View style={{ flex: 1, gap: 5 }}>
-                          <View style={{ ...spread, gap: 6 }}>
-                            <T w={2} size={17} limit={1} style={{ flex: 1 }}>
-                              {name}
-                            </T>
-                            {contacts ? (
-                              <Icon name="shield" size={17} color={c.accent} />
-                            ) : (
-                              <T size={12} color={c.muted}>
-                                {stamp(last?.date)}
+            {threads.map(
+              ({ address, publicToken, peer, name, state, persona, last, sharing, concealed }, i) => {
+                const unread = contacts ? 0 : (counts.get(address) ?? 0)
+                const note =
+                  sharing === 'contactBlocked'
+                    ? t('contactBlocked')
+                    : contacts
+                      ? short(address)
+                      : state
+                        ? t(state)
+                        : concealed
+                          ? t('messageHidden')
+                          : preview(last, t)
+                return (
+                  <Rise key={peer.pin} delay={Math.min(i, 5) * 45}>
+                    <View style={{ ...row, gap: 0, width: '100%' }}>
+                      <View style={{ flex: 1, minWidth: 0 }}>
+                        <Touch
+                          label={name + ' · ' + note + (unread ? ' · ' + unread + ' ' + t('unread') : '')}
+                          disabled={busy}
+                          onPress={() => chat({ pin: peer.pin })}
+                          style={{
+                            ...row,
+                            width: '100%',
+                            paddingVertical: 14,
+                            borderBottomWidth: 1,
+                            borderColor: c.surface,
+                          }}
+                        >
+                          <Rise key={persona?.avatar ?? 'default'}>
+                            <Avatar
+                              account={address}
+                              publicToken={publicToken}
+                              nft={persona?.nft}
+                              index={persona?.avatar ?? parseInt(peer.pin.slice(0, 2), 16) % 6}
+                            />
+                          </Rise>
+                          <View style={{ flex: 1, gap: 5 }}>
+                            <View style={{ ...spread, gap: 6 }}>
+                              <T w={2} size={17} limit={1} style={{ flex: 1 }}>
+                                {name}
+                              </T>
+                              {contacts ? (
+                                <Icon name="shield" size={17} color={c.accent} />
+                              ) : (
+                                <T size={12} color={c.muted}>
+                                  {stamp(last?.date)}
+                                </T>
+                              )}
+                            </View>
+                            <View style={{ ...row, gap: 4 }}>
+                              {!contacts && !state && last?.from === p.account && (
+                                <Icon name="check" size={15} color={c.accent} />
+                              )}
+                              <T
+                                size={14}
+                                limit={1}
+                                style={{ flex: 1 }}
+                                color={state && !contacts ? c.accent : c.muted}
+                              >
+                                {note}
+                              </T>
+                              {unread > 0 && <UnreadBadge count={unread} />}
+                            </View>
+                            {sharing === 'profileChanged' && (
+                              <T color={c.accent} size={12}>
+                                {t('profileChanged')}
                               </T>
                             )}
                           </View>
-                          <View style={{ ...row, gap: 4 }}>
-                            {!contacts && !state && last?.from === p.account && (
-                              <Icon name="check" size={15} color={c.accent} />
-                            )}
-                            <T
-                              size={14}
-                              limit={1}
-                              style={{ flex: 1 }}
-                              color={state && !contacts ? c.accent : c.muted}
-                            >
-                              {note}
-                            </T>
-                            {unread > 0 && <UnreadBadge count={unread} />}
-                          </View>
-                          {sharing === 'profileChanged' && (
-                            <T color={c.accent} size={12}>
-                              {t('profileChanged')}
-                            </T>
-                          )}
-                        </View>
-                      </Touch>
+                        </Touch>
+                      </View>
+                      {contacts && (
+                        <Touch
+                          label={t('hideContact') + ' · ' + name}
+                          disabled={busy || p.pending?.to === address}
+                          onPress={() => hide(address, name)}
+                        >
+                          <Icon name="menu" color={c.muted} size={21} />
+                        </Touch>
+                      )}
                     </View>
-                    {contacts && (
-                      <Touch
-                        label={t('hideContact') + ' · ' + name}
-                        disabled={busy || p.pending?.to === address}
-                        onPress={() => hide(address, name)}
-                      >
-                        <Icon name="menu" color={c.muted} size={21} />
-                      </Touch>
-                    )}
-                  </View>
-                </Rise>
-              )
-            })}
+                  </Rise>
+                )
+              }
+            )}
           </View>
         </>
       )}
