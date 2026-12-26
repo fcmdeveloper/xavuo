@@ -50,7 +50,21 @@ En un ensayo con el código móvil ejecutado en Node y dos cuentas efímeras de 
 
 El contenedor nativo adapta el alto de React a los márgenes del teclado en pantalla completa. En un emulador Android de 1080 × 2400, con datos ficticios, el teclado comenzaba en la coordenada vertical 1517. El borde inferior del campo de texto quedó en 1431 y el botón en 1430, con una y con tres líneas. Al cerrar el teclado ambos volvieron a su posición inicial.
 
-### Comprobaciones de la fase 4
+### Cierre de la fase 4 en Testnet
+
+Se completó la prueba de concepto de mensajería y contactos con el cliente `dbe513d`. Las transferencias entre usuarios y los pagos comerciales quedan aplazados. Los Payments de este ensayo se usaron exclusivamente como transporte de mensajes cifrados en XRPL Testnet.
+
+| Entorno | Resultado comprobado |
+| --- | --- |
+| Android físico | El texto y el botón de envío quedaron visibles con el teclado abierto, con una y tres líneas. Al ocultarlo, ambos volvieron a su posición. |
+| Vista previa en el teléfono | **Mi identidad → Guardar y elegir contacto** permitió distinguir el perfil local de la última versión enviada al destinatario antes de confirmar. |
+| Cliente móvil ejecutado en Node con dos cuentas efímeras | Se validaron un texto XV03 y una edición XV04 vinculada al original. Los Memos ocuparon 342 y 947 bytes respectivamente. Cada envío usó 1 drop y 10 drops de comisión. |
+| Historial de ambas cuentas en Testnet | Al releer el historial y al reconstruir cada identidad sin caché se recuperaron ambas versiones hasta el origen de la cuenta. El cliente agrupó las dos versiones en una entrada con el texto actualizado. La búsqueda encontró el texto vigente y omitió el anterior, que seguía accesible en el historial de versiones. |
+| Regresión local | Pasaron los controles de TypeScript y las 53 pruebas, 30 del laboratorio y 23 del cliente. |
+
+La recuperación depende de la cobertura del nodo, de las dos frases de prueba y de la tarjeta verificada. El ensayo de edición se hizo con el código del cliente en Node, separado de las comprobaciones manuales de interfaz. El resultado no habilita Mainnet.
+
+### Comprobaciones entre teléfonos
 
 Con la versión `c4ee1f6`, la prueba manual en iOS y Android confirmó el intercambio inicial de perfiles y avatares, la privacidad del alias y la persistencia tras reabrir. El APK instalado coincidió con el de desarrollo por SHA-256. La firma y el identificador de la compilación para iOS se verificaron antes de instalarla.
 
