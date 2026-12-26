@@ -66,6 +66,12 @@ Se creó un grupo privado en iOS y se aceptó en Android como lector. El invitad
 
 La invitación inicial se encontró al abrir Grupos en Android sin recibir aviso. La actualización `0bb88b1` añadió el indicador y los avisos de invitaciones. Tras actualizar sin desinstalar, ambos teléfonos conservaron el grupo y mostraron **Rotación verificada** en el laboratorio local. El ensayo de rotación se ejecutó independientemente en cada teléfono.
 
+El responsable del grupo cambió el rol del miembro a administrador. Android habilitó la escritura en el canal de anuncios. Cuando el propietario retiró el acceso, el grupo desapareció en Android y siguió ausente después de reconstruir el historial. Retirar el acceso cambia los permisos del cliente. No borra copias anteriores ni demuestra una rotación de claves compartidas en ese grupo.
+
+También se creó una comunidad en iOS. General y Anuncios aparecieron de forma predeterminada. Con la lista de Mensajes abierta en Android, una invitación a la comunidad produjo un sonido, una franja de invitación pendiente y un 1 sobre Grupos antes de abrir la pestaña. Al aceptar la invitación en Android desaparecieron la franja y el contador y quedaron visibles los dos canales de la comunidad.
+
+Con Android en segundo plano, una nueva invitación al grupo privado produjo el aviso genérico de actividad. Al desbloquear se pudo identificar la invitación y rechazarla. Tras reconstruir el historial se conservó la comunidad activa, sin reactivar el grupo ni dejar el contador pendiente. Esta comprobación se hizo poco después de salir de la aplicación. No mide la entrega tras una suspensión prolongada. Queda pendiente probar los avisos de invitación con el iPhone como receptor.
+
 ## Notas y bóvedas privadas en Testnet
 
 Usa datos ficticios. La primera entrega admite texto plano. **Guardar en el teléfono y respaldar en Testnet son acciones separadas.**
