@@ -1,0 +1,541 @@
+import React, { useContext, useEffect, useMemo, useRef, useState } from 'react'
+import { Alert, Keyboard, ScrollView, Switch, View } from 'react-native'
+import type { Profile } from './core'
+import { Colors, Touch, Icon, Rise } from './motion'
+import { Button, Input, Mark, T, row, spread } from './ui'
+import type { Tr } from './workspace'
+import type { Key } from './i18n'
+import { entropy } from './device'
+import { fund, funded, type Active, type Save } from './transport'
+import {
+  append,
+  createVault,
+  openVault,
+  putVault,
+  readVersions,
+  randomId,
+  migrate,
+  pack,
+  importText,
+  exportText,
+  type Vault,
+  type Version,
+} from './vault'
+import { publishNote, reconcileNote, recoverNotes } from './vaultLedger'
+import { BookList, NoteEditor, VersionList, type Flush } from './notebook'
+
+export type Room = { kind: 'new' | 'recover' | 'import' } | { kind: 'open'; id: string }
+export function VaultShelf({ p, t, enter }: { p: Profile; t: Tr; enter: (room: Room) => void }) {
+  const c = useContext(Colors)
+  const vaults = p.vaults ?? []
+  return (
+    <>
+      <View style={spread}>
+        <T size={30} style={{ flex: 1 }} w={2}>
+          {t('notes')}
+        </T>
+        {p.keys && (
+          <Touch
+            label={t('vaultNew')}
+            style={{ borderRadius: 25, backgroundColor: c.accent }}
+            onPress={() => enter({ kind: 'new' })}
+          >
+            <Icon name="plus" color={c.onAccent} />
+          </Touch>
+        )}
+      </View>
+      {p.vaultJob && (
+        <Button label={t('vaultPending')} onPress={() => enter({ kind: 'recover' })} icon="time" />
+      )}
+      <Rise style={{ gap: 14, borderRadius: 22, padding: 20, backgroundColor: c.surface }}>
+        <View style={row}>
+          <Icon name="vault" size={32} color={c.accent} />
+          <T size={20} w={2} color={c.accent} style={{ flex: 1 }}>
+            {t('vaults')}
+          </T>
+        </View>
+        <T size={14} color={c.muted}>
+          {t(p.keys ? 'vaultIntro' : 'vaultKeys')}
+        </T>
+        {!!p.notes.length && (
+          <T size={14}>
+            {t('device')} · {p.notes.length}
+          </T>
+        )}
+        {!!p.keys && !vaults.length && (
+          <Button label={t('vaultNew')} icon="plus" onPress={() => enter({ kind: 'new' })} />
+        )}
+      </Rise>
+      {vaults.map((v, i) => (
+        <Rise key={v.id} delay={Math.min(i, 4) * 50}>
+          <Touch
+            label={v.name}
+            style={{ ...row, backgroundColor: c.surface, borderRadius: 18, padding: 16 }}
+            onPress={() => enter({ kind: 'open', id: v.id })}
+          >
+            <View style={{ padding: 12, borderRadius: 18, backgroundColor: c.background }}>
+              <Icon name={v.protected ? 'lock' : 'folder'} size={24} color={c.accent} />
+            </View>
+            <View style={{ flex: 1, gap: 4 }}>
+              <T w={2} size={18} limit={1}>
+                {v.name}
+              </T>
+              <T color={c.muted} size={13}>
+                {t(v.protected ? 'vaultProtected' : 'noteHistory')} · {v.records.length}
+              </T>
+            </View>
+            <Icon name="go" color={c.accent} />
+          </Touch>
+        </Rise>
+      ))}
+      {p.keys && (
+        <>
+          <Button alt icon="recover" label={t('vaultRecover')} onPress={() => enter({ kind: 'recover' })} />
+          <Button alt icon="lock" label={t('vaultImport')} onPress={() => enter({ kind: 'import' })} />
+        </>
+      )}
+    </>
+  )
+}
+type Screen = 'new' | 'open' | 'recover' | 'import' | 'list' | 'export' | 'edit' | 'versions'
+type Props = {
+  p: Profile
+  t: Tr
+  initial: Room
+  save: Save
+  active: Active
+  exit: () => void
+  drain: Flush
+  backRef: React.MutableRefObject<() => void>
+}
+export function VaultRoom({ p, t, initial, save, active, exit, drain, backRef }: Props) {
+  const c = useContext(Colors)
+  const [page, go] = useState<Screen>(initial.kind)
+  const [id, select] = useState(initial.kind === 'open' ? initial.id : '')
+  const [name, title] = useState(''),
+    [password, pass] = useState(''),
+    [repeat, confirm] = useState('')
+  const [move, moving] = useState(false)
+  const [busy, working] = useState(false),
+    [notice, say] = useState<Key>()
+  const [note, choose] = useState('')
+  const [code, write] = useState('')
+  const [report, result] = useState<string>()
+  const secret = useRef<Uint8Array | undefined>(undefined)
+  const running = useRef(false),
+    mounted = useRef(true)
+  const live = () => mounted.current && active()
+  const v = p.vaults?.find((x) => x.id === id)
+  const books = useMemo(() => {
+    if (!v || !secret.current) return []
+    try {
+      return readVersions(p, v, secret.current)
+    } catch {
+      return undefined
+    }
+  }, [v, page, id])
+  const book = books?.find((b) => b.note === note)
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+      backRef.current = () => {}
+      secret.current?.fill(0)
+      secret.current = undefined
+    }
+  }, [])
+  async function run(task: () => Promise<void>, message: Key = 'writeError') {
+    if (running.current || !live()) return
+    running.current = true
+    working(true)
+    say(undefined)
+    Keyboard.dismiss()
+    try {
+      await task()
+    } catch {
+      if (live()) say(message)
+    } finally {
+      running.current = false
+      if (live()) working(false)
+    }
+  }
+  const navigate = (next: Screen) => {
+    Keyboard.dismiss()
+    say(undefined)
+    result(undefined)
+    go(next)
+  }
+  function back() {
+    if (busy || running.current) return
+    if (page === 'edit') {
+      void run(async () => {
+        await drain.current?.()
+        if (live()) navigate('list')
+      })
+      return
+    }
+    if (page === 'versions' || page === 'export') {
+      write('')
+      navigate('list')
+      return
+    }
+    if (page === 'recover' && secret.current) {
+      navigate('list')
+      return
+    }
+    exit()
+  }
+  backRef.current = back
+  function opened(vault: Vault, key: Uint8Array) {
+    if (!live()) {
+      key.fill(0)
+      return
+    }
+    secret.current = key
+    pass('')
+    confirm('')
+    select(vault.id)
+    navigate('list')
+  }
+  function unlock(vault: Vault) {
+    void run(async () => {
+      const key = await openVault(p, vault, password)
+      try {
+        readVersions(p, vault, key)
+        opened(vault, key)
+      } catch (error) {
+        key.fill(0)
+        throw error
+      }
+    }, 'vaultError')
+  }
+  useEffect(() => {
+    if (initial.kind === 'open' && v && !v.protected) unlock(v)
+  }, [])
+  function create() {
+    void run(async () => {
+      const vault = await createVault(p, name, password, entropy)
+      if (!live()) return
+      const key = await openVault(p, vault, password)
+      try {
+        const next = move ? await migrate(p, vault, key, entropy) : putVault(p, vault)
+        if (!live()) {
+          key.fill(0)
+          return
+        }
+        await save(next)
+        opened(vault, key)
+      } catch (error) {
+        key.fill(0)
+        throw error
+      }
+    })
+  }
+  function ask(action: Key, detail: Key, task: () => Promise<void>, target = p.account) {
+    Keyboard.dismiss()
+    Alert.alert(t(action), t(detail) + '\n\n' + target, [
+      { text: t('cancel'), style: 'cancel' },
+      { text: t(action), onPress: () => run(task, 'netError') },
+    ])
+  }
+  async function reconcile(current: Profile, retry = false) {
+    const checked = await reconcileNote(current, live, retry)
+    if (!live()) return
+    if (checked.profile !== current) await save(checked.profile)
+    if (live()) say(checked.status === 'expired' ? 'vaultExpired' : checked.status)
+  }
+  function publish(x: Version) {
+    ask(
+      'vaultPublish',
+      'vaultWarn',
+      async () => {
+        const sent = await publishNote(p, id, x.id, entropy, live, save)
+        if (!live()) return
+        say('pending')
+        await reconcile(sent)
+      },
+      v!.name + ' · ' + (x.title || t('untitled')) + '\n' + p.account
+    )
+  }
+  function restore(x: Version) {
+    if (!v || !secret.current || !book) return
+    const vault = v,
+      key = secret.current,
+      parents = book.heads.map((h) => h.id)
+    Alert.alert(t('noteRestore'), x.title || t('untitled'), [
+      { text: t('cancel'), style: 'cancel' },
+      {
+        text: t('newVersion'),
+        onPress: () =>
+          run(async () => {
+            const next = await append(p, vault, key, note, { ...x, deleted: false }, parents, entropy)
+            if (!live()) return
+            await save(putVault(p, next))
+            if (live()) navigate('list')
+          }),
+      },
+    ])
+  }
+  const hint = (k: Key) => (
+    <T size={14} color={c.muted}>
+      {t(k)}
+    </T>
+  )
+  const heading = (k: Key) => (
+    <T size={26} w={2}>
+      {t(k)}
+    </T>
+  )
+  const field = (k: Key, value: string, set: (s: string) => void) => (
+    <Input
+      secureTextEntry
+      placeholder={t(k)}
+      accessibilityLabel={t(k)}
+      value={value}
+      onChangeText={set}
+      editable={!busy}
+      maxLength={128}
+    />
+  )
+  const checkPending = p.vaultJob && (
+    <View style={{ gap: 12, padding: 16, backgroundColor: c.surface, borderRadius: 16 }}>
+      {hint('pending')}
+      <Button
+        disabled={busy}
+        label={t('sync')}
+        icon="recover"
+        onPress={() => run(() => reconcile(p), 'readFailure')}
+      />
+      <Button
+        disabled={busy}
+        alt
+        label={t('retrySame')}
+        onPress={() => ask('retrySame', 'vaultWarn', () => reconcile(p, true))}
+      />
+    </View>
+  )
+  function screen() {
+    if (page === 'new')
+      return (
+        <>
+          {heading('vaultNew')}
+          <Input
+            value={name}
+            onChangeText={title}
+            editable={!busy}
+            placeholder={t('vaultName')}
+            accessibilityLabel={t('vaultName')}
+            maxLength={48}
+          />
+          {field('vaultPassword', password, pass)}
+          {!!password && field('vaultRepeat', repeat, confirm)}
+          {hint('vaultHelp')}
+          {!!p.notes.length && (
+            <View style={spread}>
+              <T style={{ flex: 1 }}>
+                {t('vaultLegacy')} · {p.notes.length}
+              </T>
+              <Switch value={move} disabled={busy} onValueChange={moving} trackColor={{ true: c.accent }} />
+            </View>
+          )}
+          <Button
+            label={t('vaultNew')}
+            icon="lock"
+            disabled={
+              busy || !name.trim() || (!!password && (password.trim().length < 12 || password !== repeat))
+            }
+            onPress={create}
+          />
+        </>
+      )
+    if (page === 'open' && v)
+      return (
+        <>
+          <View style={{ alignItems: 'center', gap: 16, paddingVertical: 26 }}>
+            <Icon name="vault" color={c.accent} size={64} />
+            <T w={2} size={24}>
+              {v.name}
+            </T>
+          </View>
+          {v.protected && field('vaultProtected', password, pass)}
+          <Button
+            label={t('vaultUnlock')}
+            disabled={busy || (v.protected && !password)}
+            onPress={() => unlock(v!)}
+          />
+        </>
+      )
+    if (page === 'recover')
+      return (
+        <>
+          {heading('vaultRecover')}
+          {checkPending}
+          {hint('vaultRead')}
+          <T select size={14}>
+            {p.account}
+          </T>
+          <Button
+            disabled={busy}
+            label={t('vaultRecover')}
+            icon="recover"
+            onPress={() =>
+              run(async () => {
+                result(undefined)
+                const found = await recoverNotes(p, live, (count) => {
+                  if (live()) result(t('noteHistory') + ' · ' + count)
+                })
+                if (!live()) return
+                if (found.profile !== p) await save(found.profile)
+                if (live())
+                  result(
+                    t('noteHistory') +
+                      ' · ' +
+                      found.count +
+                      '\n' +
+                      t('range') +
+                      ' · ' +
+                      found.coverage.low +
+                      ' – ' +
+                      found.coverage.high +
+                      '\n' +
+                      t(found.coverage.origin ? 'reached' : found.coverage.gap ? 'gap' : 'partial')
+                  )
+              }, 'readFailure')
+            }
+          />
+          {report && (
+            <T color={c.accent} size={14}>
+              {report}
+            </T>
+          )}
+          <Button
+            disabled={busy}
+            alt
+            label={t('faucet')}
+            onPress={() =>
+              ask('faucet', 'fundHelp', async () => {
+                if (await funded(p.account, live)) {
+                  say('funded')
+                  return
+                }
+                await fund(p.account, live)
+                if (live()) say('sentRequest')
+              })
+            }
+          />
+        </>
+      )
+    if (page === 'import' || page === 'export')
+      return (
+        <>
+          {heading(page === 'import' ? 'vaultImport' : 'vaultExport')}
+          {hint('vaultCopy')}
+          {page === 'export' ? (
+            <T select size={13}>
+              {code}
+            </T>
+          ) : (
+            <>
+              <Input
+                multiline
+                placeholder={t('vaultData')}
+                accessibilityLabel={t('vaultData')}
+                value={code}
+                onChangeText={write}
+                maxLength={1400000}
+              />
+              <Button
+                label={t('vaultImport')}
+                disabled={busy || !code.trim()}
+                onPress={() =>
+                  run(async () => {
+                    const next = importText(p, code)
+                    await save(next)
+                    if (live()) exit()
+                  }, 'vaultError')
+                }
+              />
+            </>
+          )}
+        </>
+      )
+    if (!v || !secret.current || !books) return hint('vaultError')
+    const context = { p, v, secret: secret.current, t, save }
+    if (page === 'edit')
+      return (
+        <NoteEditor
+          {...context}
+          book={book}
+          note={note}
+          drain={drain}
+          history={() => navigate('versions')}
+          done={() => navigate('list')}
+        />
+      )
+    if (page === 'versions' && book)
+      return (
+        <>
+          {checkPending}
+          <VersionList p={p} v={v} t={t} busy={busy} book={book} restore={restore} publish={publish} />
+        </>
+      )
+    return (
+      <BookList
+        t={t}
+        v={v}
+        books={books}
+        busy={busy}
+        open={(book) => {
+          choose(book.note)
+          navigate('edit')
+        }}
+        create={() =>
+          run(async () => {
+            const fresh = await randomId(entropy)
+            if (live()) {
+              choose(fresh)
+              navigate('edit')
+            }
+          })
+        }
+        versions={(book) => {
+          choose(book.note)
+          navigate('versions')
+        }}
+        exportVault={() =>
+          run(async () => {
+            const data = await pack(p, v, v.records, entropy)
+            if (live()) {
+              write(exportText(data))
+              navigate('export')
+            }
+          })
+        }
+        backup={() => navigate('recover')}
+      />
+    )
+  }
+  return (
+    <View style={{ flex: 1 }}>
+      <View style={{ ...spread, paddingHorizontal: 18, paddingVertical: 6 }}>
+        <Touch disabled={busy} label={t('back')} onPress={back}>
+          <Icon name="back" />
+        </Touch>
+        <View style={{ ...row, gap: 4 }}>
+          <Mark width={36} />
+          <T color={c.accent} size={20} w={2}>
+            xavuo.
+          </T>
+        </View>
+      </View>
+      {(busy || notice) && (
+        <T color={c.accent} size={14} style={{ paddingHorizontal: 22, paddingVertical: 6 }}>
+          {t(busy ? 'wait' : notice!)}
+        </T>
+      )}
+      <ScrollView key={page} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 22 }}>
+        <Rise style={{ gap: 16 }}>{screen()}</Rise>
+      </ScrollView>
+    </View>
+  )
+}

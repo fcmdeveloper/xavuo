@@ -8,8 +8,33 @@ La pantalla de bienvenida presenta el símbolo aprobado, la marca y el acceso pa
 
 1. Crea una identidad de prueba. Se generan dos secretos independientes de 24 y 12 palabras. Confirma tres posiciones y establece un PIN local de seis dígitos.
 2. Abre el perfil para ver la dirección de transporte y la huella. La recuperación desde una instalación limpia deriva los mismos datos de identidad. Compara la huella con tu copia de confianza antes de crear el perfil.
-3. En Mensajes puedes abrir una conversación cifrada o guardar borradores locales. Grupos permite preparar un grupo. Notas y Contactos guardan registros locales. Los alias privados se asocian por dirección y por sí solos nunca verifican claves.
-4. Bloquea el cliente, reinicia y comprueba que el contenido local solo reaparezca al introducir el PIN. No hay restablecimiento del PIN ni migración de los registros. Desinstalar la app puede destruirlos.
+3. En Mensajes puedes abrir una conversación cifrada o guardar borradores locales. Grupos permite preparar un grupo. Notas abre las bóvedas privadas. Contactos conserva alias locales. Los alias privados se asocian por dirección y por sí solos nunca verifican claves.
+4. Bloquea el cliente, reinicia y comprueba que el contenido local solo reaparezca al introducir el PIN. El PIN local no se puede restablecer. Desinstalar puede destruir datos que solo estén en este equipo.
+
+## Notas y bóvedas privadas en Testnet
+
+Usa datos ficticios. La primera entrega admite texto plano. **Guardar en el teléfono y respaldar en Testnet son acciones separadas.**
+
+1. En **Notas → Nueva bóveda** escribe un nombre. Si añades una contraseña, usa al menos 12 caracteres y guárdala fuera de la aplicación. La necesitarás además de las dos frases al recuperar la bóveda. El nombre y el número de versiones se ven en el perfil desbloqueado. Las notas solo aparecen al abrir la bóveda.
+2. Las notas anteriores siguen disponibles. Puedes moverlas al crear una bóveda activando el interruptor. El cambio se guarda en una sola escritura del perfil. Si aún no tienes claves activas, usa **Mensajes → +** con las frases de esa identidad.
+3. Pulsa **+** dentro de una bóveda. Escribe una nota y deja de teclear durante 850 ms. Comprueba el aviso de guardado local. **Listo** espera a que termine la escritura. Un cierre forzado puede perder el último cambio pendiente. Al bloquear, el cliente oculta la vista e intenta terminar en dos segundos. Si falla, muestra un aviso tras desbloquear.
+4. Escribe una ruta como `Viajes / Sur` y etiquetas separadas por comas. El icono de carpeta filtra también las subcarpetas. La búsqueda local incluye título, texto, ruta y etiquetas. Desliza los filtros para ver favoritos, archivo y papelera.
+5. Toca el reloj de una nota para comparar versiones. Restaurar crea una versión y conserva el historial. Si hay cambios paralelos, elige la versión que quieres conservar como actual. La papelera conserva el contenido y no borra registros del ledger.
+6. **Exportar copia cifrada** muestra un código seleccionable con todas las versiones de la bóveda, incluidas las de la papelera. Guarda el código íntegro fuera de línea. **Importar copia cifrada** combina los registros con los de la misma identidad. La copia no certifica la inclusión en el ledger. Consulta el historial antes de volver a respaldar una versión importada.
+
+### Respaldo y recuperación histórica
+
+- En el historial, **Respaldar esta versión** pide confirmación para la versión actual. El cliente prepara un [AccountSet sin opciones](https://xrpl.org/es-es/docs/concepts/transactions/finality-of-results/canceling-a-transaction) con un Memo cifrado y una comisión máxima de 100 drops de Testnet. No transfiere fondos. La dirección, el momento, el tamaño, la comisión y los bytes cifrados quedan públicos. El nodo también ve la IP.
+- El cliente reserva 1.019 bytes para los datos de un solo [Memo](https://xrpl.org/es-es/docs/references/protocol/transactions/common-fields). La pantalla mide el contenido ya cifrado, con sus metadatos. Las versiones mayores quedan locales y se pueden exportar. El perfil completo tiene un límite de 1 MiB. Las revisiones ocupan espacio y esta entrega no las compacta.
+- Si hay una operación pendiente, revisa su estado antes de enviar otra desde esa cuenta. El chat y los respaldos comparten la secuencia. Reintentar requiere confirmación y conserva exactamente los bytes firmados. El botón del faucet es una acción independiente y requiere confirmación.
+- En una instalación limpia recupera la misma identidad con las frases de prueba de 24 y 12 palabras. Comprueba la huella. En **Notas → Recuperar desde Testnet**, inicia la consulta y revisa el intervalo, la cobertura y el número de versiones halladas. Abre cada bóveda con su contraseña adicional si la configuraste. Solo se pueden recuperar desde la red las versiones publicadas que conserve el nodo. El recorrido es de solo lectura, independiente del chat y limitado a 32 tramos por consulta. Testnet puede reiniciarse.
+- Cada bóveda usa una clave aleatoria de 256 bits protegida mediante AES-GCM. La clave de envoltura y la del archivo tienen contextos HKDF-SHA256 distintos, derivados del material de cifrado de la identidad. La contraseña opcional interviene mediante PBKDF2-HMAC-SHA256 con 600.000 iteraciones y sal específica de la bóveda. Cada versión cifra título, cuerpo, organización, fecha y referencias. El contenedor XV05 cifra también el nombre y la clave envuelta. La implementación sigue siendo experimental.
+
+### Comprobación de esta entrega
+
+Las pruebas locales de `test/vault.test.ts` cubren migración, autoguardado, recuperación, conflictos, manipulación de datos y reintento tras una interrupción simulada. Ejecuta `npm test` en `mobile` para repetirlas sin escribir en Testnet.
+
+En un ensayo independiente con el código móvil en Node, una cuenta de prueba publicó dos versiones cifradas de 389 y 433 bytes. Se validaron en los ledgers 810919 y 810921 con 10 drops de comisión cada una. Desde la identidad reconstruida se recuperaron ambas con la contraseña adicional. La segunda lectura mantuvo una nota, dos versiones y una sola versión actual. La consulta llegó al origen de esa cuenta. Falta comprobar este flujo en teléfonos físicos.
 
 ## Conversaciones, solicitudes y perfil
 

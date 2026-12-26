@@ -52,6 +52,8 @@ export type Trouble = {
   state: 'failed' | 'expired'
 }
 export type Profile = {
+  vaults?: import('./vault.ts').Vault[]
+  vaultJob?: { blob: string; hash: string; last: number; sequence: number; record: string; vault: string }
   persona?: Persona
   listening?: boolean
   requests?: Invitation[]

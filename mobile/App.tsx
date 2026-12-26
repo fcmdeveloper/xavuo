@@ -21,6 +21,7 @@ import { hasProfile, entropy, unlock, persist, tap, preferences } from './src/de
 import { Editor, List, Tabs, type Tab } from './src/workspace'
 import { Avatar, ProfileEditor } from './src/avatar'
 import type { Destination } from './src/inbox'
+import { VaultShelf, VaultRoom, type Room } from './src/vaultRoom'
 import { Chat } from './src/chat'
 import { watch, type InboxState } from './src/watch'
 import { sync, type Active } from './src/transport'
@@ -40,6 +41,7 @@ type Page =
   | 'success'
   | 'home'
   | 'chat'
+  | 'vault'
   | 'editor'
   | 'profile'
   | 'settings'
@@ -73,6 +75,12 @@ function Client() {
   const [profile, setProfile] = useState<Profile>(),
     [pending, preview] = useState<Profile>()
   const latest = useRef<Profile | undefined>(undefined)
+  const [room, enterRoom] = useState<Room>({ kind: 'new' })
+  const vaultBack = useRef(() => {})
+  const drain = useRef<(() => Promise<void>) | undefined>(undefined)
+  const locking = useRef(false)
+  const [shield, hide] = useState(false)
+  const [saveWarning, warnSave] = useState(false)
   const [destination, chooseChat] = useState<Destination>({})
   const [inbox, showInbox] = useState<InboxState>('checking')
   const writes = useRef(Promise.resolve())
@@ -86,7 +94,7 @@ function Client() {
   async function store(next: Profile, session: Session, active: Active) {
     const save = writes.current.then(async () => {
       if (!active() || key.current !== session) throw Error()
-      await persist(next, session, active)
+      if (!(await persist(next, session, active))) throw Error('Storage')
       if (!active() || key.current !== session) throw Error()
       adopt(next)
     })
@@ -135,6 +143,34 @@ function Client() {
     advance(0)
   }
   function lock() {
+    if (locking.current) return
+    const flush = drain.current
+    if (!flush) {
+      finishLock()
+      return
+    }
+    locking.current = true
+    hide(true)
+    const timeout = setTimeout(() => {
+      if (locking.current) {
+        warnSave(true)
+        finishLock()
+      }
+    }, 2000)
+    const lockedSession = key.current
+    flush()
+      .catch(() => warnSave(true))
+      .finally(() => {
+        clearTimeout(timeout)
+        if (locking.current && key.current === lockedSession) finishLock()
+      })
+  }
+  function finishLock() {
+    locking.current = false
+    drain.current = undefined
+    vaultBack.current = () => {}
+    hide(false)
+    enterRoom({ kind: 'new' })
     const current = ++epoch.current
     key.current?.key.fill(0)
     key.current = undefined
@@ -176,6 +212,10 @@ function Client() {
   function back() {
     if (busy) return
     fail(undefined)
+    if (page === 'vault') {
+      if (!locking.current) vaultBack.current()
+      return
+    }
     if (page === 'network' || page === 'settings') {
       go(returnPage)
       return
@@ -716,26 +756,79 @@ function Client() {
           )
         )
       }
+      case 'vault': {
+        const session = key.current
+        if (!profile || !session) return null
+        const active = () => key.current === session
+        return (
+          <VaultRoom
+            initial={room}
+            p={profile}
+            t={t}
+            backRef={vaultBack}
+            drain={drain}
+            active={active}
+            save={(next) => store(next, session, active)}
+            exit={() => {
+              if (active()) go('home')
+            }}
+          />
+        )
+      }
       case 'home':
+        if (profile && tab === 'notes' && profile.keys)
+          return (
+            <>
+              <VaultShelf
+                p={profile}
+                t={t}
+                enter={(target) => {
+                  revision.current++
+                  enterRoom(target)
+                  go('vault')
+                }}
+              />
+              {profile.notes.map((item, i) => (
+                <Touch
+                  key={i}
+                  label={item.title}
+                  onPress={() => {
+                    edit(i)
+                    go('editor')
+                  }}
+                  style={{ ...row, padding: 16, borderRadius: 16, backgroundColor: c.surface }}
+                >
+                  <Icon name="notes" color={c.accent} />
+                  <T limit={1} style={{ flex: 1 }}>
+                    {item.title}
+                  </T>
+                  <Icon name="go" color={c.accent} />
+                </Touch>
+              ))}
+            </>
+          )
         return (
           profile && (
-            <List
-              tab={tab}
-              profile={profile}
-              t={t}
-              busy={busy}
-              update={update}
-              inbox={inbox}
-              chat={(target) => {
-                chooseChat(target)
-                fail(undefined)
-                go('chat')
-              }}
-              edit={(i) => {
-                edit(i)
-                go('editor')
-              }}
-            />
+            <>
+              {tab === 'notes' && <T color={c.muted}>{t('vaultKeys')}</T>}
+              <List
+                tab={tab}
+                profile={profile}
+                t={t}
+                busy={busy}
+                update={update}
+                inbox={inbox}
+                chat={(target) => {
+                  chooseChat(target)
+                  fail(undefined)
+                  go('chat')
+                }}
+                edit={(i) => {
+                  edit(i)
+                  go('editor')
+                }}
+              />
+            </>
           )
         )
       case 'editor':
@@ -772,11 +865,19 @@ function Client() {
             <StatusBar
               barStyle={c.background === themes.dark.background ? 'light-content' : 'dark-content'}
             />
+            {saveWarning && page === 'home' && (
+              <Touch label={t('writeError')} onPress={() => warnSave(false)} style={{ padding: 12 }}>
+                <T size={14} color={c.accent}>
+                  {t('writeError')}
+                </T>
+              </Touch>
+            )}
             <KeyboardAvoidingView
+              pointerEvents={shield ? 'none' : 'auto'}
               behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-              style={{ flex: 1, alignSelf: 'center', width: '100%', maxWidth: 580 }}
+              style={{ flex: 1, opacity: shield ? 0 : 1, alignSelf: 'center', width: '100%', maxWidth: 580 }}
             >
-              {page !== 'start' && page !== 'success' && (
+              {page !== 'start' && page !== 'success' && page !== 'vault' && (
                 <View style={{ ...spread, paddingHorizontal: 18, paddingVertical: 6 }}>
                   {top ? (
                     <Touch label={'XRPL Testnet · ' + t('network')} onPress={() => settings('network')}>
@@ -826,7 +927,7 @@ function Client() {
                   )}
                 </View>
               )}
-              {page === 'chat' ? (
+              {page === 'chat' || page === 'vault' ? (
                 <View style={{ flex: 1 }}>{screen()}</View>
               ) : (
                 <ScrollView

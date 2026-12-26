@@ -27,7 +27,8 @@ import { history, type Range } from './history.ts'
 export type Active = () => boolean
 export type Request = (cmd: string, params?: object) => Promise<any>
 const uint = (x: unknown): x is number => Number.isSafeInteger(x) && Number(x) > 0 && Number(x) <= 0xffffffff
-const hash = (blob: string) => hex.encode(sha512(hex.decode('54584e00' + blob)).subarray(0, 32)).toUpperCase()
+export const hash = (blob: string) =>
+  hex.encode(sha512(hex.decode('54584e00' + blob)).subarray(0, 32)).toUpperCase()
 const check = (active: Active) => {
   if (!active()) throw Error('Locked')
 }
@@ -105,7 +106,7 @@ export async function network<T>(
   throw Error('No Testnet node')
 }
 
-async function account(call: Request, address: string, min: number) {
+export async function account(call: Request, address: string, min: number) {
   const r = await call('account_info', { account: address, ledger_index: 'validated' })
   if (r === null) return null
   if (
@@ -154,6 +155,7 @@ export async function prepare(
   if (
     !p.keys ||
     p.pending ||
+    p.vaultJob ||
     p.blocked?.includes(peer.card.account) ||
     !p.peers?.some((x) => x.pin === peer.pin) ||
     !uint(sequence) ||

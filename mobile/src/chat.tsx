@@ -415,7 +415,8 @@ export function Chat({ p, t, busy, run, inbox, error, destination }: Props) {
     )
   }
   const blocked = contact?.sharing === 'contactBlocked'
-  const canShare = !!p.persona && !busy && !p.pending && !blocked && contact?.sharing !== 'profileCurrent'
+  const canShare =
+    !!p.persona && !busy && !p.pending && !p.vaultJob && !blocked && contact?.sharing !== 'profileCurrent'
   const reviewProfile = () => {
     focus(false)
     say(undefined)
@@ -498,7 +499,7 @@ export function Chat({ p, t, busy, run, inbox, error, destination }: Props) {
             <Button
               icon="check"
               label={t('editMessage')}
-              disabled={busy || !!p.pending || !fits || replacement === revision.text}
+              disabled={busy || !!p.pending || !!p.vaultJob || !fits || replacement === revision.text}
               onPress={() =>
                 confirm(
                   'editMessage',
@@ -550,7 +551,7 @@ export function Chat({ p, t, busy, run, inbox, error, destination }: Props) {
       label={t('invite')}
       alt
       icon="contacts"
-      disabled={busy || !!p.pending || blocked}
+      disabled={busy || !!p.pending || !!p.vaultJob || blocked}
       onPress={() => share({ kind: 'request' })}
     />
   )
@@ -718,7 +719,7 @@ export function Chat({ p, t, busy, run, inbox, error, destination }: Props) {
   const pending = p.pending
   const trouble = p.trouble?.to === address ? p.trouble : undefined
   const live = inbox === 'live' || inbox === 'catchingUp'
-  const canSend = !blocked && !busy && !pending && !!text.trim() && size <= maxBytes
+  const canSend = !p.vaultJob && !blocked && !busy && !pending && !!text.trim() && size <= maxBytes
   function publish() {
     if (!canSend) return
     confirm(
@@ -933,6 +934,7 @@ export function Chat({ p, t, busy, run, inbox, error, destination }: Props) {
             {t(error ?? (sending ? 'encrypting' : 'wait'))}
           </T>
         )}
+        {p.vaultJob && hint('vaultPending')}
         {search !== undefined ? null : blocked ? (
           <T color={c.muted}>{t('contactBlocked')}</T>
         ) : pending ? (

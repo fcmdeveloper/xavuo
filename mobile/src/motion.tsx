@@ -31,6 +31,11 @@ export function useReduced() {
 }
 
 const paths = {
+  vault:
+    'M6 3H18Q21 3 21 6V18Q21 21 18 21H6Q3 21 3 18V6Q3 3 6 3ZM12 8a4 4 0 1 1 0 8 4 4 0 1 1 0-8M12 11v2M3 8H2M3 16H2',
+  star: 'M12 3l2.9 5.9 6.5 1-4.7 4.6 1.1 6.5-5.8-3.1L6.2 21l1.1-6.5-4.7-4.6 6.5-1Z',
+  folder: 'M3 7V5Q3 3 5 3H9L12 6H19Q21 6 21 8V18Q21 20 19 20H5Q3 20 3 18ZM3 10H21',
+  archive: 'M3 4H21V9H3ZM5 9V19Q5 21 7 21H17Q19 21 19 19V9M10 13H14',
   search: 'M18 10a8 8 0 1 1-16 0 8 8 0 1 1 16 0ZM16 16l6 6',
   arrowUp: 'M12 20V4M5 11l7-7 7 7',
   time: 'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 7v5l3 2',
