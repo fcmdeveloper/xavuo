@@ -69,6 +69,32 @@ final class XavuoDevice: NSObject {
     } catch { reject("WRITE", "Local storage unavailable", nil) }
   }
 
+  @objc func vaultKey(_ value: String, context: String, resolver resolve: @escaping RCTPromiseResolveBlock,
+                      rejecter reject: @escaping RCTPromiseRejectBlock) {
+    DispatchQueue.global(qos: .userInitiated).async {
+      guard (1...128).contains(value.utf16.count), var salt = Data(base64Encoded: context),
+            (1...512).contains(salt.count) else {
+        reject("VAULT", "Invalid key parameters", nil)
+        return
+      }
+      var key = [UInt8](repeating: 0, count: 32)
+      defer {
+        salt.resetBytes(in: 0..<salt.count)
+        key.withUnsafeMutableBytes { _ = $0.initializeMemory(as: UInt8.self, repeating: 0) }
+      }
+      let status = salt.withUnsafeBytes { buffer in
+        CCKeyDerivationPBKDF(CCPBKDFAlgorithm(kCCPBKDF2), value, value.utf8.count,
+          buffer.bindMemory(to: UInt8.self).baseAddress, buffer.count,
+          CCPseudoRandomAlgorithm(kCCPRFHmacAlgSHA256), 600000, &key, 32)
+      }
+      guard status == kCCSuccess else {
+        reject("VAULT", "Key unavailable", nil)
+        return
+      }
+      resolve(Data(key).base64EncodedString())
+    }
+  }
+
   @objc func derive(_ pin: String, proof: String, resolver resolve: RCTPromiseResolveBlock, rejecter reject: RCTPromiseRejectBlock) {
     do {
       guard pin.utf8.count == 6 else { throw DeviceKey.Failure.invalid }

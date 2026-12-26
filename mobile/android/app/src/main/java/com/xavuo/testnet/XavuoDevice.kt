@@ -94,6 +94,24 @@ class XavuoDevice(private val app: ReactApplicationContext) : ReactContextBaseJa
     true
   }
 
+  // Vault PBKDF2 must not monopolize the JS or native modules queue.
+  @ReactMethod fun vaultKey(value: String, context: String, p: Promise) {
+    Thread({
+      runSafe(p) {
+        val salt = Base64.decode(context, Base64.NO_WRAP)
+        val chars = value.toCharArray()
+        try {
+          require(chars.size in 1..128 && salt.size in 1..512)
+          val spec = PBEKeySpec(chars, salt, 600000, 256)
+          try {
+            val key = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded
+            try { encode(key) } finally { key.fill(0) }
+          } finally { spec.clearPassword() }
+        } finally { salt.fill(0); chars.fill(0.toChar()) }
+      }
+    }, "XavuoVault").start()
+  }
+
   @ReactMethod fun derive(pin: String, proof: String, p: Promise) = runSafe(p) {
     require(pin.matches(Regex("[0-9]{6}")))
     val salt: ByteArray

@@ -495,3 +495,53 @@ test('a near-limit encrypted profile reopens and exports its full version histor
   }
   session.key.fill(0)
 })
+
+test('protected creation derives once and interoperates with the existing portable vault format', async () => {
+  const { pbkdf2Sync } = await import('node:crypto')
+  const { createOpenVault } = await import('../src/vault.ts')
+  const derive = (value: string, salt: Uint8Array) => pbkdf2Sync(value, salt, 600000, 32, 'sha256')
+  const vector = derive('XAVUO · 🌊', Buffer.from('XV05 compatibility check'))
+  assert.equal(vector.toString('base64'), '7OoiDSmJVvuzEmzcoHEJzyaTMCc5PRGYOZR/a5UuSPY=')
+  const password = randomBytes(18).toString('hex') + '·🌊'
+  const p = await identity()
+  const results: Uint8Array[] = []
+  async function native(value: string, salt: Uint8Array) {
+    const key = derive(value, salt)
+    results.push(key)
+    return key
+  }
+  const { vault, key } = await createOpenVault(p, 'Device', password, rng, native)
+  assert.equal(results.length, 1)
+  assert.ok(results[0].every((b) => b === 0))
+  assert.equal(vault.protected, true)
+  const saved = await append(p, vault, key, await randomId(rng), note, [], rng)
+  key.fill(0)
+  const portable = await openVault(p, saved, password)
+  assert.equal(readVersions(p, saved, portable)[0].heads[0].body, note.body)
+  portable.fill(0)
+  const existing = await createVault(p, 'Old', password, rng)
+  const reopened = await openVault(p, existing, password, native)
+  assert.equal(reopened.length, 32)
+  reopened.fill(0)
+  await assert.rejects(openVault(p, saved, password + 'x', native))
+  assert.ok(results.every((result) => result.every((b) => b === 0)))
+})
+
+test('a missing or failed native provider cannot silently create an unprotected vault', async () => {
+  const { createOpenVault } = await import('../src/vault.ts')
+  const p = await identity()
+  const password = randomBytes(18).toString('hex')
+  let calls = 0
+  const unavailable = async (): Promise<Uint8Array> => {
+    calls++
+    throw Error('Unavailable')
+  }
+  await assert.rejects(createOpenVault(p, 'Private', password, rng, unavailable))
+  await assert.rejects(createOpenVault(p, 'Private', password, rng, async () => new Uint8Array(0)))
+  assert.equal(p.vaults, undefined)
+  const { vault, key } = await createOpenVault(p, 'Local', '', rng, unavailable)
+  assert.equal(calls, 1)
+  assert.equal(vault.protected, false)
+  assert.deepEqual(await openVault(p, vault, '', unavailable), key)
+  key.fill(0)
+})

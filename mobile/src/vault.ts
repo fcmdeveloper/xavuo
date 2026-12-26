@@ -56,21 +56,26 @@ function root(p: Profile, label: string) {
     material.fill(0)
   }
 }
-async function wrapping(p: Profile, id: string, password: string) {
+export type Stretch = (password: string, salt: Uint8Array) => Promise<Uint8Array>
+// Portable reference for offline tools. Mobile passes a native implementation.
+const portableStretch: Stretch = async (password, salt) => {
+  const secret = bytes(password)
+  try {
+    return await pbkdf2Async(sha256, secret, salt, { c: 600000, dkLen: 32, asyncTick: 8 })
+  } finally {
+    secret.fill(0)
+  }
+}
+async function wrapping(p: Profile, id: string, password: string, stretch: Stretch) {
   const key = root(p, 'wrap/' + id)
   if (!password) return key
-  const secret = bytes(password)
   let stretched: Uint8Array | undefined
   try {
-    stretched = await pbkdf2Async(sha256, secret, context(p, 'password/' + id), {
-      c: 600000,
-      dkLen: 32,
-      asyncTick: 8,
-    })
+    stretched = await stretch(password, context(p, 'password/' + id))
+    check(stretched.length === 32)
     return hkdf(sha256, key, stretched, context(p, 'protected/' + id), 32)
   } finally {
     key.fill(0)
-    secret.fill(0)
     stretched?.fill(0)
   }
 }
@@ -90,23 +95,30 @@ function decrypt(key: Uint8Array, data: Uint8Array, aad: Uint8Array) {
 }
 const vaultAAD = (p: Profile, v: Pick<Vault, 'id' | 'name' | 'protected'>) =>
   context(p, JSON.stringify([v.id, v.name, v.protected]))
-export async function createVault(
+export async function createVault(p: Profile, name: string, password: string, entropy: Entropy): Promise<Vault> {
+  const { vault, key } = await createOpenVault(p, name, password, entropy, portableStretch)
+  key.fill(0)
+  return vault
+}
+
+export async function createOpenVault(
   p: Profile,
   name: string,
   password: string,
-  entropy: Entropy
-): Promise<Vault> {
+  entropy: Entropy,
+  stretch: Stretch
+): Promise<{ vault: Vault; key: Uint8Array }> {
   const id = await randomId(entropy)
   name = name.trim()
   check(name && name.length <= 48 && (!password || (password.trim().length >= 12 && password.length <= 128)))
   const v = { id, name, protected: !!password }
-  const key = await wrapping(p, id, password)
+  const key = await wrapping(p, id, password, stretch)
   try {
     const seed = await entropy()
     try {
       check(seed.length === 48)
       const wrapped = base64.encode(await encrypt(key, seed.subarray(0, 32), vaultAAD(p, v), entropy))
-      return { ...v, wrapped, records: [] }
+      return { vault: { ...v, wrapped, records: [] }, key: new Uint8Array(seed.subarray(0, 32)) }
     } finally {
       seed.fill(0)
     }
@@ -114,9 +126,9 @@ export async function createVault(
     key.fill(0)
   }
 }
-export async function openVault(p: Profile, v: Vault, password: string) {
+export async function openVault(p: Profile, v: Vault, password: string, stretch: Stretch = portableStretch) {
   check(!!password === v.protected)
-  const key = await wrapping(p, v.id, password)
+  const key = await wrapping(p, v.id, password, stretch)
   try {
     const unlocked = decrypt(key, base64.decode(v.wrapped), vaultAAD(p, v))
     check(unlocked.length === 32)

@@ -1,5 +1,14 @@
 export const languages = ['English', 'Español', 'Deutsch']
 export const strings = {
+  vaultCheck: ['Check backup status', 'Comprobar respaldo', 'Sicherung prüfen'],
+  vaultCreateProtected: ['Create with password', 'Crear con contraseña', 'Mit Passwort erstellen'],
+  vaultCreateLocal: ['Create without extra password', 'Crear sin contraseña adicional', 'Ohne Zusatzpasswort erstellen'],
+  vaultDeriving: ['Preparing the vault key…', 'Preparando la clave de la bóveda…', 'Tresorschlüssel wird erstellt…'],
+  vaultKeyError: [
+    'Could not prepare the key. Try again. The vault was not changed.',
+    'No se pudo preparar la clave. Inténtalo de nuevo. La bóveda sigue intacta.',
+    'Schlüssel nicht verfügbar. Erneut versuchen. Der Tresor bleibt unverändert.',
+  ],
   vaults: ['Private vaults', 'Bóvedas privadas', 'Private Tresore'],
   vaultNew: ['New vault', 'Nueva bóveda', 'Neuer Tresor'],
   vaultName: ['Vault name', 'Nombre de la bóveda', 'Tresorname'],

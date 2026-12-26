@@ -1,15 +1,15 @@
 import React, { useContext, useEffect, useMemo, useRef, useState } from 'react'
-import { Alert, Keyboard, ScrollView, Switch, View } from 'react-native'
+import { ActivityIndicator, Alert, Keyboard, ScrollView, Switch, View } from 'react-native'
 import type { Profile } from './core'
 import { Colors, Touch, Icon, Rise } from './motion'
 import { Button, Input, Mark, T, row, spread } from './ui'
 import type { Tr } from './workspace'
 import type { Key } from './i18n'
-import { entropy } from './device'
+import { entropy, nativeStretch, VaultKeyError } from './device'
 import { fund, funded, type Active, type Save } from './transport'
 import {
   append,
-  createVault,
+  createOpenVault,
   openVault,
   putVault,
   readVersions,
@@ -152,8 +152,8 @@ export function VaultRoom({ p, t, initial, save, active, exit, drain, backRef }:
     Keyboard.dismiss()
     try {
       await task()
-    } catch {
-      if (live()) say(message)
+    } catch (error) {
+      if (live()) say(error instanceof VaultKeyError ? 'vaultKeyError' : message)
     } finally {
       running.current = false
       if (live()) working(false)
@@ -199,7 +199,7 @@ export function VaultRoom({ p, t, initial, save, active, exit, drain, backRef }:
   }
   function unlock(vault: Vault) {
     void run(async () => {
-      const key = await openVault(p, vault, password)
+      const key = await openVault(p, vault, password, nativeStretch)
       try {
         readVersions(p, vault, key)
         opened(vault, key)
@@ -214,10 +214,12 @@ export function VaultRoom({ p, t, initial, save, active, exit, drain, backRef }:
   }, [])
   function create() {
     void run(async () => {
-      const vault = await createVault(p, name, password, entropy)
-      if (!live()) return
-      const key = await openVault(p, vault, password)
+      const { vault, key } = await createOpenVault(p, name, password, entropy, nativeStretch)
       try {
+        if (!live()) {
+          key.fill(0)
+          return
+        }
         const next = move ? await migrate(p, vault, key, entropy) : putVault(p, vault)
         if (!live()) {
           key.fill(0)
@@ -302,7 +304,7 @@ export function VaultRoom({ p, t, initial, save, active, exit, drain, backRef }:
       {hint('pending')}
       <Button
         disabled={busy}
-        label={t('sync')}
+        label={t('vaultCheck')}
         icon="recover"
         onPress={() => run(() => reconcile(p), 'readFailure')}
       />
@@ -339,7 +341,7 @@ export function VaultRoom({ p, t, initial, save, active, exit, drain, backRef }:
             </View>
           )}
           <Button
-            label={t('vaultNew')}
+            label={password ? t('vaultCreateProtected') : t('vaultCreateLocal')}
             icon="lock"
             disabled={
               busy || !name.trim() || (!!password && (password.trim().length < 12 || password !== repeat))
@@ -529,9 +531,12 @@ export function VaultRoom({ p, t, initial, save, active, exit, drain, backRef }:
         </View>
       </View>
       {(busy || notice) && (
-        <T color={c.accent} size={14} style={{ paddingHorizontal: 22, paddingVertical: 6 }}>
-          {t(busy ? 'wait' : notice!)}
-        </T>
+        <View style={{ ...row, paddingHorizontal: 22, paddingVertical: 6 }}>
+          {busy && <ActivityIndicator color={c.accent} />}
+          <T color={c.accent} size={14} style={{ flex: 1 }}>
+            {t(busy ? ((page === 'open' || page === 'new') && password ? 'vaultDeriving' : 'wait') : notice!)}
+          </T>
+        </View>
       )}
       <ScrollView key={page} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 22 }}>
         <Rise style={{ gap: 16 }}>{screen()}</Rise>

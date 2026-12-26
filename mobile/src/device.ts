@@ -1,15 +1,46 @@
 import { NativeModules } from 'react-native'
-import { base64 } from '@scure/base'
+import type { Stretch } from './vault'
+import { base64, utf8 } from '@scure/base'
 import { encodeProfile, decodeProfile, type Profile, type Session } from './core'
 
 const native = NativeModules.XavuoDevice as {
   load(): Promise<string | null>
   save(data: string): Promise<boolean>
+  vaultKey(value: string, context: string): Promise<string>
   derive(code: string, proof: string): Promise<{ proof: string; key: string }>
   random(): Promise<string>
   tap(success: boolean): void
   preferences(value: string): Promise<string>
 }
+// Verify the platform's UTF-8 PBKDF2 provider once before trusting it with a vault.
+// This public test vector is also checked by the portable recovery tests.
+let verified = false
+async function deriveVaultKey(value: string, salt: Uint8Array) {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    return await Promise.race([
+      native.vaultKey(value, base64.encode(salt)),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(Error('Timeout')), 15000)
+      }),
+    ])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+export const nativeStretch: Stretch = async (value, salt) => {
+  try {
+    if (!verified) {
+      const check = await deriveVaultKey('XAVUO · 🌊', utf8.decode('XV05 compatibility check'))
+      if (check !== '7OoiDSmJVvuzEmzcoHEJzyaTMCc5PRGYOZR/a5UuSPY=') throw Error('Provider')
+      verified = true
+    }
+    return base64.decode(await deriveVaultKey(value, salt))
+  } catch {
+    throw new VaultKeyError()
+  }
+}
+export class VaultKeyError extends Error {}
 export const preferences = (value = '') => native.preferences(value)
 export const tap = (success = false) => native.tap(success)
 export const entropy = async () => base64.decode(await native.random())

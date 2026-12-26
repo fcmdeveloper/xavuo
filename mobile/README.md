@@ -15,7 +15,7 @@ La pantalla de bienvenida presenta el símbolo aprobado, la marca y el acceso pa
 
 Usa datos ficticios. La primera entrega admite texto plano. **Guardar en el teléfono y respaldar en Testnet son acciones separadas.**
 
-1. En **Notas → Nueva bóveda** escribe un nombre. Si añades una contraseña, usa al menos 12 caracteres y guárdala fuera de la aplicación. La necesitarás además de las dos frases al recuperar la bóveda. El nombre y el número de versiones se ven en el perfil desbloqueado. Las notas solo aparecen al abrir la bóveda.
+1. En **Notas → Nueva bóveda** escribe un nombre. Si añades una contraseña, usa al menos 12 caracteres y guárdala fuera de la aplicación. Revisa si el botón dice **Crear con contraseña** o **Crear sin contraseña adicional**. La bóveda se abre al crearla. Vuelve a la lista y entra otra vez para comprobar si pide la contraseña. La necesitarás además de las dos frases al recuperar la bóveda. El nombre y el número de versiones se ven en el perfil desbloqueado. Las notas solo aparecen al abrir la bóveda.
 2. Las notas anteriores siguen disponibles. Puedes moverlas al crear una bóveda activando el interruptor. El cambio se guarda en una sola escritura del perfil. Si aún no tienes claves activas, usa **Mensajes → +** con las frases de esa identidad.
 3. Pulsa **+** dentro de una bóveda. Escribe una nota y deja de teclear durante 850 ms. Comprueba el aviso de guardado local. **Listo** espera a que termine la escritura. Un cierre forzado puede perder el último cambio pendiente. Al bloquear, el cliente oculta la vista e intenta terminar en dos segundos. Si falla, muestra un aviso tras desbloquear.
 4. Escribe una ruta como `Viajes / Sur` y etiquetas separadas por comas. El icono de carpeta filtra también las subcarpetas. La búsqueda local incluye título, texto, ruta y etiquetas. Desliza los filtros para ver favoritos, archivo y papelera.
@@ -38,14 +38,16 @@ En un ensayo independiente con el código móvil en Node, una cuenta de prueba p
 
 ### Ensayo con dos teléfonos
 
-La compilación `803c2c5` se instaló como actualización de la app existente en iOS y Android. Se verificaron la firma y el arranque de ambos clientes y la coincidencia del APK instalado con el de desarrollo. La instalación por sí sola no acredita que se pueda desbloquear un perfil.
+La compilación `803c2c5` se instaló como actualización de la app existente en iOS y Android. Se verificaron la firma y el arranque de ambos clientes y la coincidencia del APK instalado con el de desarrollo. Se conservaron los perfiles y se observaron dos versiones por nota de prueba. En Android la creación de la bóveda protegida tardó en completarse y en iOS la espera se repitió al volver a abrirla. La versión inicial derivaba la clave en JavaScript dos veces durante la creación y una vez al volver a abrir.
+
+La corrección usa las funciones nativas de Android e iOS en segundo plano. La creación deriva la clave de la contraseña una sola vez y abre la bóveda con la clave recién generada. La primera operación protegida del proceso comprueba además la compatibilidad UTF-8 con un vector de prueba público. El cliente espera como máximo 15 segundos por llamada al proveedor. Si la prueba falla o la llamada excede ese tiempo, la aplicación interrumpe la operación y conserva intacto el perfil. El formato XV05, las iteraciones y los perfiles existentes se conservan. Si interrumpiste la creación, comprueba primero si la bóveda aparece en la lista antes de volver a crearla.
 
 Para repetir la prueba, conserva las identidades independientes de ambos teléfonos. No copies secretos ni códigos de una cuenta a la otra. Cada bóveda privada pertenece a su propia identidad.
 
 1. Crea una bóveda de prueba con contraseña adicional. Deja desactivada la migración. En una nota escribe dos textos ficticios sucesivos, esperando el aviso de guardado entre cambios. Comprueba las dos versiones con el reloj.
 2. Envía la app a segundo plano, vuelve y comprueba tanto el PIN como el bloqueo independiente de la bóveda. Restaura el primer texto y verifica que queda una versión nueva sin perder la segunda. Prueba la búsqueda, una subcarpeta, la papelera y la restauración.
 3. Si pruebas la exportación, importa el código íntegro en el mismo perfil y verifica que se mantiene el número de versiones. Evita compartirlo o usar un portapapeles sincronizado.
-4. Una lectura de **Recuperar desde Testnet** puede encontrar cero versiones si solo hay guardados locales. Comprueba que siguen intactos. Si decides publicar una versión de prueba, revisa la comisión y confirma el respaldo en ese teléfono. Mientras esté pendiente, el botón **Sincronizar mensajes** dentro del panel de respaldo de esta compilación consulta el estado de la operación. No es necesario reenviar para consultarlo.
+4. Una lectura de **Recuperar desde Testnet** puede encontrar cero versiones si solo hay guardados locales. Comprueba que siguen intactos. Si decides publicar una versión de prueba, revisa la comisión y confirma el respaldo en ese teléfono. Mientras esté pendiente, el botón **Comprobar respaldo** dentro del panel de respaldo consulta el estado de la operación. No es necesario reenviar para consultarlo.
 5. Tras la validación, repite la recuperación dos veces. Compara la cobertura y el historial. El número de versiones respaldadas puede ser menor que el total local. Para validar una recuperación desde cero se usa una identidad aislada en el laboratorio, sin borrar los perfiles físicos.
 
 ### Capacidad del perfil local
