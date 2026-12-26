@@ -1,6 +1,7 @@
-import React, { useState, useRef, useEffect } from 'react'
+import React, { useState, useCallback, useRef, useEffect } from 'react'
 import {
   AppState,
+  Alert,
   BackHandler,
   StatusBar,
   KeyboardAvoidingView,
@@ -17,11 +18,27 @@ import { themes } from './src/brand'
 import { strings, languages, type Key } from './src/i18n'
 import { Button, T, Input, PinDots, Mark, center, row, spread, useNetwork } from './src/ui'
 import { generate, identify, type Profile, type Session, type Words } from './src/core'
-import { hasProfile, entropy, unlock, persist, tap, preferences } from './src/device'
+import { Balance } from './src/balance'
+import { markRead } from './src/unread'
+import {
+  hasBio,
+  configureBio,
+  unlockBio,
+  alertTone,
+  badge,
+  requestBadge,
+  hasProfile,
+  entropy,
+  unlock,
+  persist,
+  tap,
+  preferences,
+} from './src/device'
 import { Editor, List, Tabs, type Tab } from './src/workspace'
 import { Avatar, ProfileEditor } from './src/avatar'
 import type { Destination } from './src/inbox'
 import { VaultShelf, VaultRoom, type Room } from './src/vaultRoom'
+import { Community, SpaceShelf, type Target } from './src/community'
 import { Chat } from './src/chat'
 import { watch, type InboxState } from './src/watch'
 import { sync, type Active } from './src/transport'
@@ -41,6 +58,7 @@ type Page =
   | 'success'
   | 'home'
   | 'chat'
+  | 'circle'
   | 'vault'
   | 'editor'
   | 'profile'
@@ -75,6 +93,7 @@ function Client() {
   const [profile, setProfile] = useState<Profile>(),
     [pending, preview] = useState<Profile>()
   const latest = useRef<Profile | undefined>(undefined)
+  const [space, enterSpace] = useState<Target>('new')
   const [room, enterRoom] = useState<Room>({ kind: 'new' })
   const vaultBack = useRef(() => {})
   const drain = useRef<(() => Promise<void>) | undefined>(undefined)
@@ -83,6 +102,30 @@ function Client() {
   const [saveWarning, warnSave] = useState(false)
   const [destination, chooseChat] = useState<Destination>({})
   const [inbox, showInbox] = useState<InboxState>('checking')
+  const [biometric, setBio] = useState(false)
+  const reading = useRef<string | undefined>(undefined)
+  const [visibleChat, viewChat] = useState<string>()
+  const visible = useCallback((address?: string) => {
+    reading.current = address
+    viewChat(address)
+  }, [])
+  const unread = profile?.unread?.length ?? 0
+  const previous = useRef<number | undefined>(undefined)
+  useEffect(() => {
+    if (
+      profile &&
+      previous.current !== undefined &&
+      unread > previous.current &&
+      AppState.currentState === 'active'
+    ) {
+      if (profile.alerts?.sound) alertTone()
+      if (haptic) tap(true)
+    }
+    previous.current = profile ? unread : undefined
+  }, [unread, !!profile, haptic, profile?.alerts?.sound])
+  useEffect(() => {
+    if (profile?.alerts?.badge) badge(unread, unread + ' ' + t('unread'))
+  }, [profile?.account, profile?.alerts?.badge, unread, language])
   const writes = useRef(Promise.resolve())
   const revision = useRef(0)
   function adopt(next?: Profile) {
@@ -94,6 +137,7 @@ function Client() {
   async function store(next: Profile, session: Session, active: Active) {
     const save = writes.current.then(async () => {
       if (!active() || key.current !== session) throw Error()
+      if (reading.current && AppState.currentState === 'active') next = markRead(next, reading.current)
       if (!(await persist(next, session, active))) throw Error('Storage')
       if (!active() || key.current !== session) throw Error()
       adopt(next)
@@ -170,10 +214,18 @@ function Client() {
     drain.current = undefined
     vaultBack.current = () => {}
     hide(false)
+    enterSpace('new')
     enterRoom({ kind: 'new' })
     const current = ++epoch.current
     key.current?.key.fill(0)
     key.current = undefined
+    visible()
+    setBio(false)
+    hasBio()
+      .then((enabled) => {
+        if (current === epoch.current) setBio(enabled)
+      })
+      .catch(() => {})
     adopt(undefined)
     chooseChat({})
     wipe()
@@ -220,7 +272,7 @@ function Client() {
       go(returnPage)
       return
     }
-    if (page === 'editor' || page === 'profile' || page === 'chat') {
+    if (page === 'editor' || page === 'profile' || page === 'chat' || page === 'circle') {
       go('home')
       return
     }
@@ -258,7 +310,7 @@ function Client() {
     !!profile?.keys &&
     (!!profile.peers?.length || !!profile.listening) &&
     !busy &&
-    (page === 'chat' || page === 'home')
+    (page === 'chat' || page === 'home' || page === 'circle')
   useEffect(() => {
     const session = key.current,
       account = latest.current?.account
@@ -292,7 +344,6 @@ function Client() {
           } catch {
             return 'storage'
           }
-          if (active() && growth > 0 && haptic && snapshot.coverage && !result.more) tap(true)
         } else if (next.coverage?.high !== snapshot.coverage?.high) adopt(next)
         return next.pending ? 'pending' : result.more ? 'again' : 'idle'
       },
@@ -302,7 +353,7 @@ function Client() {
       closed = true
       stop()
     }
-  }, [monitoring, profile?.account, haptic])
+  }, [monitoring, profile?.account])
   async function job(task: (active: () => boolean) => Promise<void>, message: Key = 'storage') {
     if (busy || running.current === epoch.current) return
     const before = epoch.current
@@ -449,6 +500,59 @@ function Client() {
         done?.()
       }
     })
+  }
+  useEffect(() => {
+    if (!visibleChat || !profile || busy || error || markRead(profile, visibleChat) === profile) return
+    update((p) => markRead(p, visibleChat))
+  }, [visibleChat, busy, unread, error])
+  function setBiometry(enabled: boolean) {
+    const session = key.current
+    if (!session || biometric === enabled) return
+    job(async (active) => {
+      await configureBio(session, enabled, t('biometry'), t('cancel'))
+      if (active()) setBio(enabled)
+    }, 'bioError')
+  }
+  function explainLock() {
+    const session = key.current
+    const choose = (enabled: boolean) => {
+      if (session && key.current === session) setBiometry(enabled)
+    }
+    Alert.alert(t('lockTitle'), t('lockRisk'), [
+      { text: t('cancel'), style: 'cancel' },
+      { text: t('pinOnly'), onPress: () => choose(false) },
+      { text: t('biometry'), onPress: () => choose(true) },
+    ])
+  }
+  function authenticate() {
+    job(async (active) => {
+      const opened = await unlockBio(t('biometry'), t('cancel'))
+      if (!active()) {
+        opened.session.key.fill(0)
+        return
+      }
+      attempts.current = 0
+      wait.current = 0
+      key.current = opened.session
+      adopt(opened.profile)
+      createdNow(false)
+      wipe()
+      go('success')
+    }, 'bioError')
+  }
+  function preference(label: Key, enabled: boolean, toggle: (v: boolean) => void) {
+    return (
+      <View style={spread}>
+        <T style={{ flexShrink: 1 }}>{t(label)}</T>
+        <Switch
+          accessibilityLabel={t(label)}
+          value={enabled}
+          disabled={busy}
+          onValueChange={toggle}
+          trackColor={{ true: c.accent }}
+        />
+      </View>
+    )
   }
   function screen() {
     switch (page) {
@@ -611,6 +715,9 @@ function Client() {
             <T size={14} color={c.muted} style={{ marginTop: 8 }}>
               {t('pinHint')}
             </T>
+            {page === 'locked' && biometric && (
+              <Button alt icon="shield" label={t('biometry')} onPress={authenticate} disabled={busy} />
+            )}
             <PinDots n={digits.length} error={!!error} />
             <T size={14} color={c.accent} style={{ textAlign: 'center' }}>
               {busy ? t('wait') : error ? t(error) : ' '}
@@ -699,6 +806,53 @@ function Client() {
                 trackColor={{ true: c.accent }}
               />
             </View>
+            {profile && (
+              <>
+                {preference('appLock', true, explainLock)}
+                {preference('biometry', biometric, setBiometry)}
+                {info('bioHelp')}
+                {preference('quick', !!profile.quickSend, (enabled) => {
+                  if (!enabled) return update((p) => ({ ...p, quickSend: false }))
+                  const session = key.current
+                  Alert.alert(t('quick'), t('warn'), [
+                    { text: t('cancel'), style: 'cancel' },
+                    {
+                      text: t('quick'),
+                      onPress: () => {
+                        if (session && key.current === session) update((p) => ({ ...p, quickSend: true }))
+                      },
+                    },
+                  ])
+                })}
+                {info('warn')}
+                {preference('sound', !!profile.alerts?.sound, (sound) =>
+                  update(
+                    (p) => ({ ...p, alerts: { ...p.alerts, sound } }),
+                    () => {
+                      if (sound) alertTone()
+                    }
+                  )
+                )}
+                {preference('badge', !!profile.alerts?.badge, (enabled) =>
+                  job(async (active) => {
+                    const session = key.current!
+                    if (enabled && !(await requestBadge())) {
+                      if (active()) fail('denied')
+                      return
+                    }
+                    if (!active()) return
+                    const current = latest.current!
+                    await store(
+                      { ...current, alerts: { ...current.alerts, badge: enabled } },
+                      session,
+                      active
+                    )
+                    if (active() && !enabled) badge(0, '')
+                  })
+                )}
+                {info('badgeHelp')}
+              </>
+            )}
             {info('networkHelp')}
             {!!profile && <Button alt label={t('lock')} onPress={lock} icon="lock" />}
           </>
@@ -719,6 +873,7 @@ function Client() {
                 }}
               />
             )}
+            {profile && <Balance key={profile.account} p={profile} t={t} />}
             {profile && values(profile)}
             {info('local')}
             <Button label={t('lock')} icon="lock" onPress={lock} />
@@ -730,6 +885,7 @@ function Client() {
           profile &&
           session && (
             <Chat
+              visible={visible}
               p={profile}
               destination={destination}
               inbox={inbox}
@@ -756,6 +912,25 @@ function Client() {
           )
         )
       }
+      case 'circle': {
+        const session = key.current
+        if (!profile || !session) return null
+        return (
+          <Community
+            key={space === 'new' ? 'new' : space.owner + space.id}
+            p={profile}
+            t={t}
+            target={space}
+            enter={enterSpace}
+            busy={busy}
+            exit={() => go('home')}
+            run={(task, err) => {
+              if (key.current !== session || !latest.current) return
+              job((active) => task(active, (next) => store(next, session, active), latest.current!), err)
+            }}
+          />
+        )
+      }
       case 'vault': {
         const session = key.current
         if (!profile || !session) return null
@@ -776,6 +951,35 @@ function Client() {
         )
       }
       case 'home':
+        if (profile?.keys && tab === 'groups')
+          return (
+            <SpaceShelf
+              p={profile}
+              busy={busy}
+              t={t}
+              enter={(target) => {
+                fail(undefined)
+                enterSpace(target)
+                go('circle')
+              }}
+              edit={(i) => {
+                edit(i)
+                go('editor')
+              }}
+              refresh={(rebuild = false) => {
+                const session = key.current
+                if (!session) return
+                job(async (active) => {
+                  let result = await sync(latest.current!, active, false, rebuild ? 'rebuild' : 'latest')
+                  for (let i = 1; rebuild && active() && result.more && i < 32; i++) {
+                    result = await sync(result.profile, active, false, 'older')
+                  }
+                  if (active()) await store(result.profile, session, active)
+                  if (active()) fail(result.more ? 'partial' : 'synced')
+                }, 'readFailure')
+              }}
+            />
+          )
         if (profile && tab === 'notes' && profile.keys)
           return (
             <>
@@ -810,7 +1014,7 @@ function Client() {
         return (
           profile && (
             <>
-              {tab === 'notes' && <T color={c.muted}>{t('vaultKeys')}</T>}
+              {(tab === 'notes' || tab === 'groups') && <T color={c.muted}>{t('vaultKeys')}</T>}
               <List
                 tab={tab}
                 profile={profile}
@@ -833,7 +1037,8 @@ function Client() {
         )
       case 'editor':
         return (
-          profile && (
+          profile &&
+          tab !== 'messages' && (
             <Editor
               tab={tab}
               profile={profile}
@@ -931,7 +1136,7 @@ function Client() {
                 <View style={{ flex: 1 }}>{screen()}</View>
               ) : (
                 <ScrollView
-                  key={page + tab}
+                  key={page + tab + (page === 'circle' ? (space === 'new' ? 'new' : space.id) : '')}
                   contentContainerStyle={{ flexGrow: 1 }}
                   keyboardShouldPersistTaps="handled"
                 >
@@ -954,7 +1159,7 @@ function Client() {
                   </Rise>
                 </ScrollView>
               )}
-              {page === 'home' && <Tabs tab={tab} set={select} t={t} />}
+              {page === 'home' && <Tabs unread={unread} tab={tab} set={select} t={t} />}
             </KeyboardAvoidingView>
           </SafeAreaView>
         </Haptics.Provider>

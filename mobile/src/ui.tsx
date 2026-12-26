@@ -21,6 +21,25 @@ export const center: ViewStyle = {
   alignItems: 'center',
   paddingVertical: 20,
 }
+export function UnreadBadge({ count }: { count: number }) {
+  const c = useContext(Colors)
+  return (
+    <View
+      style={{
+        backgroundColor: c.accent,
+        borderRadius: 16,
+        minWidth: 20,
+        paddingHorizontal: 5,
+        paddingVertical: 2,
+        alignItems: 'center',
+      }}
+    >
+      <T size={12} w={2} color={c.onAccent}>
+        {count > 99 ? '99+' : count}
+      </T>
+    </View>
+  )
+}
 export function T({
   children,
   size = 16,

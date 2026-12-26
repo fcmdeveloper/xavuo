@@ -1,0 +1,14 @@
+{
+  "name": "xavuo-groups-lab",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.23.4"
+  },
+  "scripts": {
+    "test": "node --experimental-strip-types --test group.test.mjs"
+  },
+  "dependencies": {
+    "ts-mls": "2.0.1"
+  }
+}

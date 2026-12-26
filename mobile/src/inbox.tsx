@@ -5,7 +5,8 @@ import type { Tr } from './workspace'
 import type { InboxState } from './watch'
 import { Avatar } from './avatar'
 import { Colors, Touch, Rise, Icon } from './motion'
-import { Button, T, Input, row, spread } from './ui'
+import { unreadCounts } from './unread'
+import { UnreadBadge, Button, T, Input, row, spread } from './ui'
 import { Pulse } from './bubble'
 import { conversations, dismiss, short, receivesRequests, toggleBlock } from './social'
 
@@ -41,6 +42,7 @@ export function Inbox({
   const c = useContext(Colors)
   const [query, search] = useState(''),
     [requests, toggle] = useState(false)
+  const counts = useMemo(() => unreadCounts(p), [p])
   const threads = useMemo(() => conversations(p, query), [p, query])
   const count = p.requests?.length ?? 0
   const receiving = receivesRequests(p)
@@ -213,6 +215,7 @@ export function Inbox({
           {!threads.length && <T color={c.muted}>{t('noMatches')}</T>}
           <View>
             {threads.map(({ address, peer, name, sharedName, state, persona, last, sharing }, i) => {
+              const unread = contacts ? 0 : (counts.get(address) ?? 0)
               const note =
                 sharing === 'contactBlocked'
                   ? t('contactBlocked')
@@ -224,7 +227,7 @@ export function Inbox({
               return (
                 <Rise key={peer.pin} delay={Math.min(i, 5) * 45}>
                   <Touch
-                    label={name + ' · ' + note}
+                    label={name + ' · ' + note + (unread ? ' · ' + unread + ' ' + t('unread') : '')}
                     disabled={busy}
                     onPress={() => chat({ pin: peer.pin })}
                     style={{ ...row, paddingVertical: 14, borderBottomWidth: 1, borderColor: c.surface }}
@@ -258,6 +261,7 @@ export function Inbox({
                         >
                           {note}
                         </T>
+                        {unread > 0 && <UnreadBadge count={unread} />}
                       </View>
                       {sharing === 'profileChanged' && (
                         <T color={c.accent} size={12}>

@@ -13,6 +13,7 @@ export type Card = { account: string; signing: string; encryption: string }
 export type Peer = { card: Card; pin: string }
 export type Persona = { name: string; bio: string; avatar: number }
 export type SocialEvent =
+  | import('./groups.ts').GroupEvent
   | { kind: 'request' }
   | { kind: 'profile'; value: Persona }
   | { kind: 'edit'; previous: string; text: string }
@@ -26,6 +27,7 @@ export type Letter = {
   from: string
   to: string
   text: string
+  fee?: string
   hash: string
   ledger: number
   sequence: number
@@ -52,6 +54,7 @@ export type Trouble = {
   state: 'failed' | 'expired'
 }
 export type Profile = {
+  spaces?: import('./groups.ts').Space[]
   vaults?: import('./vault.ts').Vault[]
   vaultJob?: { blob: string; hash: string; last: number; sequence: number; record: string; vault: string }
   persona?: Persona
@@ -64,6 +67,9 @@ export type Profile = {
   keys?: Keys
   peers?: Peer[]
   letters?: Letter[]
+  unread?: string[]
+  alerts?: { sound?: boolean; badge?: boolean }
+  quickSend?: boolean
   pending?: Pending
   account: string
   pin: string

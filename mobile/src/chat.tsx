@@ -48,6 +48,7 @@ type Props = {
   p: Profile
   t: Tr
   busy: boolean
+  visible: (address?: string) => void
   inbox: InboxState
   error?: Key
   run: (task: Task, error: Key) => void
@@ -83,7 +84,7 @@ const blank = { mnemonic: '', passphrase: '' }
 const contactMessages = (p: Profile, account: string) =>
   (p.letters ?? []).filter((x) => x.from === account || x.to === account)
 const sheet = { padding: 20, gap: 16, flexGrow: 1 }
-export function Chat({ p, t, busy, run, inbox, error, destination }: Props) {
+export function Chat({ visible, p, t, busy, run, inbox, error, destination }: Props) {
   const c = useContext(Colors),
     reduce = useContext(Reduced)
   const [words, change] = useState<Words>(blank)
@@ -110,12 +111,18 @@ export function Chat({ p, t, busy, run, inbox, error, destination }: Props) {
   const [revision, inspectRevision] = useState<ThreadEntry>()
   const [replacement, revise] = useState('')
   const [away, scrolling] = useState(false)
+  useEffect(() => {
+    if (page === 'chat' && address && !away && search === undefined && !revision) {
+      visible(address)
+      return () => visible()
+    }
+  }, [page, address, away, search, revision, visible])
   const history = useMemo(() => {
     const saved = timeline(contactMessages(p, address)).reverse()
     if (search !== undefined) return searchHistory(saved, search)
     const entries: Entry[] = saved
-    if (p.trouble && p.trouble.to === address) entries.unshift(p.trouble)
-    if (p.pending && p.pending.to === address) entries.unshift(p.pending)
+    if (p.trouble && p.trouble.event?.kind !== 'space' && p.trouble.to === address) entries.unshift(p.trouble)
+    if (p.pending && p.pending.event?.kind !== 'space' && p.pending.to === address) entries.unshift(p.pending)
     return entries
   }, [p.letters, p.pending, p.trouble, address, search])
   const keyOf = (x: Entry) => x.hash
@@ -722,25 +729,24 @@ export function Chat({ p, t, busy, run, inbox, error, destination }: Props) {
   const canSend = !p.vaultJob && !blocked && !busy && !pending && !!text.trim() && size <= maxBytes
   function publish() {
     if (!canSend) return
-    confirm(
-      'publish',
-      'warn',
-      async (active, save, current) => {
-        dispatch(true)
-        try {
-          await send(current, peer, text, entropy, active, async (next) => {
-            await save(next)
-            if (active()) {
-              compose('')
-              goLatest()
-            }
-          })
-        } finally {
-          if (active()) dispatch(false)
-        }
-      },
-      address
-    )
+    const deliver: Task = async (active, save, current) => {
+      dispatch(true)
+      try {
+        await send(current, peer, text, entropy, active, async (next) => {
+          await save(next)
+          if (active()) {
+            compose('')
+            goLatest()
+          }
+        })
+      } finally {
+        if (active()) dispatch(false)
+      }
+    }
+    if (p.quickSend) {
+      say(undefined)
+      run(deliver, 'netError')
+    } else confirm('publish', 'warn', deliver, address)
   }
   return (
     <View style={{ flex: 1 }}>
@@ -1000,7 +1006,7 @@ export function Chat({ p, t, busy, run, inbox, error, destination }: Props) {
             </View>
             <View style={{ ...row, justifyContent: 'space-between', paddingHorizontal: 6 }}>
               <T color={c.muted} size={12}>
-                XRPL Testnet · 1 drop
+                Testnet · 1 + ≤100 drops
               </T>
               <T size={12} w={size > maxBytes ? 2 : 0} color={size > maxBytes ? c.text : c.muted}>
                 {size} / {maxBytes} B

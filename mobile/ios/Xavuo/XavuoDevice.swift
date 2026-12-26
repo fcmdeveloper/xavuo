@@ -4,6 +4,8 @@ import Security
 import React
 import UIKit
 import AVFoundation
+import LocalAuthentication
+import UserNotifications
 
 @objc(XavuoDevice)
 final class XavuoDevice: NSObject {
@@ -115,7 +117,7 @@ final class XavuoDevice: NSObject {
         challenge = proof
       }
       var key = [UInt8](repeating: 0, count: 32)
-      defer { salt.resetBytes(in: 0..<salt.count); key.withUnsafeMutableBytes { $0.initializeMemory(as: UInt8.self, repeating: 0) } }
+      defer { salt.resetBytes(in: 0..<salt.count); _ = key.withUnsafeMutableBytes { $0.initializeMemory(as: UInt8.self, repeating: 0) } }
       let status = salt.withUnsafeBytes {
         CCKeyDerivationPBKDF(CCPBKDFAlgorithm(kCCPBKDF2), pin, pin.utf8.count,
           $0.bindMemory(to: UInt8.self).baseAddress, 32, CCPseudoRandomAlgorithm(kCCPRFHmacAlgSHA256), 600000, &key, 32)
@@ -123,6 +125,109 @@ final class XavuoDevice: NSObject {
       guard status == kCCSuccess else { throw DeviceKey.Failure.invalid }
       resolve(["proof": challenge, "key": Data(key).base64EncodedString()])
     } catch { reject("KEY", "Device key unavailable", nil) }
+  }
+
+  private let service = "com.xavuo.testnet.biometry"
+  private func bioQuery(_ id: String) -> [String: Any] {
+    [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
+     kSecAttrAccount as String: id]
+  }
+
+  @objc func hasBio(_ id: String, resolver resolve: RCTPromiseResolveBlock, rejecter reject: RCTPromiseRejectBlock) {
+    resolve(UserDefaults.standard.bool(forKey: service + id))
+  }
+
+  @objc func clearBio(_ id: String, resolver resolve: RCTPromiseResolveBlock, rejecter reject: RCTPromiseRejectBlock) {
+    let status = SecItemDelete(bioQuery(id) as CFDictionary)
+    guard status == errSecSuccess || status == errSecItemNotFound else {
+      reject("BIOMETRY", "Cannot remove credential", nil)
+      return
+    }
+    UserDefaults.standard.removeObject(forKey: service + id)
+    resolve(true)
+  }
+
+  @objc func biometric(_ id: String, value: String, title: String, cancel: String,
+                       resolver resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
+    let auth = LAContext()
+    auth.localizedCancelTitle = cancel
+    auth.localizedFallbackTitle = ""
+    guard UUID(uuidString: id) != nil, auth.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil) else {
+      reject("BIOMETRY", "Biometry unavailable", nil)
+      return
+    }
+    auth.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, localizedReason: title) { success, _ in
+      defer { auth.invalidate() }
+      guard success else { reject("BIOMETRY", "Authentication cancelled", nil); return }
+      var query = self.bioQuery(id)
+      query[kSecUseAuthenticationContext as String] = auth
+      if value.isEmpty {
+        query[kSecReturnData as String] = true
+        var result: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
+              var key = result as? Data, key.count == 32 else {
+          reject("BIOMETRY", "Credential unavailable", nil); return
+        }
+        defer { key.resetBytes(in: 0..<key.count) }
+        resolve(key.base64EncodedString())
+      } else {
+        guard let policy = SecAccessControlCreateWithFlags(nil, kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly,
+                .biometryCurrentSet, nil), var key = Data(base64Encoded: value), key.count == 32 else {
+          reject("BIOMETRY", "Credential unavailable", nil); return
+        }
+        defer { key.resetBytes(in: 0..<key.count) }
+        query[kSecAttrAccessControl as String] = policy
+        query[kSecValueData as String] = key
+        guard SecItemAdd(query as CFDictionary, nil) == errSecSuccess else {
+          reject("BIOMETRY", "Cannot store credential", nil); return
+        }
+        UserDefaults.standard.set(true, forKey: self.service + id)
+        resolve("")
+      }
+    }
+  }
+
+  @objc func requestBadge(_ resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
+    let center = UNUserNotificationCenter.current()
+    center.requestAuthorization(options: [.badge]) { _, _ in
+      center.getNotificationSettings { settings in resolve(settings.badgeSetting == .enabled) }
+    }
+  }
+  @objc func badge(_ count: NSNumber, label: String) {
+    if #available(iOS 16.0, *) {
+      UNUserNotificationCenter.current().setBadgeCount(count.intValue, withCompletionHandler: { _ in })
+    } else {
+      DispatchQueue.main.async { UIApplication.shared.applicationIconBadgeNumber = count.intValue }
+    }
+  }
+
+  private var chime: AVAudioPlayer?
+  @objc func alertTone() {
+    DispatchQueue.main.async {
+      guard UIApplication.shared.applicationState == .active else { return }
+      // A short locally generated notification tone. Ambient respects the silent switch.
+      var wave = Data("RIFF".utf8)
+      func put<T: FixedWidthInteger>(_ n: T) {
+        var value = n.littleEndian
+        withUnsafeBytes(of: &value) { wave.append(contentsOf: $0) }
+      }
+      let samples = 3200
+      put(UInt32(36 + 2 * samples))
+      wave.append(Data("WAVEfmt ".utf8))
+      put(UInt32(16)); put(UInt16(1)); put(UInt16(1)); put(UInt32(22050))
+      put(UInt32(44100)); put(UInt16(2)); put(UInt16(16))
+      wave.append(Data("data".utf8)); put(UInt32(2 * samples))
+      for i in 0..<samples {
+        let t = Double(i) / 22050
+        let envelope = sin(Double.pi * Double(i) / Double(samples))
+        put(Int16(6000 * envelope * sin(2 * Double.pi * 780 * t)))
+      }
+      do {
+        try AVAudioSession.sharedInstance().setCategory(.ambient)
+        self.chime = try AVAudioPlayer(data: wave)
+        self.chime?.play()
+      } catch { self.chime = nil }
+    }
   }
 
   @objc func tap(_ success: Bool) {

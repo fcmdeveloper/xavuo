@@ -1,5 +1,20 @@
 package com.xavuo.testnet.keyprobe
 
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.hardware.biometrics.BiometricPrompt
+import android.media.AudioManager
+import android.media.ToneGenerator
+import android.os.Build
+import android.os.CancellationSignal
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.spec.GCMParameterSpec
 import android.util.AtomicFile
 import android.util.Base64
 import android.view.HapticFeedbackConstants
@@ -29,7 +44,7 @@ class XavuoDevice(private val app: ReactApplicationContext) : ReactContextBaseJa
 
   init {
     app.addLifecycleEventListener(object: LifecycleEventListener {
-      override fun onHostPause() { scanner?.dismiss() }
+      override fun onHostPause() { auth?.cancel(); scanner?.dismiss() }
       override fun onHostDestroy() { scanner?.dismiss() }
       override fun onHostResume() {}
     })
@@ -138,6 +153,108 @@ class XavuoDevice(private val app: ReactApplicationContext) : ReactContextBaseJa
         key.fill(0)
       }
     } finally { spec.clearPassword(); salt.fill(0) }
+  }
+
+  private val bioStore by lazy { app.getSharedPreferences("local-unlock", 0) }
+  private var auth: CancellationSignal? = null
+  private fun slot(id: String) = "XAVUO.Testnet.Biometry." + UUID.fromString(id)
+  private fun keyStore() = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+
+  @ReactMethod fun hasBio(id: String, p: Promise) = runSafe(p) {
+    bioStore.contains(slot(id)) && keyStore().containsAlias(slot(id))
+  }
+  @ReactMethod fun clearBio(id: String, p: Promise) = runSafe(p) {
+    val alias = slot(id)
+    keyStore().deleteEntry(alias)
+    check(bioStore.edit().remove(alias).commit())
+    true
+  }
+  @ReactMethod fun biometric(id: String, value: String, title: String, cancel: String, p: Promise) {
+    app.runOnUiQueueThread {
+      val signal = CancellationSignal()
+      fun reject() {
+        if (auth === signal) auth = null
+        p.reject("BIOMETRY", "Authentication unavailable")
+      }
+      try {
+        val activity = checkNotNull(app.currentActivity)
+        check(auth == null)
+        auth = signal
+        val alias = slot(id)
+        val enroll = value.isNotEmpty()
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        val box = if (enroll) {
+          val spec = KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+            .setKeySize(256).setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+            .setUserAuthenticationRequired(true).setInvalidatedByBiometricEnrollment(true)
+          if (Build.VERSION.SDK_INT >= 30) spec.setUserAuthenticationParameters(0, KeyProperties.AUTH_BIOMETRIC_STRONG)
+          val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+          generator.init(spec.build())
+          cipher.init(Cipher.ENCRYPT_MODE, generator.generateKey())
+          null
+        } else {
+          val bytes = Base64.decode(checkNotNull(bioStore.getString(alias, null)), Base64.NO_WRAP)
+          require(bytes.size == 60)
+          cipher.init(Cipher.DECRYPT_MODE, keyStore().getKey(alias, null), GCMParameterSpec(128, bytes, 0, 12))
+          bytes
+        }
+        val prompt = BiometricPrompt.Builder(activity).setTitle(title)
+          .setNegativeButton(cancel, app.mainExecutor) { _, _ -> reject() }
+        if (Build.VERSION.SDK_INT >= 30) prompt.setAllowedAuthenticators(android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_STRONG)
+        prompt.build().authenticate(BiometricPrompt.CryptoObject(cipher), signal, app.mainExecutor,
+          object : BiometricPrompt.AuthenticationCallback() {
+            override fun onAuthenticationError(code: Int, description: CharSequence?) = reject()
+            override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+              if (auth !== signal || signal.isCanceled) return reject()
+              auth = null
+              runSafe(p) {
+                val unlocked = checkNotNull(result.cryptoObject?.cipher)
+                unlocked.updateAAD(alias.toByteArray())
+                if (box == null) {
+                  val secret = Base64.decode(value, Base64.NO_WRAP)
+                  try {
+                    require(secret.size == 32 && unlocked.iv.size == 12)
+                    val wrapped = unlocked.iv + unlocked.doFinal(secret)
+                    check(bioStore.edit().putString(alias, encode(wrapped)).commit())
+                    ""
+                  } finally { secret.fill(0) }
+                } else {
+                  val secret = unlocked.doFinal(box, 12, box.size - 12)
+                  try { encode(secret) } finally { secret.fill(0) }
+                }
+              }
+            }
+          })
+      } catch (_: Exception) { reject() }
+    }
+  }
+
+  @ReactMethod fun badge(count: Int, label: String) {
+    runCatching {
+      val manager = app.getSystemService(NotificationManager::class.java)
+      if (count <= 0) manager.cancel(6)
+      else if (manager.areNotificationsEnabled()) {
+        val channel = NotificationChannel("unread", "XAVUO Testnet", NotificationManager.IMPORTANCE_LOW)
+        channel.setShowBadge(true)
+        channel.setSound(null, null)
+        manager.createNotificationChannel(channel)
+        val launch = app.packageManager.getLaunchIntentForPackage(app.packageName) ?: return
+        val open = PendingIntent.getActivity(app, 6, launch, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        manager.notify(6, Notification.Builder(app, channel.id)
+          .setSmallIcon(com.xavuo.testnet.R.drawable.ic_message).setContentTitle("XAVUO Testnet")
+          .setContentText(label).setNumber(count).setVisibility(Notification.VISIBILITY_SECRET)
+          .setOnlyAlertOnce(true).setContentIntent(open).build())
+      }
+    }
+  }
+  @ReactMethod fun alertTone() {
+    runCatching {
+      if (app.getSystemService(AudioManager::class.java).ringerMode != AudioManager.RINGER_MODE_NORMAL) return
+      val tone = ToneGenerator(AudioManager.STREAM_NOTIFICATION, 38)
+      android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ tone.release() }, 350)
+      tone.startTone(ToneGenerator.TONE_PROP_BEEP, 120)
+    }
   }
 
   @ReactMethod fun tap(success: Boolean) {

@@ -1,3 +1,4 @@
+import { authorize } from './groups.ts'
 import { base64, hex } from '@scure/base'
 import { sha512 } from '@noble/hashes/sha2.js'
 import { encode, encodeForSigning } from 'ripple-binary-codec'
@@ -177,6 +178,7 @@ export async function prepare(
     const last = conversations(p).find((x) => x.address === peer.card.account)?.published
     if (samePersona(text.value, last)) throw Error('Profile already validated')
   }
+  if (typeof text !== 'string' && text.kind === 'space') authorize(p, peer.card.account, text)
   const content = typeof text === 'string' ? { text } : { event: text }
   const { frame, id } =
     typeof text === 'string'
@@ -267,9 +269,10 @@ function inspect(p: Profile, r: any, upper: number): Letter | Invitation | undef
     const date = uint(tx.date) ? tx.date : undefined
     const origin = { from, ledger: r.ledger_index, sequence: tx.Sequence, hash: r.hash, index, date }
     const frame = hex.decode(data)
-    if (!peer) {
-      // A signed payment can identify an account, never a trusted messaging key.
-      frameVersion(frame)
+    const content = peer ? readLetter(p, peer, from, to, frame) : undefined
+    if (!peer || content?.event?.kind === 'space') {
+      // Membership references the transaction hash. Verify the transport signature as well.
+      if (!peer) frameVersion(frame)
       const { TxnSignature, ...unsigned } = fields
       if (
         deriveAddress(tx.SigningPubKey) !== from ||
@@ -280,9 +283,16 @@ function inspect(p: Profile, r: any, upper: number): Letter | Invitation | undef
         )
       )
         return
-      return { ...origin, frame: data }
     }
-    return { ...readLetter(p, peer, from, to, frame), ...origin, to }
+    if (!content) return { ...origin, frame: data }
+    return {
+      ...content,
+      ...origin,
+      to,
+      ...(from === p.account && typeof tx.Fee === 'string' && /^[0-9]{1,17}$/.test(tx.Fee)
+        ? { fee: tx.Fee }
+        : {}),
+    }
   } catch {
     return
   }
@@ -293,6 +303,7 @@ export function accept(p: Profile, r: any, upper: number) {
 }
 export function merge(p: Profile, rows: any[], upper: number) {
   const letters = [...(p.letters ?? [])]
+  const unread = new Set(p.unread)
   let pending = p.pending,
     requests = p.requests
   for (const row of rows) {
@@ -307,11 +318,23 @@ export function merge(p: Profile, rows: any[], upper: number) {
       continue
     }
     if (pending?.hash === letter.hash && pending.id === letter.id) pending = undefined
-    if (!letters.some((x) => x.hash === letter.hash || (x.from === letter.from && x.id === letter.id)))
+    const prior = letters.findIndex(
+      (x) => x.hash === letter.hash || (x.from === letter.from && x.id === letter.id)
+    )
+    if (prior >= 0) {
+      // Recover fee data missing from pre-upgrade profiles only for the exact transaction.
+      const original = letters[prior]
+      if (original.hash === letter.hash && original.fee === undefined && letter.fee !== undefined)
+        letters[prior] = { ...original, fee: letter.fee }
+    } else {
       letters.push(letter)
+      // The first scan establishes a baseline. Backfills and replay never notify.
+      if (p.coverage && letter.ledger > p.coverage.high && letter.to === p.account && !letter.event)
+        unread.add(letter.hash)
+    }
   }
   letters.sort(order)
-  return { ...p, pending, letters, requests }
+  return { ...p, pending, letters, requests, ...(unread.size ? { unread: [...unread] } : {}) }
 }
 
 export async function sync(

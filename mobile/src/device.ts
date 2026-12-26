@@ -1,9 +1,15 @@
-import { NativeModules } from 'react-native'
+import { NativeModules, PermissionsAndroid, Platform } from 'react-native'
 import type { Stretch } from './vault'
 import { base64, utf8 } from '@scure/base'
 import { encodeProfile, decodeProfile, type Profile, type Session } from './core'
 
 const native = NativeModules.XavuoDevice as {
+  requestBadge(): Promise<boolean>
+  alertTone(): void
+  badge(count: number, label: string): void
+  hasBio(id: string): Promise<boolean>
+  clearBio(id: string): Promise<boolean>
+  biometric(id: string, value: string, title: string, cancel: string): Promise<string>
   load(): Promise<string | null>
   save(data: string): Promise<boolean>
   vaultKey(value: string, context: string): Promise<string>
@@ -63,6 +69,41 @@ export async function unlock(code: string, create?: Profile) {
     return { session, profile }
   } catch (error) {
     session.key.fill(0)
+    throw error
+  }
+}
+
+export const alertTone = () => native.alertTone()
+export const badge = (count: number, label: string) => native.badge(count, label)
+export async function requestBadge() {
+  if (Platform.OS === 'ios') return native.requestBadge()
+  return (
+    Number(Platform.Version) < 33 ||
+    (await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS)) ===
+      PermissionsAndroid.RESULTS.GRANTED
+  )
+}
+const slot = (proof: string) => proof.split('.')[0]
+export async function hasBio() {
+  const blob = await native.load()
+  return !!blob && native.hasBio(slot(JSON.parse(blob)[1]))
+}
+export async function configureBio(session: Session, enable: boolean, title: string, cancel: string) {
+  const id = slot(session.proof)
+  if (enable) await native.biometric(id, base64.encode(session.key), title, cancel)
+  else await native.clearBio(id)
+}
+export async function unlockBio(title: string, cancel: string) {
+  const blob = await native.load()
+  if (!blob) throw Error()
+  const proof = JSON.parse(blob)[1]
+  const key = base64.decode(await native.biometric(slot(proof), '', title, cancel))
+  try {
+    if (key.length !== 32) throw Error()
+    const session = { proof, key }
+    return { session, profile: decodeProfile(blob, session) }
+  } catch (error) {
+    key.fill(0)
     throw error
   }
 }

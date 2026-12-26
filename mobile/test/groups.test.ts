@@ -1,0 +1,153 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { randomBytes } from 'node:crypto'
+import { decode } from 'ripple-binary-codec'
+import { generate, identify, encodeProfile, decodeProfile, type Profile } from '../src/core.ts'
+import { mine, parseCode, pair, publicCode } from '../src/envelope.ts'
+import { conversations, encodeEvent, link, timeline } from '../src/social.ts'
+import { merge, prepare } from '../src/transport.ts'
+import {
+  addChannel,
+  addSpace,
+  authorize,
+  canPost,
+  directory,
+  grant,
+  publication,
+  respond,
+  type GroupEvent,
+  type Space,
+} from '../src/groups.ts'
+
+const rng = async () => randomBytes(48)
+const user = async () => identify(generate(await rng()))
+const card = (x: Profile) => parseCode(publicCode(mine(x)))
+const get = (x: Profile) => directory(x).memberships[0]
+async function fixture() {
+  const a = await user(),
+    b = await user()
+  const s: Space = {
+    owner: a.account,
+    id: randomBytes(16).toString('hex'),
+    name: 'Test Lake',
+    description: 'Trial community',
+    kind: 'community',
+    channels: [
+      { name: 'General', mode: 'talk' },
+      { name: 'News', mode: 'news' },
+    ],
+  }
+  return { a: addSpace(pair(a, card(b)), s), b: pair(b, card(a)), s }
+}
+async function transmit(a: Profile, b: Profile, event: GroupEvent, n: number) {
+  const q = await prepare(a, card(b), event, rng, n, 100 + n, '10')
+  const { Amount, ...tx } = decode(q.blob)
+  const row = {
+    hash: q.hash,
+    ledger_index: 101 + n,
+    validated: true,
+    meta: { TransactionResult: 'tesSUCCESS', delivered_amount: Amount, TransactionIndex: n },
+    tx_json: { ...tx, DeliverMax: Amount },
+  }
+  return { row, q, a: merge({ ...a, pending: q }, [row], 200), b: merge(b, [row], 200) }
+}
+async function joined() {
+  const { a, b, s } = await fixture()
+  const inv = await transmit(a, b, grant(s, 'member'), 1)
+  const ok = await transmit(inv.b, inv.a, respond(get(inv.b), 'accept'), 2)
+  return { a: ok.b, b: ok.a, s, inv, ok }
+}
+test('verified invitation needs an explicit response and replays privately outside the direct chat', async () => {
+  const { a, b, s, inv, ok } = await joined()
+  assert.equal(get(inv.b).status, 'invited')
+  assert.equal(get(a).status, 'active')
+  assert.deepEqual(get(a), get(b))
+  assert.equal(a.pending, undefined)
+  assert.equal(conversations(a)[0].last, undefined)
+  assert.equal(timeline(a.letters!).length, 0)
+  assert.ok(!inv.q.blob.includes(Buffer.from(s.name).toString('hex').toUpperCase()))
+  assert.equal((inv.row.tx_json.Memos as any)[0].Memo.MemoData.length / 2, 947)
+  const quarantined = merge({ ...b, letters: [], peers: [], listening: true }, [inv.row], 200)
+  assert.equal(directory(quarantined).spaces.length, 0)
+  assert.equal(get(link(quarantined, card(a), a.account)).status, 'invited')
+  const clean = { ...a, letters: [], spaces: undefined }
+  const replay = merge(clean, [ok.row, inv.row, ok.row], 200)
+  assert.deepEqual(directory(replay).spaces, [s])
+  assert.equal(get(replay).status, 'active')
+  const pending = merge(clean, [{ ...inv.row, validated: false }, ok.row], 200)
+  assert.equal(directory(pending).spaces.length, 0)
+  assert.equal(directory(merge({ ...b, letters: [], blocked: [a.account] }, [inv.row], 200)).spaces.length, 0)
+})
+test('role and channel gates apply at signing and on historical replay', async () => {
+  const { a, b, s } = await joined()
+  const fail = publication(get(b), 'News', 'Unauthorized')
+  await assert.rejects(transmit(b, a, fail, 3))
+  await assert.rejects(transmit(b, a, grant(s, 'admin', get(b)), 3))
+  const forged = { ...a.letters![1], hash: 'F'.repeat(64), event: fail }
+  assert.deepEqual(directory({ ...a, letters: [...a.letters!, forged] }).posts, [])
+  const talk = await transmit(b, a, publication(get(b), 'General', 'Private post'), 3)
+  assert.equal(directory(talk.b).posts[0].body, 'Private post')
+  const promoted = await transmit(talk.b, talk.a, grant(s, 'admin', get(talk.b)), 4)
+  const news = await transmit(
+    promoted.b,
+    promoted.a,
+    publication(get(promoted.b), 'News', 'Team announcement'),
+    5
+  )
+  assert.equal(directory(news.b).posts.length, 2)
+  const demoted = await transmit(news.b, news.a, grant(s, 'reader', get(news.b)), 6)
+  await assert.rejects(transmit(demoted.b, demoted.a, publication(get(demoted.b), 'General', 'Blocked'), 7))
+  const reply = await transmit(demoted.a, demoted.b, publication(get(demoted.a), 'News', 'For reader'), 7)
+  assert.equal(directory(reply.b).posts.at(-1)?.body, 'For reader')
+  for (const mode of ['news', 'talk'] as const) assert.equal(canPost('reader', mode), false)
+})
+test('revocation wins over simultaneous acceptance, rejoining needs a fresh invitation', async () => {
+  const { a, b, inv, ok, s } = await joined()
+  const revoked = await transmit(inv.a, inv.b, respond(get(inv.a), 'remove'), 3)
+  for (const reverse of [true, false]) {
+    const remove = {
+      ...revoked.row,
+      ledger_index: 103,
+      meta: { ...revoked.row.meta, TransactionIndex: reverse ? 1 : 3 },
+    }
+    const profile = merge({ ...b, letters: [] }, [ok.row, remove, inv.row], 200)
+    assert.equal(get(profile).status, 'closed')
+    assert.equal(directory(profile).spaces.length, 0)
+  }
+  const removed = await transmit(a, b, respond(get(a), 'remove'), 4)
+  await assert.rejects(transmit(removed.a, removed.b, publication(get(a), 'General', 'stale'), 5))
+  const again = await transmit(removed.a, removed.b, grant(s, 'reader', get(removed.a)), 5)
+  await assert.rejects(transmit(again.b, again.a, respond(get(inv.b), 'accept'), 6))
+  const declined = await transmit(again.b, again.a, respond(get(again.b), 'decline'), 6)
+  assert.equal(get(declined.b).status, 'closed')
+  assert.equal(get((await transmit(b, a, respond(get(b), 'leave'), 5)).b).status, 'closed')
+})
+test('new channels require an updated signed grant and credentials survive encrypted restart', async () => {
+  const { a, b, s } = await joined()
+  const updated = addChannel(a, s, { name: 'Viajes', mode: 'talk' })
+  assert.throws(() => addChannel(a, s, { name: 'general', mode: 'talk' }))
+  assert.throws(() => addChannel(b, s, { name: 'Invalid', mode: 'talk' }))
+  assert.throws(() => authorize(updated, b.account, publication(get(a), 'Viajes', 'Not yet')))
+  const shared = await transmit(updated, b, grant(updated.spaces![0], 'member', get(a)), 3)
+  const post = await transmit(shared.b, shared.a, publication(get(shared.b), 'Viajes', 'Test'), 4)
+  const key = { key: randomBytes(32), proof: 'temporary' }
+  const saved = encodeProfile(post.a, key, await rng())
+  assert.ok(!saved.includes('Viajes'))
+  assert.equal(directory(decodeProfile(saved, key)).posts[0].channel, 'Viajes')
+  assert.throws(() => encodeEvent(grant({ ...s, name: 'A\u202eB' }, 'member')))
+  assert.throws(() => encodeEvent(publication(get(b), 'General', '🌊'.repeat(120))))
+  assert.throws(() => encodeEvent({ ...grant(s, 'member'), prior: 'bad' }))
+})
+test('one owner can grant independent roles to multiple verified contacts without disclosing the roster', async () => {
+  const { a, b, s } = await joined()
+  const c = pair(await user(), card(a))
+  const next = pair(a, card(c))
+  const admin = await transmit(next, c, grant(s, 'admin'), 4)
+  const accepted = await transmit(admin.b, admin.a, respond(get(admin.b), 'accept'), 5)
+  assert.equal(directory(accepted.b).memberships.length, 2)
+  assert.equal(directory(accepted.a).memberships.length, 1)
+  assert.equal(get(accepted.a).role, 'admin')
+  assert.equal(get(b).role, 'member')
+  assert.equal(merge(b, [admin.row, accepted.row], 200).letters.length, 2)
+  await assert.rejects(transmit(accepted.a, accepted.b, respond(get(accepted.a), 'remove'), 6))
+})

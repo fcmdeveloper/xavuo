@@ -3,7 +3,7 @@ import { View, Alert } from 'react-native'
 import { isValidClassicAddress } from 'ripple-address-codec'
 import { type Profile, type Item } from './core'
 import { Colors, Touch, Icon, Rise } from './motion'
-import { Button, Input, T, row, spread, center } from './ui'
+import { UnreadBadge, Button, Input, T, row, spread, center } from './ui'
 import { Inbox, type Actions } from './inbox'
 import type { Key } from './i18n'
 
@@ -11,7 +11,7 @@ export const tabs = ['messages', 'groups', 'notes', 'contacts'] as const
 export type Tab = (typeof tabs)[number]
 export type Tr = (key: Key) => string
 
-export function Tabs({ tab, set, t }: { tab: Tab; set: (v: Tab) => void; t: Tr }) {
+export function Tabs({ tab, set, t, unread }: { unread: number; tab: Tab; set: (v: Tab) => void; t: Tr }) {
   const c = useContext(Colors)
   return (
     <View
@@ -29,7 +29,12 @@ export function Tabs({ tab, set, t }: { tab: Tab; set: (v: Tab) => void; t: Tr }
         const color = active ? c.accent : c.muted
         return (
           <View key={k} style={{ flex: 1 }}>
-            <Touch label={t(k)} onPress={() => set(k)} selected={active} style={{ gap: 3 }}>
+            <Touch
+              label={k === 'messages' && unread ? t(k) + ' · ' + unread + ' ' + t('unread') : t(k)}
+              onPress={() => set(k)}
+              selected={active}
+              style={{ gap: 3 }}
+            >
               <Rise
                 key={String(active)}
                 style={{
@@ -41,6 +46,11 @@ export function Tabs({ tab, set, t }: { tab: Tab; set: (v: Tab) => void; t: Tr }
                 }}
               >
                 <Icon name={k} color={color} />
+                {k === 'messages' && unread > 0 && (
+                  <View style={{ position: 'absolute', top: -4, right: -7 }}>
+                    <UnreadBadge count={unread} />
+                  </View>
+                )}
               </Rise>
               <T size={11} color={color} w={active ? 2 : 1} style={{ textAlign: 'center' }}>
                 {t(k)}
@@ -57,20 +67,17 @@ type Props = { tab: Tab; profile: Profile; t: Tr; edit: (i: number) => void }
 export function List({ tab, profile, t, edit, ...actions }: Props & Actions) {
   const c = useContext(Colors),
     entries = profile[tab]
-  const people = tab === 'messages' || tab === 'contacts'
+  const people = tab === 'contacts'
   const [expanded, toggle] = useState(false)
-  const title = tab === 'messages' ? t('saved') : tab === 'contacts' ? t('privateAliases') : t(tab)
+  if (tab === 'messages') return <Inbox {...actions} contacts={false} p={profile} t={t} />
+  const title = tab === 'contacts' ? t('privateAliases') : t(tab)
   return (
     <>
       {people && <Inbox {...actions} contacts={tab === 'contacts'} p={profile} t={t} />}
       <View style={spread}>
         {people ? (
           <Touch label={title} onPress={() => toggle(!expanded)} style={row}>
-            <Icon
-              name={expanded ? 'close' : tab === 'messages' ? 'notes' : 'contacts'}
-              size={18}
-              color={c.muted}
-            />
+            <Icon name={expanded ? 'close' : 'contacts'} size={18} color={c.muted} />
             <T size={14} w={1} color={c.muted}>
               {title} · {entries.length}
             </T>
@@ -138,7 +145,8 @@ export function Editor({
   index,
   commit,
   disabled,
-}: Omit<Props, 'edit'> & {
+}: Omit<Props, 'edit' | 'tab'> & {
+  tab: Exclude<Tab, 'messages'>
   index: number
   commit: (items: Item[]) => void
   disabled: boolean
@@ -150,7 +158,7 @@ export function Editor({
   const valid =
     tab !== 'contacts' ||
     (isValidClassicAddress(body.trim()) && !entries.some((x, i) => i !== index && x.body === body.trim()))
-  const label = t(tab === 'messages' ? 'recipient' : tab === 'contacts' ? 'alias' : 'title')
+  const label = t(tab === 'contacts' ? 'alias' : 'title')
   const detail = t(tab === 'contacts' ? 'address' : 'body')
   return (
     <>

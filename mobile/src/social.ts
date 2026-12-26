@@ -1,3 +1,5 @@
+import { markRead } from './unread.ts'
+import { parseSpace, spacePayload } from './groups.ts'
 import { hex, utf8 } from '@scure/base'
 import type { Invitation, Letter, Peer, Persona, Profile, SocialEvent } from './core.ts'
 import { open, pair } from './envelope.ts'
@@ -22,7 +24,8 @@ export function validPersona(v: Persona) {
 // Only these fields can leave the vault. All variants occupy the same space.
 export function encodeEvent(event: SocialEvent) {
   let raw: string
-  if (event.kind === 'request') raw = JSON.stringify(['request'])
+  if (event.kind === 'space') raw = spacePayload(event)
+  else if (event.kind === 'request') raw = JSON.stringify(['request'])
   else if (
     event.kind === 'edit' &&
     typeof event.previous === 'string' &&
@@ -41,13 +44,16 @@ export function encodeEvent(event: SocialEvent) {
 export function readLetter(p: Profile, peer: Peer, from: string, to: string, frame: Uint8Array) {
   const { id, text, structured } = open(p, peer, from, to, frame)
   if (!structured) return { id, text }
-  const [kind, name, bio, avatar] = JSON.parse(text)
+  const values = JSON.parse(text)
+  const [kind, name, bio, avatar] = values
   const event: SocialEvent =
-    kind === 'request'
-      ? { kind }
-      : kind === 'edit'
-        ? { kind, previous: name, text: bio }
-        : { kind, value: { name, bio, avatar } }
+    kind === 'space'
+      ? parseSpace(values)
+      : kind === 'request'
+        ? { kind }
+        : kind === 'edit'
+          ? { kind, previous: name, text: bio }
+          : { kind, value: { name, bio, avatar } }
   if (encodeEvent(event) !== text) throw Error('Event encoding')
   return { id, text: '', event }
 }
@@ -138,7 +144,7 @@ export function toggleBlock(p: Profile, address: string): Profile {
     return { ...p, blocked: blocked.filter((a) => a !== address), coverage: undefined }
   if (!p.peers?.some((peer) => peer.card.account === address) || p.pending?.to === address)
     throw Error('Contact')
-  return { ...p, blocked: [...blocked, address] }
+  return { ...markRead(p, address), blocked: [...blocked, address] }
 }
 export type ThreadEntry = Letter & { versions?: Letter[]; conflicts?: Letter[] }
 // Only an authenticated message by the same author on the same route can
@@ -148,6 +154,7 @@ export function timeline(letters: Letter[]): ThreadEntry[] {
   const roots = new Map<string, ThreadEntry>()
   for (const letter of letters) {
     const edit = letter.event
+    if (edit?.kind === 'space') continue
     if (edit?.kind !== 'edit') {
       const entry = { ...letter }
       messages.push(entry)
@@ -207,7 +214,11 @@ export function conversations(p: Profile, query = '') {
       const sharedName = alias && alias !== persona?.name ? persona?.name : undefined
       const published = sent.get(address)
       const state: 'failed' | 'expired' | 'pending' | undefined =
-        p.pending?.to === address ? 'pending' : p.trouble?.to === address ? p.trouble.state : undefined
+        p.pending?.to === address && p.pending.event?.kind !== 'space'
+          ? 'pending'
+          : p.trouble?.to === address && p.trouble.event?.kind !== 'space'
+            ? p.trouble.state
+            : undefined
       return {
         peer,
         address,
