@@ -1,6 +1,10 @@
+import { collection, requireCollection, CollectionError } from './nfts'
+import { useDeliveryCost } from './useDeliveryCost'
+import { checkFunds } from './cost'
+import { ChannelOrder } from './ChannelOrder'
 import { MLSPanel } from './MLSPanel'
 import { runMLS } from './device'
-import { room, openPost, sealPost, remembered } from './epochs'
+import { room, sessionMode, openPost, sealPost, remembered } from './epochs'
 import { ballotOf, tally, summary } from './polls'
 import { useMessageMenu } from './messageMenu'
 import { groupCounts } from './unread'
@@ -8,10 +12,13 @@ import { distribute, validPlan } from './distribution'
 import { useDelayed } from './useDelayed'
 import { DialogContext, toneColor } from './dialog'
 import React, { useContext, useState, useMemo, useRef } from 'react'
-import { View, Keyboard, NativeModules, ScrollView } from 'react-native'
+import { View, Keyboard, NativeModules, ScrollView, Switch } from 'react-native'
 import { Colors, Icon, Touch, Rise } from './motion'
 import { T, UnreadBadge, Button, Input, row, spread } from './ui'
 import {
+  localOrder,
+  orderPlan,
+  individualMode,
   detailsPlan,
   addChannel,
   addSpace,
@@ -38,7 +45,7 @@ import {
 import type { Profile } from './core'
 import type { Key } from './i18n'
 import type { Tr } from './workspace'
-import { send, sync, type Active, type Save } from './transport'
+import { network, send, sync, type Active, type Save } from './transport'
 import { Pulse } from './bubble'
 import { NFTChoice } from './NFTChoice'
 import { Avatar, IconChoice } from './avatar'
@@ -216,6 +223,12 @@ export function SpaceShelf({
           .slice()
           .reverse()
           .find((post) => sameSpace(post, s))
+        const letter = last && p.letters?.find((x) => x.hash === last.hash)
+        const e = letter?.event
+        const preview =
+          letter && e?.kind === 'space' && e.action === 'post' && e.mls
+            ? remembered(p, s, e, letter.from)
+            : undefined
         const creator = names.find((x) => x.address === s.owner)
         return (
           <Rise key={s.owner + s.id} delay={Math.min(i, 5) * 40}>
@@ -236,7 +249,7 @@ export function SpaceShelf({
                 </T>
                 <T color={c.muted} size={13} limit={1}>
                   {last && !invitation
-                    ? '#' + last.channel + '  ·  ' + last.body
+                    ? '#' + last.channel + '  ·  ' + (preview ?? last.body)
                     : t('gChannels') + ' · ' + s.channels.length}
                 </T>
               </View>
@@ -300,10 +313,14 @@ export function Community({
   enter: (s: Target) => void
   exit: () => void
 } & Base) {
+  const price = useDeliveryCost(t)
   const showDialog = useContext(DialogContext)
   const c = useContext(Colors)
   const menu = useMessageMenu(p, t, busy, run)
   const delayed = useDelayed(p.pending?.hash)
+  const [gated, restrict] = useState(false),
+    [issuer, setIssuer] = useState(''),
+    [taxon, setTaxon] = useState('')
   const [icon, setIcon] = useState<number>()
   const rail = useRef<React.ElementRef<typeof ScrollView>>(null)
   const [kind, choose] = useState<Space['kind']>('group')
@@ -312,6 +329,7 @@ export function Community({
   const [channel, select] = useState(''),
     [topic, rename] = useState(''),
     [mode, change] = useState<'news' | 'talk'>('talk')
+  const [dragging, setDragging] = useState(false)
   const [area, show] = useState<'channels' | 'people'>('people')
   const [address, pick] = useState(''),
     [role, assign] = useState<Role>('member')
@@ -329,6 +347,11 @@ export function Community({
       return { roster: [], outdated: true }
     }
   }, [spaces, target, p.peers, p.blocked, p.account])
+  React.useEffect(() => {
+    if (channel || target === 'new') return
+    const first = spaces.find((x) => sameSpace(x, target))?.channels[0]
+    if (first) select(first.name)
+  }, [channel, target, spaces])
   const mounted = useRef(false)
   React.useEffect(() => {
     mounted.current = true
@@ -404,15 +427,65 @@ export function Community({
           </T>
           {kind === 'community' && <T># {t('gNews')}</T>}
         </View>
+        <View style={{ ...panel, backgroundColor: c.surface }}>
+          <View style={spread}>
+            <T w={2} style={{ flex: 1 }}>
+              {t('gateTitle')}
+            </T>
+            <Switch
+              accessibilityLabel={t('gateTitle')}
+              value={gated}
+              disabled={busy}
+              onValueChange={restrict}
+              trackColor={{ true: c.accent }}
+            />
+          </View>
+          {gated && (
+            <>
+              <Input
+                accessibilityLabel={t('lineIssuer')}
+                placeholder={t('lineIssuer')}
+                value={issuer}
+                onChangeText={setIssuer}
+                maxLength={35}
+                editable={!busy}
+              />
+              <Input
+                accessibilityLabel={t('gateTaxon')}
+                placeholder={t('gateTaxon')}
+                keyboardType="number-pad"
+                value={taxon}
+                onChangeText={setTaxon}
+                maxLength={10}
+                editable={!busy}
+              />
+              {help('gateHelp')}
+            </>
+          )}
+        </View>
         {help('gLocal')}
+        {help('freeLocal')}
         <Button
           label={t('save')}
           icon="check"
-          disabled={!name.trim() || busy}
+          disabled={!name.trim() || busy || (gated && (!issuer.trim() || !taxon))}
           onPress={() => {
             Keyboard.dismiss()
             run(async (active, save, current) => {
+              let gate
+              if (gated) {
+                try {
+                  gate = collection(issuer, taxon)
+                  const selected = gate
+                  await network(active, (call, n) => requireCollection(call, n, selected, [current.account]))
+                } catch {
+                  if (active()) showDialog(t('gateTitle'), t('gateError'))
+                  return
+                }
+                if (!active()) return
+              }
               const created: Space = {
+                ...(gate ? { gate } : {}),
                 kind,
                 ...(icon === undefined ? {} : { avatar: icon }),
                 id: await randomId(entropy),
@@ -448,6 +521,10 @@ export function Community({
   const paused = queued?.length && !p.pending && sameSpace(queued[0].event, s) ? queued : undefined
   const selected = links.find((x) => x.member === address)
   const mls = room(p, s)
+  const encryption = sessionMode(p, s)
+  const useMLS = encryption === 'mls'
+  const canPublish = canSend && (encryption === 'individual' || useMLS)
+  const switchPlan = owner && mls.live ? individualMode(p, s, mls.live.group).plan : []
   const updates = owner ? detailsPlan(p, s) : []
 
   const activeLinks = links.filter((x) => x.status === 'active' && !p.blocked?.includes(x.member))
@@ -455,6 +532,20 @@ export function Community({
   const entries = channelEntries(p, s, currentChannel.name, posts)
   const polls = tally(entries)
   const routes = channelRoutes(p, s, currentChannel.name, links)
+  const manageChannels = owner || self?.role === 'admin'
+  const channelHelp = (
+    <View style={row}>
+      <T w={1} color={c.muted} style={{ flex: 1 }}>
+        {t('gChannelType')}
+      </T>
+      <Touch
+        label={t('gChannelType')}
+        onPress={() => showDialog(t('gChannelType'), t('gChannelHelp'), [], 'info')}
+      >
+        <Icon name="info" color={c.accent} />
+      </Touch>
+    </View>
+  )
   const memberRole = owner ? 'owner' : (self?.role ?? 'reader')
   const body = drafts.get(currentChannel.name) ?? ''
   const compose = (value: string) =>
@@ -471,7 +562,23 @@ export function Community({
         async (active, save, current) => {
           const e = plan[0].event
           let deliveries = plan
-          if (e.action === 'post' && !e.ballot && !e.mls && mls.live) {
+          if (plan.length > 1 || (useMLS && e.action === 'post' && !e.ballot)) {
+            await network(active, (call, seq) => checkFunds(call, current.account, seq, plan.length))
+            if (!active()) return
+          }
+          if (s?.gate && e.action === 'post') {
+            const gate = s.gate
+            try {
+              await network(active, (call, n) =>
+                requireCollection(call, n, gate, [current.account, ...plan.map((x) => x.to)])
+              )
+            } catch {
+              if (active()) showDialog(t('gateTitle'), t('gateError'))
+              return
+            }
+            if (!active()) return
+          }
+          if (e.action === 'post' && !e.ballot && !e.mls && useMLS && mls.live) {
             if (!s || !e.batch || room(current, s).live?.state !== mls.live.state)
               throw Error('MLS session changed')
             const sealed = await sealPost(current, s, e.channel, e.body, e.batch, runMLS)
@@ -486,11 +593,19 @@ export function Community({
             await save(current)
             if (!active()) return
           }
-          await distribute(current, deliveries, entropy, active, save, () => {
-            if (plan[0].event.action === 'post' && !plan[0].event.ballot && !paused) compose('')
-          })
+          try {
+            await distribute(current, deliveries, entropy, active, save, () => {
+              if (plan[0].event.action === 'post' && !plan[0].event.ballot && !paused) compose('')
+            })
+          } catch (err) {
+            if (err instanceof CollectionError) {
+              if (active()) showDialog(t('gateTitle'), t('gateError'))
+              return
+            }
+            throw err
+          }
         },
-        mls.live && plan[0].event.action === 'post' && !plan[0].event.mls && !plan[0].event.ballot
+        useMLS && plan[0].event.action === 'post' && !plan[0].event.mls && !plan[0].event.ballot
           ? 'mlsProblem'
           : 'gPaused'
       )
@@ -501,22 +616,26 @@ export function Community({
       s!.name,
       e.action === 'post'
         ? '# ' + e.channel + '\n' + (e.mls ? '🔒 MLS' : summary(e.ballot, e.body, polls))
-        : e.action === 'details'
-          ? [
-              t('shareChanges'),
-              e.space.channels.map((ch) => '# ' + ch.name).join(' · '),
-              e.space.nft?.slice(1),
-            ]
-              .filter(Boolean)
-              .join('\n')
-          : t('gLimits'),
+        : e.action === 'order'
+          ? e.names.map((n) => '# ' + n).join('  →  ')
+          : e.action === 'individual'
+            ? t('modeExplain')
+            : e.action === 'details'
+              ? [
+                  t('shareChanges'),
+                  e.space.channels.map((ch) => '# ' + ch.name).join(' · '),
+                  e.space.nft?.slice(1),
+                ]
+                  .filter(Boolean)
+                  .join('\n')
+              : t('gLimits'),
       ...new Set(
         plan.map(
           ({ to, event }) =>
             (event.action === 'remove' ? t('gRevoke') + ' · ' : '') + person(to) + ' · ' + short(to)
         )
       ),
-      t('gCost') + ' ' + plan.length + ' × (1 + ≤100) = ≤' + plan.length * 101 + ' drops',
+      price(plan.length),
       t('gPublic'),
     ].join('\n\n')
     showDialog(t(key), detail, [
@@ -529,7 +648,7 @@ export function Community({
     ])
   }
   async function publish(value = body, ballot?: Ballot) {
-    if (!s || !canSend || !value.trim()) return
+    if (!s || !canPublish || !value.trim()) return
     Keyboard.dismiss()
     try {
       const batch = await randomId(entropy)
@@ -560,9 +679,13 @@ export function Community({
       person(to),
       to,
       'role' in event ? t(labels[event.role]) : '',
+      s!.gate && event.action !== 'remove' && event.action !== 'decline' && event.action !== 'leave'
+        ? t('gateTitle') + ' · ' + s!.gate![0] + ' · ' + s!.gate![1]
+        : '',
       event.action === 'invite' || event.action === 'accept' ? t('gLimits') : '',
       'body' in event ? '# ' + event.channel + '\n' + event.body : '',
-      t('warn'),
+      price(1),
+      t('gPublic'),
     ]
       .filter(Boolean)
       .join('\n\n')
@@ -581,7 +704,15 @@ export function Community({
             if (!active() || check.more) throw Error()
             const peer = check.profile.peers?.find((x) => x.card.account === to)
             if (!peer) throw Error()
-            await send(check.profile, peer, event, entropy, active, save)
+            try {
+              await send(check.profile, peer, event, entropy, active, save)
+            } catch (err) {
+              if (err instanceof CollectionError) {
+                if (active()) showDialog(t('gateTitle'), t('gateError'))
+                return
+              }
+              throw err
+            }
             if (!active()) return
             if (event.action === 'post') compose('')
             if (event.action === 'decline' || event.action === 'leave') exit()
@@ -631,6 +762,15 @@ export function Community({
   const status = (
     <>
       {(busy || feedback) && info}
+      {!configuring && encryption !== 'individual' && !useMLS && (
+        <Touch label={t('mlsKeys')} disabled={busy} onPress={openSettings} style={row}>
+          <Icon name="shield" color={c.accent} />
+          <T style={{ flex: 1 }} color={c.accent} size={14}>
+            {t(encryption === 'changing' ? 'modePending' : 'mlsStale')}
+          </T>
+          <Icon name="go" color={c.accent} />
+        </Touch>
+      )}
       {p.trustJob && help('linePending')}
       {p.vaultJob && help('vaultPending')}
       {queued?.length && !sameSpace(queued[0].event, s) ? help('gElsewhere') : null}
@@ -743,11 +883,30 @@ export function Community({
         {header}
         <ScrollView
           key={invited ? 'invitation' : 'settings'}
+          scrollEnabled={!dragging}
           refreshControl={pull}
           contentContainerStyle={sheet}
           keyboardShouldPersistTaps="handled"
         >
           {!!s.description && <T>{s.description}</T>}
+          {s.gate && (
+            <View style={{ ...panel, backgroundColor: c.surface }}>
+              <View style={row}>
+                <T w={2} style={{ flex: 1 }}>
+                  {t('gateTitle')} · {s.gate[1]}
+                </T>
+                <Touch
+                  label={t('gateTitle')}
+                  onPress={() => showDialog(t('gateTitle'), t('gateHelp'), [], 'info')}
+                >
+                  <Icon name="info" color={c.accent} />
+                </Touch>
+              </View>
+              <T select size={13}>
+                {s.gate[0]}
+              </T>
+            </View>
+          )}
           {!owner && (
             <T size={14} color={c.muted}>
               {t('gOwner')} · {person(s.owner)} · {short(s.owner)}
@@ -765,6 +924,7 @@ export function Community({
             </>
           ) : (
             <>
+              {owner && help('freeLocal')}
               {owner && (
                 <IconChoice
                   t={t}
@@ -796,7 +956,15 @@ export function Community({
                   }
                 />
               )}
-              <MLSPanel key={s.id} p={p} s={s} t={t} busy={!canSend} run={run} />
+              <MLSPanel
+                key={s.id}
+                p={p}
+                s={s}
+                t={t}
+                busy={!canSend}
+                run={run}
+                switchMode={switchPlan.length ? () => confirmPlan('modeSwitch', switchPlan) : undefined}
+              />
               {updates.length > 0 && (
                 <Button
                   label={t('shareChanges') + ' · ' + updates.length}
@@ -804,8 +972,8 @@ export function Community({
                   onPress={() => confirmPlan('shareChanges', updates)}
                 />
               )}
-              {owner && <View style={{ ...row, gap: 8 }}>{tabs}</View>}
-              {area === 'people' ? (
+              {manageChannels && <View style={{ ...row, gap: 8 }}>{tabs}</View>}
+              {!manageChannels || area === 'people' ? (
                 <Rise key="members" style={{ gap: 15 }}>
                   {help('gRoleHelp')}
                   {owner ? (
@@ -905,44 +1073,43 @@ export function Community({
                 </Rise>
               ) : (
                 <Rise key="channels" style={{ gap: 12 }}>
-                  {s.channels.map((ch) => (
-                    <Touch
-                      key={ch.name}
-                      label={ch.name}
-                      disabled={busy}
-                      onPress={() => {
-                        select(ch.name)
-                        configure(false)
-                        report(undefined)
-                      }}
-                      style={{
-                        ...row,
-                        justifyContent: 'flex-start',
-                        backgroundColor: c.surface,
-                        borderRadius: 14,
-                        paddingHorizontal: 12,
-                      }}
-                    >
-                      <T w={2} style={{ flex: 1 }} limit={1}>
-                        # {ch.name}
-                      </T>
-                      <T size={13} color={c.muted}>
-                        {t(labels[ch.mode])}
-                      </T>
-                      <Icon name="go" size={16} />
-                    </Touch>
-                  ))}
+                  {(!owner || s.channels.length === 6) && channelHelp}
+                  <ChannelOrder
+                    key={JSON.stringify([s.owner, s.id, s.channels])}
+                    channels={s.channels}
+                    t={t}
+                    busy={!canSend}
+                    dragging={setDragging}
+                    open={(name) => {
+                      select(name)
+                      configure(false)
+                      report(undefined)
+                    }}
+                    save={(names) => {
+                      if (owner && !links.some((l) => l.status !== 'closed')) {
+                        run(async (active, save, current) => {
+                          await save(localOrder(current, s, names))
+                          if (active()) report('freeLocal')
+                        }, 'gError')
+                        return
+                      }
+                      try {
+                        confirmPlan('gOrder', orderPlan(p, s, names))
+                      } catch {
+                        showDialog(t('gOrder'), t('gOrderWait'))
+                      }
+                    }}
+                  />
                   {owner && s.channels.length < 6 && (
                     <View style={{ ...panel, backgroundColor: c.surface }}>
                       <T size={18} w={2}>
                         {t('gNewChannel')}
                       </T>
                       {field('gChannel', topic, rename, 28)}
-                      <T w={1} color={c.muted}>
-                        {t('gChannelType')}
-                      </T>
+                      {channelHelp}
                       <Options items={['talk', 'news'] as const} chosen={mode} set={change} t={t} />
                       {help('gShared')}
+                      {help('freeLocal')}
                       <Button
                         label={t('gNewChannel')}
                         alt
@@ -982,7 +1149,7 @@ export function Community({
       if (!e.mls) return x
       const text = remembered(p, s, e, 'from' in x ? x.from : p.account)
       if (!text && 'ledger' in x && x.from !== p.account) locked.add(x.hash)
-      return { ...x, event: { ...e, body: '🔒 MLS' + (text ? '\n' + text : '') } }
+      return { ...x, event: { ...e, body: text ?? '🔒 MLS' } }
     })
 
   const empty = activeLinks.length
@@ -1048,7 +1215,7 @@ export function Community({
       </View>
       <GroupThread
         menu={menu}
-        key={currentChannel.name}
+        key={JSON.stringify([s.owner, s.id, currentChannel.name, mls.live?.group, mls.live?.epoch])}
         account={p.account}
         channel={currentChannel}
         role={memberRole}
@@ -1056,12 +1223,17 @@ export function Community({
         person={person}
         count={counts.get(currentChannel.name) ?? 0}
         messages={visibleEntries}
-        mls={!!mls.live || !!mls.history}
+        mls={useMLS}
+        hasKey={!!mls.live}
         locked={locked}
-        openMLS={(hash) =>
+        openMLS={(hash, failed) =>
           run(async (active, save, current) => {
-            const next = await openPost(current, s, hash, runMLS)
-            if (active()) await save(next)
+            try {
+              const next = await openPost(current, s, hash, runMLS)
+              if (active()) await save(next)
+            } catch {
+              if (active()) failed()
+            }
           }, 'mlsProblem')
         }
         polls={polls}
@@ -1073,7 +1245,7 @@ export function Community({
         text={body}
         compose={compose}
         busy={busy}
-        canSend={canSend && !outdated && !roster.length}
+        canSend={canPublish && !outdated && !roster.length}
         visible={visible}
         pull={pull}
         status={status}

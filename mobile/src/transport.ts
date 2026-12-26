@@ -1,12 +1,15 @@
+import { selected, privateMode, requireWallet, endpoints, verifiedHeight, approveSpend } from './realms.ts'
+import { validPlan } from './validPlan.ts'
+import { requireCollection, CollectionError } from './nfts.ts'
+import type { GroupEvent } from './groups.ts'
 import { checkOutgoing } from './epochs.ts'
 import { authorize, groupPeer, directory, sameSpace } from './groups.ts'
 import { base64, hex } from '@scure/base'
 import { sha512 } from '@noble/hashes/sha2.js'
-import { encode, encodeForSigning } from 'ripple-binary-codec'
+import { checkFunds } from './cost.ts'
+import { decode, encode, encodeForSigning } from 'ripple-binary-codec'
 import { deriveAddress, deriveKeypair, generateSeed, sign, verify } from 'ripple-keypairs'
 import {
-  ledger,
-  nodes,
   type Profile,
   type Peer,
   type Pending,
@@ -36,7 +39,10 @@ const check = (active: Active) => {
   if (!active()) throw Error('Locked')
 }
 
+const permitted = new WeakMap<Request, string>()
 function connect(endpoint: string, active: Active) {
+  const expected = selected()
+  if (!endpoints(expected).some((x) => x === endpoint)) throw Error('Endpoint')
   const ws = new WebSocket(endpoint)
   let id = 0
   let fail = () => {}
@@ -44,6 +50,27 @@ function connect(endpoint: string, active: Active) {
   const call: Request = (command, params = {}) =>
     new Promise((resolve, reject) => {
       check(active)
+      if (selected() !== expected) throw Error('Network changed')
+      if (expected === 'Mainnet') {
+        if (command === 'submit') {
+          const blob = permitted.get(call)
+          permitted.delete(call)
+          if (!privateMode || !blob || blob !== (params as { tx_blob?: string }).tx_blob)
+            throw Error('Mainnet disabled')
+        } else if (
+          ![
+            'server_info',
+            'server_state',
+            'account_info',
+            'account_tx',
+            'tx',
+            'account_nfts',
+            'account_lines',
+            'fee',
+          ].includes(command)
+        )
+          throw Error('Unsupported command')
+      }
       const current = ++id
       const timer = setTimeout(() => fail(), 12000)
       fail = () => {
@@ -51,12 +78,13 @@ function connect(endpoint: string, active: Active) {
         reject(Error('Network'))
       }
       const send = () => {
-        if (!active()) return fail()
+        if (!active() || selected() !== expected) return fail()
         ws.send(JSON.stringify({ ...params, command, id: current, api_version: 2 }))
       }
       ws.onmessage = (e) => {
         try {
           check(active)
+          if (selected() !== expected) throw Error()
           if (typeof e.data !== 'string' || e.data.length > 2_000_000) throw Error()
           const data = JSON.parse(e.data)
           if (data.id !== current || data.type !== 'response') return
@@ -67,7 +95,7 @@ function connect(endpoint: string, active: Active) {
             return fail()
           }
           if (current !== 1) return resolve(data.result)
-          const high = ledger(e.data)
+          const high = verifiedHeight(e.data, expected)
           const ranges: string[] = data.result.info.complete_ledgers.split(',')
           for (const range of ranges) {
             if (!/^\d+(-\d+)?$/.test(range)) continue
@@ -93,7 +121,9 @@ export async function network<T>(
   readOnly = false,
   pinned?: string
 ) {
-  for (const endpoint of nodes) {
+  const expected = selected()
+  for (const endpoint of endpoints(expected)) {
+    if (selected() !== expected) throw Error('Network changed')
     if (pinned && endpoint !== pinned) continue
     check(active)
     const socket = connect(endpoint, active)
@@ -108,7 +138,7 @@ export async function network<T>(
       socket.close()
     }
   }
-  throw Error('No Testnet node')
+  throw Error('No XRPL node')
 }
 
 export async function account(call: Request, address: string, min: number) {
@@ -125,10 +155,12 @@ export async function account(call: Request, address: string, min: number) {
   return { sequence: r.account_data.Sequence as number, ledger: r.ledger_index as number }
 }
 export function funded(address: string, active: Active) {
+  if (selected() !== 'Testnet') throw Error('Testnet only')
   return network(active, async (call, seq) => !!(await account(call, address, seq)))
 }
 // Only after explicit confirmation. No generated wallet, seed or key returned to the UI.
 export async function fund(address: string, active: Active) {
+  if (selected() !== 'Testnet') throw Error('Testnet only')
   if (await funded(address, active)) return
   check(active)
   const controller = new AbortController()
@@ -148,6 +180,46 @@ export async function fund(address: string, active: Active) {
     clearTimeout(timer)
   }
 }
+// Check again immediately before signing or retrying. Leaving and revoking
+// access must remain possible even after a token has been transferred.
+async function approveGroup(p: Profile, to: string, text: GroupEvent, seq: number, call?: Request) {
+  authorize(p, to, text)
+  if (text.action === 'remove' || text.action === 'decline' || text.action === 'leave') return
+  const space = directory(p).spaces.find((s) => sameSpace(s, text))
+  if (!space) throw Error('Space')
+  if (text.action === 'post') checkOutgoing(p, space, text)
+  if (space.gate) {
+    if (!call) throw new CollectionError()
+    const accounts = [p.account, to]
+    if (text.action === 'roster') accounts.push(...text.members.map((m) => m.card.account))
+    try {
+      await requireCollection(call, seq, space.gate, accounts)
+    } catch {
+      throw new CollectionError()
+    }
+  }
+}
+export async function canResubmitGroup(p: Profile, call: Request, ledger: number) {
+  const q = p.pending
+  if (!q || q.event?.kind !== 'space') return false
+  try {
+    if (
+      p.groupQueue?.length &&
+      (p.groupQueue[0].hash !== q.hash || !validPlan({ ...p, pending: undefined }, p.groupQueue))
+    )
+      return false
+    if (
+      !p.groupQueue?.length &&
+      ['order', 'individual', 'roster', 'details'].includes(q.event.action) &&
+      !validPlan({ ...p, pending: undefined }, [{ to: q.to, event: q.event }])
+    )
+      return false
+    await approveGroup(p, q.to, q.event, ledger, call)
+    return true
+  } catch {
+    return false
+  }
+}
 export async function prepare(
   p: Profile,
   peer: Peer,
@@ -155,8 +227,11 @@ export async function prepare(
   entropy: Entropy,
   sequence: number,
   seq: number,
-  fee: string
+  fee: string,
+  call?: Request,
+  active: Active = () => false
 ): Promise<Pending> {
+  requireWallet(p)
   if (
     !p.keys ||
     p.pending ||
@@ -192,18 +267,28 @@ export async function prepare(
     if (samePersona(text.value, last)) throw Error('Profile already validated')
   }
   if (typeof text !== 'string' && text.kind === 'space') {
-    authorize(p, peer.card.account, text)
-    if (text.action === 'post') {
-      const space = directory(p).spaces.find((s) => sameSpace(s, text))
-      if (!space) throw Error('Space')
-      checkOutgoing(p, space, text)
-    }
+    await approveGroup(p, peer.card.account, text, seq, call)
+  }
+  if (p.mainnet) {
+    if (!call || (typeof text !== 'string' && text.kind === 'space')) throw Error('Direct messages only')
+    await approveSpend(
+      p,
+      {
+        account: p.account,
+        destination: peer.card.account,
+        fee,
+        kind: typeof text === 'string' ? 'text' : text.kind,
+      },
+      active
+    )
   }
   const content = typeof text === 'string' ? { text } : { event: text }
   const { frame, id } =
     typeof text === 'string'
       ? await seal(p, peer, text, entropy)
       : await seal(p, peer, encodeEvent(text), entropy, 'XV04')
+  requireWallet(p)
+  if (p.mainnet) check(active)
   const transport = base64.decode(p.keys.transport)
   try {
     const pair = deriveKeypair(generateSeed({ entropy: transport, algorithm: 'ed25519' }))
@@ -234,19 +319,21 @@ export async function send(
   active: Active,
   save: Save
 ) {
+  requireWallet(p)
   return network(active, async (call, seq) => {
     if (!(await account(call, peer.card.account, seq))) throw Error('Unfunded')
-    const self = await account(call, p.account, seq)
-    if (!self) throw Error('Unfunded')
-    const fee = (await call('fee')).drops?.open_ledger_fee
+    const self = await checkFunds(call, p.account, seq, 1)
+    const fee = self.fee
     check(active)
-    const pending = await prepare(p, peer, text, entropy, self.sequence, self.ledger, fee)
+    const pending = await prepare(p, peer, text, entropy, self.sequence, self.ledger, fee, call, active)
     check(active)
     const next = { ...p, pending, trouble: p.trouble?.to === pending.to ? undefined : p.trouble }
     await save(next)
     check(active)
     // A timeout is indeterminate. The persisted signed bytes are the sole retry candidate.
     try {
+      requireWallet(p)
+      if (p.mainnet) permitted.set(call, pending.blob)
       await call('submit', { tx_blob: pending.blob, fail_hard: true })
     } catch {}
     return next
@@ -304,9 +391,14 @@ function inspect(p: Profile, r: any, upper: number): Letter | Invitation | undef
     const origin = { from, ledger: r.ledger_index, sequence: tx.Sequence, hash: r.hash, index, date }
     const frame = hex.decode(data)
     const content = peer ? readLetter(p, peer, from, to, frame) : undefined
+    if (p.mainnet && content?.event?.kind === 'space') return
     if (peer && !verified) {
       const e = content?.event
-      if (e?.kind !== 'space' || e.action !== 'post' || groupPeer(context, address, e)?.pin !== peer.pin)
+      if (
+        e?.kind !== 'space' ||
+        (e.action !== 'post' && e.action !== 'order') ||
+        groupPeer(context, address, e)?.pin !== peer.pin
+      )
         return
     }
     if (!peer || content?.event?.kind === 'space') {
@@ -440,6 +532,8 @@ export async function sync(
   retry = false,
   mode: 'latest' | 'older' | 'rebuild' = 'latest'
 ) {
+  requireWallet(p)
+  if (p.mainnet && retry) throw Error('No Mainnet resubmission')
   return network(
     active,
     async (call, seq, range) => {
@@ -450,7 +544,7 @@ export async function sync(
       check(active)
       let next: Profile = { ...merge(p, batch.rows, seq), coverage: batch.coverage }
       const queued = next.pending
-      let outcome: 'pending' | 'expired' | 'failed' | 'synced' = queued ? 'pending' : 'synced'
+      let outcome: 'gHeld' | 'pending' | 'expired' | 'failed' | 'synced' = queued ? 'pending' : 'synced'
       if (queued) {
         if (hash(queued.blob) !== queued.hash) throw Error()
         const record = await call('tx', { transaction: queued.hash, binary: false })
@@ -468,7 +562,19 @@ export async function sync(
             outcome = 'expired'
           } else if (retry) {
             check(active)
-            await call('submit', { tx_blob: queued.blob, fail_hard: true })
+            if (
+              queued.event?.kind === 'space' &&
+              (mode !== 'latest' ||
+                batch.more ||
+                batch.coverage.high !== seq ||
+                !(await canResubmitGroup(next, call, upper)))
+            )
+              outcome = 'gHeld'
+            else {
+              await checkFunds(call, p.account, upper, 1, String(decode(queued.blob).Fee))
+              check(active)
+              await call('submit', { tx_blob: queued.blob, fail_hard: true })
+            }
           }
         }
       }

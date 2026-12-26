@@ -47,8 +47,8 @@ async function fixture() {
   }
   return { a: addSpace(pair(a, card(b)), s), b: pair(b, card(a)), s }
 }
-async function transmit(a: Profile, b: Profile, event: GroupEvent, n: number) {
-  const q = await prepare(a, card(b), event, rng, n, 100 + n, '10')
+async function transmit(a: Profile, b: Profile, event: GroupEvent, n: number, call?: Request) {
+  const q = await prepare(a, card(b), event, rng, n, 100 + n, '10', call)
   const { Amount, ...tx } = decode(q.blob)
   const row = {
     hash: q.hash,
@@ -639,6 +639,13 @@ test('signed MLS admission, ledger envelopes, removal and read-only history reco
     10
   )
   await assert.rejects(sealPost(removal.a, s, 'General', 'No', 'c'.repeat(32), operate))
+  assert.equal(enrollmentStatus(removal.a, s)?.rotate, true)
+  assert.equal(enrollmentStatus(removal.a, s)?.shareable, false)
+  assert.equal(enrollmentStatus(notified.b, s)?.ready, false)
+  assert.equal(
+    validPlan(removal.a, postPlan(removal.a, s, 'General', 'New?', 'e'.repeat(32), ['poll', 'Yes', 'No'])),
+    false
+  )
   const rotated = await enroll(removal.a, s, '', operate, rng, true)
   const commit = room(rotated, s).out!
   const survivor = await receiveCode(notified.b, s, joinFrames(frames(commit).join('\n')), operate, rng)
@@ -729,5 +736,155 @@ test('the owner combines verified member codes across restarts and ignores dupli
   for (const p of [one, two]) {
     const member = await receiveCode(p, s, reply, operate, rng)
     assert.equal(room(member, s).live?.group, room(owner, s).live?.group)
+  }
+})
+
+import { orderPlan, localOrder, individualMode } from '../src/groups.ts'
+import { sessionMode } from '../src/epochs.ts'
+import { unwrapEpoch } from '../src/vault.ts'
+import { collection, requireCollection } from '../src/nfts.ts'
+import { canResubmitGroup, type Request } from '../src/transport.ts'
+test('gated spaces pin issuer and Taxon on acceptance, every delivery and retry but never prevent leaving', async () => {
+  const { a, b, s } = await fixture()
+  const gate = collection(a.account, '0')
+  assert.throws(() => collection('bad', '0'))
+  for (const bad of ['', ' 1', '+2', '4294967296', '1.2', '-1', '01'])
+    assert.throws(() => collection(a.account, bad))
+  assert.equal(collection(a.account, '4294967295')[1], 4294967295)
+  const gated = { ...s, gate }
+  const owner = addSpace({ ...a, spaces: [] }, gated)
+  const holders = new Set([a.account, b.account])
+  const call: Request = async (cmd, args: any) => {
+    assert.equal(cmd, 'account_nfts')
+    return {
+      account: args.account,
+      ledger_index: args.ledger_index,
+      validated: true,
+      account_nfts: holders.has(args.account)
+        ? [{ Issuer: a.account, NFTokenID: 'A'.repeat(64), NFTokenTaxon: 0 }]
+        : [],
+    }
+  }
+  await assert.rejects(requireCollection(call, 101, [b.account, 0], [b.account]))
+  await assert.rejects(requireCollection(call, 101, [a.account, 1], [b.account]))
+  const inv = await transmit(owner, b, grant(gated, 'member'), 1, call)
+  assert.deepEqual(get(inv.b).space.gate, gate)
+  holders.delete(b.account)
+  await assert.rejects(transmit(inv.b, inv.a, respond(get(inv.b), 'accept'), 2, call))
+  holders.add(b.account)
+  const { a: member, b: origin } = await transmit(inv.b, inv.a, respond(get(inv.b), 'accept'), 2, call)
+  const event = postPlan(origin, gated, 'General', 'hello', 'a'.repeat(32))[0].event
+  await assert.rejects(transmit(origin, member, event, 3))
+  const q = await prepare(origin, card(member), event, rng, 3, 103, '10', call)
+  const pending = { ...origin, pending: q }
+  assert.equal(await canResubmitGroup(pending, call, 104), true)
+  holders.delete(b.account)
+  assert.equal(await canResubmitGroup(pending, call, 104), false)
+  await assert.rejects(transmit(origin, member, event, 3, call))
+  await assert.rejects(transmit(origin, member, grant(s, 'admin', get(origin)), 3, call))
+  assert.equal(get((await transmit(member, origin, respond(get(member), 'leave'), 3)).b).status, 'closed')
+})
+test('owners and admins can only reorder existing channels, including through the shared roster', async () => {
+  const { a, b, c, s } = await three()
+  const names = ['News', 'General']
+  const order = (p: Profile) => directory(p).spaces[0].channels.map((x) => x.name)
+  assert.throws(() => orderPlan(b, s, names))
+  assert.throws(() => localOrder(a, s, names))
+  const solo = await fixture()
+  assert.deepEqual(order(localOrder(solo.a, solo.s, names)), names)
+  for (const invalid of [['News'], ['General', 'General'], ['News', 'Fake']])
+    assert.throws(() => orderPlan(c, s, invalid))
+  const plan = orderPlan(c, s, names)
+  assert.equal(plan.length, 2)
+  assert.ok(validPlan(c, plan))
+  assert.throws(() => authorize(b, s.owner, { ...plan[0].event, prior: get(b).revision }))
+  const first = await transmit(c, a, plan[0].event, 7)
+  assert.ok(validPlan(first.a, plan.slice(1)))
+  const second = await transmit(first.a, b, plan[1].event, 8)
+  for (const p of [first.b, second.b, second.a]) {
+    assert.deepEqual(order(p), names)
+    assert.equal(directory(p).spaces[0].channels[0].mode, 'news')
+    assert.equal(directory(p).posts.length, 0)
+  }
+  await assert.rejects(transmit(second.b, first.b, publication(get(second.b), 'News', 'denied'), 9))
+  const next = directory(first.b).spaces[0]
+  const restore = orderPlan(first.b, next, ['General', 'News'])
+  assert.ok(validPlan(first.b, restore))
+  const reversed = await transmit(first.b, second.b, restore.find((x) => x.to === b.account)!.event, 9)
+  assert.deepEqual(order(reversed.b), ['General', 'News'])
+  assert.deepEqual(order(merge(reversed.b, [second.row], 200)), ['General', 'News'])
+})
+test('only the owner retires a specific MLS session, resumes missing recipients and can start again at epoch one', async () => {
+  const path = '../../experiments/groups/epochs.mjs'
+  const { operate } = await import(path)
+  const { a, b, c, s } = await three()
+  async function start(a: Profile, b: Profile, c: Profile) {
+    const bp = await propose(b, s, operate),
+      cp = await propose(c, s, operate)
+    const part = await receiveCode(a, s, room(bp, s).out!, operate, rng)
+    const owner = await receiveCode(part, s, room(cp, s).out!, operate, rng)
+    const join = (p: Profile) => receiveCode(p, s, room(owner, s).out!, operate, rng)
+    return { owner, member: await join(bp), admin: await join(cp) }
+  }
+  const { owner, member, admin } = await start(a, b, c)
+  const group = room(owner, s).live!.group
+  const plan = individualMode(owner, s, group).plan
+  assert.equal(plan.length, 2)
+  assert.ok(validPlan(owner, plan))
+  assert.throws(() => authorize(admin, a.account, { ...plan[0].event, prior: get(admin).revision }))
+  const first = await transmit(owner, member, plan[0].event, 7)
+  assert.equal(sessionMode(first.a, s), 'changing')
+  assert.equal(sessionMode(first.b, s), 'individual')
+  assert.equal(sessionMode(admin, s), 'mls')
+  assert.equal(enrollmentStatus(first.a, s)?.shareable, false)
+  await assert.rejects(sealPost(first.a, s, 'General', 'wait', '1'.repeat(32), operate))
+  assert.ok(validPlan(first.a, plan.slice(1)))
+  const last = await transmit(first.a, admin, plan[1].event, 8)
+  assert.equal(sessionMode(last.a, s), 'individual')
+  assert.equal(sessionMode(last.b, s), 'individual')
+  assert.ok(validPlan(last.a, postPlan(last.a, s, 'General', 'individual', '2'.repeat(32))))
+  assert.equal(enrollmentStatus(last.a, s)?.shareable, false)
+  const fresh = await start(last.a, first.b, last.b)
+  for (const p of Object.values(fresh)) {
+    assert.notEqual(room(p, s).live!.group, group)
+    assert.equal(room(p, s).live!.epoch, '1')
+    assert.equal(sessionMode(p, s), 'mls')
+  }
+  assert.equal(validPlan(fresh.owner, plan), false)
+  assert.equal(sessionMode(merge(fresh.owner, [first.row, last.row], 200), s), 'mls')
+})
+test('concurrent MLS texts stay unread until opened, and authenticated history imports legacy copies', async () => {
+  const path = '../../experiments/groups/epochs.mjs'
+  const { operate } = await import(path)
+  const { a, b, s } = await joined()
+  const bp = await propose(b, s, operate)
+  const owner = await receiveCode(a, s, room(bp, s).out!, operate, rng)
+  const member = await receiveCode(bp, s, room(owner, s).out!, operate, rng)
+  const left = await sealPost(owner, s, 'General', 'north', 'a'.repeat(32), operate)
+  const right = await sealPost(member, s, 'General', 'south', 'b'.repeat(32), operate)
+  const first = await transmit(left.profile, right.profile, left.plan[0].event, 3)
+  const second = await transmit(first.b, first.a, right.plan[0].event, 4)
+  for (const [p, hash] of [
+    [second.a, first.q.hash],
+    [second.b, second.q.hash],
+  ] as const) {
+    const unread = { ...p, groupUnread: [hash] },
+      key = channelKey(s, 'General')
+    assert.equal(markRead(unread, key), unread)
+    const opened = await openPost(unread, s, hash, operate)
+    assert.deepEqual(markRead(opened, key).groupUnread, [])
+    const backup = await archive(opened, s, rng)
+    assert.ok(backup.startsWith('XVH2.'))
+    const data = unwrapEpoch(opened, 'index/v2/' + s.owner + '.' + s.id, backup.slice(5))
+    const legacy = 'XVH1.' + Buffer.from(data).toString('base64')
+    const original = { ...opened, rooms: undefined }
+    for (const code of [legacy, backup]) {
+      const restored = restoreHistory(original, s, code)
+      assert.equal(sessionMode(restored, s), 'restore')
+      assert.deepEqual(room(restored, s).history, room(opened, s).history)
+    }
+    assert.throws(() =>
+      restoreHistory(original, s, backup.slice(0, 18) + (backup[18] === 'a' ? 'b' : 'a') + backup.slice(19))
+    )
   }
 })

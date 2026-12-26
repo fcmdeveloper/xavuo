@@ -5,6 +5,9 @@ import { Colors, Touch, Icon, Reduced } from './motion'
 import { QR } from './contactCode'
 import { frames, joinFrames } from './mlsQR'
 import { runMLS, entropy, scanMLS } from './device'
+import { network } from './transport'
+import { requireCollection } from './nfts'
+import { membership } from './epochs'
 import { archive, enroll, propose, room, restoreHistory, receiveCode, enrollmentStatus } from './epochs'
 import type { Tr } from './workspace'
 import type { Space } from './groups'
@@ -64,7 +67,21 @@ function ExchangeQR({ code, t }: { code: string; t: Tr }) {
     </View>
   )
 }
-export function MLSPanel({ p, s, t, busy, run }: { p: Profile; s: Space; t: Tr; busy: boolean; run: Job }) {
+export function MLSPanel({
+  p,
+  s,
+  t,
+  busy,
+  run,
+  switchMode,
+}: {
+  switchMode?: () => void
+  p: Profile
+  s: Space
+  t: Tr
+  busy: boolean
+  run: Job
+}) {
   const r = room(p, s),
     owner = p.account === s.owner,
     c = useContext(Colors)
@@ -76,15 +93,75 @@ export function MLSPanel({ p, s, t, busy, run }: { p: Profile; s: Space; t: Tr; 
   const [qr, display] = useState(false),
     [manual, paste] = useState(false),
     [files, tools] = useState(false)
-  const status = useMemo(() => (expanded ? enrollmentStatus(p, s) : undefined), [expanded, p, s])
+  const status = useMemo(() => enrollmentStatus(p, s), [p, s])
+  const ready = status?.ready && !r.pending && !r.offers
+  const changing = status?.mode === 'changing'
+  const guide: Key =
+    ready && owner && !qr
+      ? 'mlsReady'
+      : !status
+        ? 'mlsWait'
+        : changing
+          ? 'modePending'
+          : status.rotate
+            ? owner
+              ? 'mlsNeedRotate'
+              : 'mlsScanUpdate'
+            : ready
+              ? owner
+                ? 'mlsFinish'
+                : 'mlsDone'
+              : owner
+                ? 'mlsOwner'
+                : r.pending
+                  ? 'mlsMember'
+                  : 'mlsFirst'
+  const mode: Key = changing
+    ? 'modePending'
+    : status?.ready
+      ? 'modeGroup'
+      : status?.mode === 'individual' || (!r.live && !r.history)
+        ? 'modeIndividual'
+        : 'mlsStale'
+  const fresh = owner && !!r.live && !r.offers
   const [incoming, enter] = useState('')
+  async function verifyGate(current: Profile, active: Active) {
+    if (!s.gate) return true
+    try {
+      const gate = s.gate,
+        people = membership(current, s).people
+      await network(active, (call, ledger) => requireCollection(call, ledger, gate, people))
+      return active()
+    } catch {
+      if (active()) show(t('gateTitle'), t('gateError'))
+      return false
+    }
+  }
+  function present(code: string, send: boolean) {
+    run(async (active, _, current) => {
+      if (
+        room(current, s).out !== code ||
+        !enrollmentStatus(current, s)?.shareable ||
+        !(await verifyGate(current, active)) ||
+        !active()
+      )
+        return
+      if (send) await Share.share({ message: code })
+      else display(true)
+    }, 'shareError')
+  }
+  useEffect(() => {
+    if (!s.gate || !qr) return
+    const timer = setTimeout(() => display(false), 60000)
+    return () => clearTimeout(timer)
+  }, [s.gate, qr, r.out])
   function share(code: string) {
     show(t('mlsSend'), t('mlsPrivate'), [
       { text: t('cancel'), style: 'cancel' },
       {
         text: t('mlsSend'),
         onPress: () => {
-          void Share.share({ message: code }).catch(() => show(t('shareError')))
+          present(code, true)
         },
       },
     ])
@@ -115,6 +192,7 @@ export function MLSPanel({ p, s, t, busy, run }: { p: Profile; s: Space; t: Tr; 
             return
           }
         }
+        if (k !== 'mlsRestore' && !(await verifyGate(current, active))) return
         let next: Profile
         try {
           next =
@@ -147,12 +225,20 @@ export function MLSPanel({ p, s, t, busy, run }: { p: Profile; s: Space; t: Tr; 
     }
     if (
       (r.live && (k === 'mlsEnable' || k === 'mlsUse' || k === 'mlsRotate')) ||
-      (k === 'mlsOffer' && r.pending)
+      (k === 'mlsOffer' && (r.pending || status?.ready))
     )
-      show(t(k), k === 'mlsOffer' ? t('mlsReset') : t('mlsReplace'), [
-        { text: t('cancel'), style: 'cancel' },
-        { text: t(k), onPress: perform },
-      ])
+      show(
+        t(fresh && k !== 'mlsRotate' ? 'mlsFresh' : k),
+        k === 'mlsOffer'
+          ? t(r.pending ? 'mlsReset' : 'mlsStartAgain')
+          : fresh && k !== 'mlsRotate'
+            ? t('mlsFreshHelp')
+            : t('mlsReplace'),
+        [
+          { text: t('cancel'), style: 'cancel' },
+          { text: t(k === 'mlsEnable' ? (owner ? 'mlsScan' : 'mlsReply') : k), onPress: perform },
+        ]
+      )
     else perform()
   }
   const button = (k: Parameters<typeof act>[0], needs = false) => (
@@ -177,7 +263,9 @@ export function MLSPanel({ p, s, t, busy, run }: { p: Profile; s: Space; t: Tr; 
         <Icon name="shield" color={c.accent} />
         <T w={2} style={{ flex: 1 }}>
           {t('mlsKeys')}
-          {r.live ? ' · ' + t('mlsEpoch') + ' ' + r.live.epoch : ''}
+          <T color={c.accent} size={13}>
+            {'\n' + t(mode)}
+          </T>
         </T>
         <Icon name={expanded ? 'close' : 'go'} />
       </Touch>
@@ -185,28 +273,33 @@ export function MLSPanel({ p, s, t, busy, run }: { p: Profile; s: Space; t: Tr; 
         <>
           <View style={row}>
             <T size={14} style={{ flex: 1 }}>
-              {t(
-                !status
-                  ? 'mlsWait'
-                  : r.live && !r.pending && !r.offers
-                    ? 'mlsReady'
-                    : owner
-                      ? 'mlsOwner'
-                      : 'mlsMember'
-              )}
+              {t(guide)}
             </T>
             <Touch label={t('mlsKeys')} onPress={() => show(t('mlsKeys'), t('mlsScope'), [], 'info')}>
               <Icon name="info" color={c.accent} />
             </Touch>
           </View>
-          {status && (
+          {status?.mode === 'stale' && !status.rotate && (
+            <T size={14} color={c.muted}>
+              {t('mlsRenewNeeded')}
+            </T>
+          )}
+          {status?.ready && r.live && (
+            <T size={13} color={c.accent} w={2}>
+              {t('mlsId')} · {r.live.group.slice(0, 8)} · {t('mlsEpoch')} {r.live.epoch}
+            </T>
+          )}
+          {status && !changing && (
             <>
-              {owner && (!r.live || r.offers) && (
+              <T color={c.muted} size={13}>
+                {t('freeLocal')}
+              </T>
+              {owner && !status.rotate && (!status.ready || !!r.offers) && (
                 <T w={2} color={c.accent}>
                   {t('mlsReceived')} · {status.received.length} / {status.total}
                 </T>
               )}
-              {!owner && !r.pending && !r.live && (
+              {!owner && !r.pending && !status.rotate && !status.ready && (
                 <Button label={t('mlsOffer')} icon="qr" disabled={busy} onPress={() => act('mlsOffer')} />
               )}
               {owner && status.rotate && button('mlsRotate')}
@@ -218,7 +311,7 @@ export function MLSPanel({ p, s, t, busy, run }: { p: Profile; s: Space; t: Tr; 
                     label={t(qr ? 'mlsHide' : 'mlsShow')}
                     icon="qr"
                     disabled={busy}
-                    onPress={() => display(!qr)}
+                    onPress={() => (qr ? display(false) : present(r.out!, false))}
                   />
                   {qr && <ExchangeQR key={r.out.slice(-32)} code={r.out} t={t} />}
                   <Touch label={t('mlsSend')} disabled={busy} onPress={() => share(r.out!)} style={row}>
@@ -229,10 +322,11 @@ export function MLSPanel({ p, s, t, busy, run }: { p: Profile; s: Space; t: Tr; 
                   </Touch>
                 </>
               )}
-              {(owner || r.pending || r.live) && (
+              {(owner || !!r.pending || status.rotate) && (
                 <>
                   <Button
-                    label={t(owner ? 'mlsScan' : 'mlsReply')}
+                    alt={!!ready || !!(status.rotate && owner)}
+                    label={t(fresh ? 'mlsFresh' : owner ? 'mlsScan' : 'mlsReply')}
                     disabled={busy}
                     icon="qr"
                     onPress={() => act('mlsEnable')}
@@ -267,12 +361,24 @@ export function MLSPanel({ p, s, t, busy, run }: { p: Profile; s: Space; t: Tr; 
                   )}
                 </>
               )}
-              {!owner && (r.pending || r.live) && (
-                <Touch disabled={busy} label={t('mlsRenew')} onPress={() => act('mlsOffer')}>
-                  <T color={c.muted}>{t('mlsRenew')}</T>
+              {!owner && (!!r.pending || status.ready || status.rotate) && (
+                <Touch
+                  disabled={busy}
+                  label={t(r.pending ? 'mlsRenew' : 'mlsFresh')}
+                  onPress={() => act('mlsOffer')}
+                >
+                  <T color={c.accent}>{t(r.pending ? 'mlsRenew' : 'mlsFresh')}</T>
                 </Touch>
               )}
             </>
+          )}
+          {switchMode && (
+            <Button
+              alt
+              disabled={busy}
+              label={t(changing ? 'modeFinish' : 'modeSwitch')}
+              onPress={switchMode}
+            />
           )}
           <Touch
             label={t('mlsFiles')}
@@ -324,7 +430,7 @@ export function MLSPanel({ p, s, t, busy, run }: { p: Profile; s: Space; t: Tr; 
                 Object.entries(r.history ?? {}).map(([id, h]) => (
                   <View key={id} style={{ gap: 6 }}>
                     <T w={2}>
-                      {t('mlsEpoch')} {id.split('.')[1]} · {id.slice(0, 6)} · {Object.keys(h.messages).length}
+                      {t('mlsEpoch')} {id.split('.')[1]} · {id.slice(0, 8)} · {Object.keys(h.messages).length}
                     </T>
                     {Object.entries(h.messages).map(([key, m]) => (
                       <View key={key}>

@@ -12,7 +12,7 @@ export async function reconstruct(
   progress: (count: number) => void = () => {},
   read = sync
 ) {
-  const empty = await identify(words).catch(() => {
+  const empty = await identify(words, !!contact.card.mainnet).catch(() => {
     throw new Mismatch()
   })
   if (empty.pin !== expected) throw new Mismatch()

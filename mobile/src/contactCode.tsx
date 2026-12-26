@@ -115,7 +115,7 @@ export function ContactCode({ p, t }: { p: Profile; t: Tr }) {
         >
           <View style={{ gap: 5, flex: 1 }}>
             <T w={2} size={14}>
-              XRPL Testnet
+              XRPL {p.mainnet ? 'Mainnet' : 'Testnet'}
             </T>
             <T size={15}>{p.account}</T>
             <T color={c.accent} size={13}>
@@ -143,7 +143,7 @@ export function ContactCode({ p, t }: { p: Profile; t: Tr }) {
           <Rise style={{ gap: 10, paddingBottom: 12 }}>
             <QR code={p.account} />
             <T size={13} color={c.muted} style={{ textAlign: 'center' }}>
-              XRPL Testnet
+              XRPL {p.mainnet ? 'Mainnet' : 'Testnet'}
             </T>
           </Rise>
         )}

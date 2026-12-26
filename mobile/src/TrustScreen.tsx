@@ -162,7 +162,7 @@ export function TrustScreen({
         {t('trustLines')}
       </T>
       <T color={c.muted} size={14}>
-        XRPL Testnet
+        XRPL {p.mainnet ? 'Mainnet' : 'Testnet'}
       </T>
       {failed && <T color={toneColor(c, 'warning')}>{t('readFailure')}</T>}
       {pending ? (
@@ -179,7 +179,7 @@ export function TrustScreen({
       {(error || notice) && (
         <T color={notice === 'valid' && !error ? c.accent : toneColor(c, 'warning')}>{t(error ?? notice!)}</T>
       )}
-      {!pending && !mode && (
+      {!p.mainnet && !pending && !mode && (
         <View style={{ gap: 8 }}>
           {!lines?.some(known) && (
             <Button

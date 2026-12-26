@@ -10,14 +10,14 @@ import { identify } from './core.ts'
 export const maxBytes = 968 - 4 - 172 - 16 - 64
 const bytes = utf8.decode
 const digest = (data: string[]) => sha256(bytes(JSON.stringify(data)))
-export function fingerprint({ account, signing, encryption }: Card) {
+export function fingerprint({ account, signing, encryption, mainnet }: Card) {
   if (!isValidClassicAddress(account) || signing === encryption) throw Error()
   for (const field of [signing, encryption]) {
     if (typeof field !== 'string' || field.length !== 43 || url.encode(url.decode(field)) !== field)
       throw Error()
   }
   if (!ed25519.utils.isValidPublicKey(url.decode(signing), false)) throw Error()
-  return hex.encode(digest(['XAVUO/testnet/v2', account, signing, encryption]))
+  return hex.encode(digest([mainnet ? 'XAVUO/mainnet/v2' : 'XAVUO/testnet/v2', account, signing, encryption]))
 }
 
 export function mine(p: Profile): Card {
@@ -26,6 +26,7 @@ export function mine(p: Profile): Card {
     box = base64.decode(p.keys.box)
   try {
     const card = {
+      ...(p.mainnet ? { mainnet: true as const } : {}),
       account: p.account,
       signing: url.encode(ed25519.getPublicKey(sign)),
       encryption: url.encode(x25519.getPublicKey(box)),
@@ -39,19 +40,26 @@ export function mine(p: Profile): Card {
 }
 
 export async function activate(p: Profile, words: Words) {
-  const restored = await identify(words)
+  const restored = await identify(words, !!p.mainnet)
   if (p.keys || p.account !== restored.account || p.pin !== restored.pin) throw Error()
   return { ...p, keys: restored.keys }
 }
 
-export function publicCode({ account, signing, encryption }: Card) {
-  return ['xavuo-tn-v2', account, signing, encryption].join('.')
+export function publicCode({ account, signing, encryption, mainnet }: Card) {
+  return [mainnet ? 'xavuo-mn-v2' : 'xavuo-tn-v2', account, signing, encryption].join('.')
 }
-export function parseCode(input: string): Peer {
+export function parseCode(input: string, mainnet = false): Peer {
   const [prefix, account, signing, encryption, ...rest] = input.trim().split('.')
-  if (input.length > 150 || prefix !== 'xavuo-tn-v2' || rest.length || !account || !signing || !encryption)
+  if (
+    input.length > 150 ||
+    prefix !== (mainnet ? 'xavuo-mn-v2' : 'xavuo-tn-v2') ||
+    rest.length ||
+    !account ||
+    !signing ||
+    !encryption
+  )
     throw Error()
-  const card = { account, signing, encryption }
+  const card = { ...(mainnet ? { mainnet: true as const } : {}), account, signing, encryption }
   return { card, pin: fingerprint(card) }
 }
 export function pair(p: Profile, peer: Peer) {
@@ -64,6 +72,7 @@ export function pair(p: Profile, peer: Peer) {
 function route(p: Profile, peer: Peer) {
   const self = mine(p)
   if (
+    !!peer.card.mainnet !== !!p.mainnet ||
     peer.pin !== fingerprint(peer.card) ||
     self.account === peer.card.account ||
     self.encryption === peer.card.encryption
@@ -76,8 +85,12 @@ function route(p: Profile, peer: Peer) {
 // Concat KDF with SHA-256, exactly one block for A256KW, empty apu/apv.
 const alg = 'ECDH-ES+A256KW'
 const prot = url.encode(bytes(JSON.stringify({ alg, enc: 'A256GCM' })))
-const aad = (sender: string, recipient: string) =>
-  bytes(prot + '.' + url.encode(digest(['XAVUO/testnet/v2/direct', sender, recipient])))
+const aad = (sender: string, recipient: string, mainnet?: boolean) =>
+  bytes(
+    prot +
+      '.' +
+      url.encode(digest([mainnet ? 'XAVUO/mainnet/v2/direct' : 'XAVUO/testnet/v2/direct', sender, recipient]))
+  )
 function wrapKey(secret: Uint8Array, pub: Uint8Array) {
   const z = x25519.getSharedSecret(secret, pub)
   try {
@@ -124,7 +137,7 @@ export async function seal(
       iv = b.subarray(32, 44)
     const clear = join(id, data)
     try {
-      const encrypted = gcm(key, iv, aad(p.pin, peer.pin)).encrypt(clear)
+      const encrypted = gcm(key, iv, aad(p.pin, peer.pin, p.mainnet)).encrypt(clear)
       const signed = join(
         bytes(version),
         iv,
@@ -183,7 +196,7 @@ export function open(p: Profile, peer: Peer, from: string, to: string, frame: Ui
     try {
       const key = aeskw(kek).decrypt(jwe.subarray(offset + 32, offset + 72))
       try {
-        const auth = outgoing ? aad(p.pin, peer.pin) : aad(peer.pin, p.pin)
+        const auth = outgoing ? aad(p.pin, peer.pin, p.mainnet) : aad(peer.pin, p.pin, p.mainnet)
         const clear = gcm(key, jwe.subarray(0, 12), auth).decrypt(
           join(jwe.subarray(172), jwe.subarray(12, 28))
         )

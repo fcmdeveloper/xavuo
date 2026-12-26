@@ -1,3 +1,4 @@
+import { useDeliveryCost } from './useDeliveryCost'
 import { useMessageMenu } from './messageMenu'
 import { hideKey } from './social'
 import { unreadCounts } from './unread'
@@ -88,6 +89,7 @@ export function Chat({
   destination,
 }: Props) {
   const showDialog = useContext(DialogContext)
+  const price = useDeliveryCost(t)
   const c = useContext(Colors),
     reduce = useContext(Reduced)
   const delayed = useDelayed(p.pending?.hash)
@@ -226,16 +228,20 @@ export function Chat({
   function confirm(action: Key, detail: Key, task: Task, destination: string) {
     Keyboard.dismiss()
     const notice = action === 'shareProfile' || action === 'invite' ? t('warn') + '\n\n' : ''
-    showDialog(t(action), notice + t(detail) + '\n\n' + destination, [
-      { text: t('cancel'), style: 'cancel' },
-      {
-        text: t(action),
-        onPress: () => {
-          say(undefined)
-          run(task, 'netError')
+    showDialog(
+      t(action),
+      notice + t(detail) + '\n\n' + destination + (action === 'retrySame' ? '' : '\n\n' + price(1)),
+      [
+        { text: t('cancel'), style: 'cancel' },
+        {
+          text: t(action),
+          onPress: () => {
+            say(undefined)
+            run(task, 'netError')
+          },
         },
-      },
-    ])
+      ]
+    )
   }
   function inspect(useCamera: boolean) {
     review(undefined)
@@ -720,7 +726,7 @@ export function Chat({
         />
         {!history.some((x) => 'ledger' in x) && requestButton}
         <View style={panel}>
-          <T w={2}>XRPL Testnet</T>
+          <T w={2}>XRPL {p.mainnet ? 'Mainnet' : 'Testnet'}</T>
           {hint('receipt')}
           {coverage && (
             <>
@@ -738,7 +744,7 @@ export function Chat({
               <T size={12} select>
                 {p.pending.hash}
               </T>
-              {delayed && p.pending.to === address && p.pending.event?.kind !== 'space' && (
+              {!p.mainnet && delayed && p.pending.to === address && p.pending.event?.kind !== 'space' && (
                 <Button
                   alt
                   disabled={busy}
@@ -794,7 +800,7 @@ export function Chat({
         if (active()) dispatch(false)
       }
     }
-    if (p.quickSend) {
+    if (p.quickSend || p.mainnet) {
       say(undefined)
       run(deliver, 'netError')
     } else confirm('publish', 'warn', deliver, address)
@@ -833,8 +839,8 @@ export function Chat({
               <View style={{ ...row, gap: 4 }}>
                 <Pulse active={live} />
                 <T size={12} limit={1} color={live ? c.accent : c.muted} style={{ flexShrink: 1 }}>
-                  {contact?.name !== short(address) ? '…' + address.slice(-5) + ' · ' : ''}Testnet ·{' '}
-                  {t(inbox)}
+                  {contact?.name !== short(address) ? '…' + address.slice(-5) + ' · ' : ''}
+                  {p.mainnet ? 'Mainnet' : 'Testnet'} · {t(inbox)}
                 </T>
               </View>
             </View>

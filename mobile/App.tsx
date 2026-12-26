@@ -1,4 +1,18 @@
 import { TrustScreen } from './src/TrustScreen'
+import { Wallets, WatchPanel } from './src/Wallets'
+import { MessageJourney } from './src/MessageJourney'
+import {
+  realm,
+  selectRuntime,
+  privateMode,
+  hasRealKeys,
+  switchWallet,
+  walletId,
+  CancelledSpend,
+  type Spend,
+  type Realm,
+} from './src/realms'
+import { xrp } from './src/cost'
 import { ActivityScreen } from './src/ActivityScreen'
 import { appearance, dark, light } from './src/avatars'
 import React, { useState, useCallback, useRef, useEffect } from 'react'
@@ -64,6 +78,7 @@ import { VaultShelf, VaultRoom, type Room } from './src/vaultRoom'
 import { Community, SpaceShelf, type Target } from './src/community'
 import { Chat } from './src/chat'
 import { watch, type InboxState } from './src/watch'
+import { InsufficientFunds, HighFee } from './src/cost'
 import { funded, fund, sync, type Active } from './src/transport'
 import { BackupFields, readyWords } from './src/backup'
 
@@ -92,6 +107,7 @@ type Page =
   | 'about'
   | 'audit'
   | 'editIdentity'
+  | 'wallets'
   | 'settings'
   | 'network'
   | 'fault'
@@ -112,7 +128,7 @@ function Client() {
   const [page, go] = useState<Page>('start'),
     [language, lang] = useState(0),
     [mode, theme] = useState(0)
-  const t = (key: Key) => strings[key][language]
+
   const system = useColorScheme(),
     small = useWindowDimensions().height < 760
   const palette = themes[mode === 2 ? (system === 'light' ? 'light' : 'dark') : mode === 1 ? 'light' : 'dark']
@@ -125,6 +141,71 @@ function Client() {
     [idx, edit] = useState(-1)
   const [profile, setProfile] = useState<Profile>(),
     [pending, preview] = useState<Profile>()
+  const [initialRealm, setInitialRealm] = useState<Realm>('Testnet')
+  const networkName = profile ? realm(profile) : initialRealm
+  const t = (key: Key) => {
+    if (networkName !== 'Mainnet' || key === 'mainGroups') return strings[key][language]
+    if (key === 'lab' || key === 'local') return strings.privateWarning[language]
+    if (key === 'reveal') return strings.showWords[language]
+    if (key === 'backupHelp') return strings.walletRestore[language]
+    if (key === 'warn') return strings.mainDetail[language]
+    if (key === 'vaultIntro' || key === 'vaultRead') return strings.mainLocal[language]
+    if (key === 'firstWords') return strings.mainFirst[language]
+    return strings[key][language].replace(/Testnet/g, 'Mainnet')
+  }
+  const spend = useRef<((ok: boolean) => void) | undefined>(undefined)
+  const requestSpend = useRef<(s: Spend) => Promise<boolean>>(async () => false)
+  requestSpend.current = (s) =>
+    new Promise((resolve) => {
+      if (
+        openAccess ||
+        !profile?.mainnet ||
+        profile.account !== s.account ||
+        spend.current ||
+        AppState.currentState !== 'active'
+      )
+        return resolve(false)
+      const finish = (ok: boolean) => {
+        if (spend.current !== finish) return
+        spend.current = undefined
+        clearTimeout(timer)
+        resolve(ok && AppState.currentState === 'active')
+      }
+      const timer = setTimeout(() => {
+        if (spend.current === finish) {
+          finish(false)
+          dismiss()
+        }
+      }, 30000)
+      spend.current = finish
+      const label: Key = (
+        {
+          text: 'publish',
+          request: 'invite',
+          read: 'notifyRead',
+          edit: 'editMessage',
+          profile: 'shareProfile',
+        } as const
+      )[s.kind]
+      showDialog(
+        t('mainConfirm'),
+        [
+          t(label),
+          t('mainDetail'),
+          s.account + '\n↓\n' + s.destination,
+          '1 drop + ' + s.fee + ' drops (' + t('txFee') + ')',
+          t('gCost') + ' · ' + xrp(1n + BigInt(s.fee)),
+        ].join('\n\n'),
+        [
+          { text: t('cancel'), style: 'cancel', onPress: () => finish(false) },
+          { text: t('mainSend'), style: 'destructive', onPress: () => finish(true) },
+        ],
+        'danger'
+      )
+    })
+  useEffect(() => {
+    if (!dialog) spend.current?.(false)
+  }, [dialog])
   const c = {
     ...palette,
     muted: palette === themes.light ? '#53647B' : palette.muted,
@@ -216,6 +297,7 @@ function Client() {
     }
   }, [
     profile?.account,
+    networkName,
     profile?.alerts?.background,
     profile?.alerts?.badge,
     profile?.alerts?.sound,
@@ -227,6 +309,11 @@ function Client() {
   const writes = useRef(Promise.resolve())
   const revision = useRef(0)
   function adopt(next?: Profile) {
+    if (!next || !latest.current || walletId(next) !== walletId(latest.current)) {
+      if (next) setInitialRealm(realm(next))
+      spend.current?.(false)
+      selectRuntime(next, (value) => requestSpend.current(value))
+    }
     latest.current = next
     setProfile(next)
   }
@@ -258,7 +345,7 @@ function Client() {
     key = useRef<Session | undefined>(undefined),
     attempts = useRef(0),
     wait = useRef(0)
-  const net = useNetwork()
+  const net = useNetwork(profile || page === 'network' ? networkName : undefined)
   const [loaded, loadedPrefs] = useState(false)
   useEffect(() => {
     preferences()
@@ -410,6 +497,11 @@ function Client() {
     }
     if (busy) return
     if ((page === 'chat' || page === 'audit') && chatBack.current?.()) return
+    if (page === 'wallets') {
+      fail(undefined)
+      go('settings')
+      return
+    }
     if (page === 'trust' || page === 'audit' || page === 'editIdentity') {
       go('profile')
       return
@@ -549,7 +641,7 @@ function Client() {
       closed = true
       stop()
     }
-  }, [monitoring, profile?.account])
+  }, [monitoring, profile?.account, networkName])
   async function job(task: (active: () => boolean) => Promise<void>, message: Key = 'storage') {
     if (busy || running.current === epoch.current) return
     const before = epoch.current
@@ -560,8 +652,9 @@ function Client() {
     fail(undefined)
     try {
       await task(active)
-    } catch {
-      if (active()) fail(message)
+    } catch (err) {
+      if (active() && !(err instanceof CancelledSpend))
+        fail(err instanceof InsufficientFunds ? 'lowFunds' : err instanceof HighFee ? 'highFee' : message)
     } finally {
       if (active()) {
         running.current = undefined
@@ -583,7 +676,9 @@ function Client() {
   const canPull =
     page === 'network' ||
     page === 'profile' ||
-    (!!profile?.keys && (page === 'home' || page === 'circle' || page === 'chat'))
+    (!!profile?.keys &&
+      !(profile.mainnet && page === 'home' && (tab === 'notes' || tab === 'groups')) &&
+      (page === 'home' || page === 'circle' || page === 'chat'))
   const pull = canPull ? (
     <RefreshControl
       refreshing={page === 'network' ? net.seq === 0 : pulling}
@@ -612,7 +707,7 @@ function Client() {
   ) : undefined
   function setup(restore = false) {
     job(async (active) => {
-      const data = await identify(words)
+      const data = await identify(words, privateMode && initialRealm === 'Mainnet')
       if (!active()) return
       preview(data)
       backup(initial)
@@ -937,6 +1032,7 @@ function Client() {
     }, 'bioError')
   }
   function changeLock(enabled: boolean) {
+    if (!enabled && profile && hasRealKeys(profile)) return showDialog(t('appLock'), t('mainLock'))
     const session = key.current
     if (!session) return
     if (enabled) {
@@ -1082,6 +1178,31 @@ function Client() {
       </View>
     )
   }
+  function changeWallet(network: Realm, account?: string, added?: Profile) {
+    const session = key.current
+    if (!session || !profile) return
+    if (added?.mainnet && (!privateMode || openAccess)) return showDialog(t('appLock'), t('mainLock'))
+    job(async (active) => {
+      if (!latest.current || key.current !== session) return
+      const next = switchWallet(latest.current, network, account, added)
+      if (next.mainnet && next.keys && openAccess) throw Error()
+      if (latest.current.alerts?.background) await watchActivity(undefined, '')
+      if (!active()) return
+      visible()
+      await store(next, session, active)
+      if (!active()) return
+      if (!next.alerts?.badge) badge(0, '', false)
+      wipe()
+      select('messages')
+      showInbox('checking')
+      enterSpace('new')
+      enterRoom({ kind: 'new' })
+      configureSpace(false)
+      setPulling(false)
+      chooseChat({})
+      go(next.account ? 'home' : 'wallets')
+    }, 'storage')
+  }
   function screen() {
     switch (page) {
       case 'fault':
@@ -1104,12 +1225,26 @@ function Client() {
                 </T>
               </Rise>
             </View>
+            <MessageJourney t={t} />
+            {privateMode && (
+              <View style={{ gap: 8 }}>
+                <T w={2}>{t('network')}</T>
+                {picker(['Testnet', 'Mainnet'], initialRealm === 'Mainnet' ? 1 : 0, (i) =>
+                  setInitialRealm(i ? 'Mainnet' : 'Testnet')
+                )}
+                {initialRealm === 'Mainnet' && (
+                  <T size={14} color={toneColor(c, 'warning')}>
+                    {t('privateWarning')}
+                  </T>
+                )}
+              </View>
+            )}
             <Rise delay={580} style={{ gap: 12 }}>
               <Button label={t('create')} icon="go" onPress={() => go('intro')} />
               <Button label={t('restore')} icon="recover" alt onPress={() => go('restore')} />
             </Rise>
             <Rise delay={720} style={{ paddingVertical: 8 }}>
-              {hint('lab')}
+              {initialRealm === 'Testnet' && hint('lab')}
             </Rise>
           </>
         )
@@ -1118,6 +1253,9 @@ function Client() {
           <>
             <Icon name="shield" color={c.accent} size={52} />
             {title('intro')}
+            <T w={2} color={c.accent}>
+              XRPL {networkName}
+            </T>
             <T>{t('backup')}</T>
             {info('local')}
             <Button
@@ -1213,7 +1351,10 @@ function Client() {
         return (
           <>
             {title('restore')}
-            {info('local')}
+            <T w={2} color={c.accent}>
+              XRPL {networkName}
+            </T>
+            {info(initialRealm === 'Mainnet' ? 'walletRestore' : 'local')}
             <BackupFields words={words} change={backup} t={t} />
             <Button
               label={t('next')}
@@ -1338,6 +1479,7 @@ function Client() {
             </View>
             {title('about')}
             <T>{t('vision')}</T>
+            <MessageJourney t={t} />
             {(['ownership', 'privateChat', 'publicLedger'] as const).map((k, i) => (
               <Rise
                 key={k}
@@ -1352,7 +1494,7 @@ function Client() {
             ))}
             <Touch style={spread} label={t('network')} onPress={() => go('network')}>
               <T w={2} color={c.accent}>
-                XRPL Testnet
+                XRPL {networkName}
               </T>
               <Icon name="go" />
             </Touch>
@@ -1364,7 +1506,7 @@ function Client() {
             {title('network')}
             <View style={{ backgroundColor: c.surface, borderRadius: 12, padding: 20, gap: 12 }}>
               <T color={c.accent} w={2}>
-                XRPL Testnet
+                XRPL {networkName}
               </T>
               {info(net.seq > 0 ? 'verified' : net.seq === 0 ? 'checking' : 'disconnected')}
               {net.seq > 0 && (
@@ -1379,10 +1521,52 @@ function Client() {
             {info('networkHelp')}
           </>
         )
+      case 'wallets':
+        return (
+          profile && (
+            <>
+              <Wallets
+                key={walletId(profile)}
+                p={profile}
+                t={t}
+                busy={busy}
+                unlocked={openAccess}
+                run={job}
+                choose={changeWallet}
+              />
+              {!profile.account && (
+                <WatchPanel
+                  p={profile}
+                  t={t}
+                  busy={busy}
+                  save={(nftWatch) => update((p) => ({ ...p, nftWatch }))}
+                />
+              )}
+            </>
+          )
+        )
       case 'settings':
         return (
           <>
             {title('settings')}
+            {profile && (
+              <Touch
+                disabled={busy}
+                label={t('wallets')}
+                style={{ ...row, backgroundColor: c.surface, padding: 16, borderRadius: 18 }}
+                onPress={() => go('wallets')}
+              >
+                <Icon name="network" color={c.accent} />
+                <View style={{ flex: 1, gap: 4 }}>
+                  <T w={2}>{t('wallets')}</T>
+                  <T color={c.accent} size={14}>
+                    XRPL {networkName}
+                    {profile.account ? ' · …' + profile.account.slice(-8) : ''}
+                  </T>
+                </View>
+                <Icon name="go" />
+              </Touch>
+            )}
             {profile &&
               section(
                 'protection',
@@ -1470,12 +1654,13 @@ function Client() {
                     (enabled) => changeAlerts('badge', enabled),
                     'badgeHelp'
                   )}
-                  {preference(
-                    'backgroundAlerts',
-                    !!profile.alerts?.background,
-                    (enabled) => changeAlerts('background', enabled),
-                    'backgroundHelp'
-                  )}
+                  {!profile.mainnet &&
+                    preference(
+                      'backgroundAlerts',
+                      !!profile.alerts?.background,
+                      (enabled) => changeAlerts('background', enabled),
+                      'backgroundHelp'
+                    )}
                   {refreshProblem && (
                     <T color={toneColor(c, 'warning')} size={14}>
                       {t('backgroundError')}
@@ -1500,24 +1685,26 @@ function Client() {
               section(
                 'chats',
                 <>
-                  {preference(
-                    'quick',
-                    !!profile.quickSend,
-                    (enabled) => {
-                      if (!enabled) return update((p) => ({ ...p, quickSend: false }))
-                      const session = key.current
-                      showDialog(t('quick'), t('quickWarn'), [
-                        { text: t('cancel'), style: 'cancel' },
-                        {
-                          text: t('quick'),
-                          onPress: () => {
-                            if (session && key.current === session) update((p) => ({ ...p, quickSend: true }))
+                  {!profile.mainnet &&
+                    preference(
+                      'quick',
+                      !!profile.quickSend,
+                      (enabled) => {
+                        if (!enabled) return update((p) => ({ ...p, quickSend: false }))
+                        const session = key.current
+                        showDialog(t('quick'), t('quickWarn'), [
+                          { text: t('cancel'), style: 'cancel' },
+                          {
+                            text: t('quick'),
+                            onPress: () => {
+                              if (session && key.current === session)
+                                update((p) => ({ ...p, quickSend: true }))
+                            },
                           },
-                        },
-                      ])
-                    },
-                    'quickWarn'
-                  )}
+                        ])
+                      },
+                      'quickWarn'
+                    )}
                   <ChatStyles t={t} busy={busy} save={(chatStyle) => update((p) => ({ ...p, chatStyle }))} />
                 </>
               )}
@@ -1621,6 +1808,14 @@ function Client() {
               </Touch>
             )}
             {profile && <ContactCode p={profile} t={t} />}
+            {profile && (
+              <WatchPanel
+                p={profile}
+                t={t}
+                busy={busy}
+                save={(nftWatch) => update((p) => ({ ...p, nftWatch }))}
+              />
+            )}
             {profile && (
               <Balance
                 key={profile.account}
@@ -1768,6 +1963,20 @@ function Client() {
         )
       }
       case 'home':
+        if (profile && !profile.account)
+          return (
+            <>
+              <T w={2}>{t('emptyWallets')}</T>
+              <Button label={t('wallets')} onPress={() => go('wallets')} />
+            </>
+          )
+        if (profile?.mainnet && tab === 'groups')
+          return (
+            <>
+              {title('groups')}
+              {info('mainGroups')}
+            </>
+          )
         if (profile?.keys && tab === 'groups')
           return (
             <SpaceShelf
@@ -1913,7 +2122,7 @@ function Client() {
                         <View style={{ ...spread, paddingHorizontal: 18, paddingVertical: 6 }}>
                           {top ? (
                             <Touch
-                              label={t('about') + ' · XRPL Testnet'}
+                              label={t('about') + ' · XRPL ' + networkName}
                               disabled={busy}
                               onPress={() => settings('about')}
                               style={{ ...row, gap: 5 }}
@@ -1944,7 +2153,7 @@ function Client() {
                                     }}
                                   />
                                   <T color={c.muted} size={12}>
-                                    XRPL Testnet
+                                    XRPL {page === 'locked' ? '' : networkName}
                                   </T>
                                 </View>
                               </View>
@@ -1956,7 +2165,7 @@ function Client() {
                           )}
                           {top ? (
                             <View style={row}>
-                              {page === 'home' && (
+                              {page === 'home' && !!profile?.account && (
                                 <Touch label={t('profile')} onPress={() => go('profile')}>
                                   {profile?.persona ? (
                                     <Avatar
@@ -1994,7 +2203,7 @@ function Client() {
                       <View style={{ flex: 1 }}>{screen()}</View>
                     ) : (
                       <ScrollView
-                        key={page + tab}
+                        key={page + tab + (profile ? walletId(profile) : '')}
                         refreshControl={pull}
                         contentContainerStyle={{ flexGrow: 1 }}
                         keyboardShouldPersistTaps="handled"
@@ -2040,7 +2249,7 @@ function Client() {
                         </Touch>
                       </Rise>
                     )}
-                    {page === 'home' && (
+                    {page === 'home' && !!profile?.account && (
                       <Tabs
                         groupActivity={offers.length + groupUnread}
                         unread={directUnread}

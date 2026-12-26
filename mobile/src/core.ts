@@ -9,7 +9,7 @@ import { generateSeed, deriveKeypair, deriveAddress } from 'ripple-keypairs'
 
 export type Words = { mnemonic: string; passphrase: string }
 export type Item = { title: string; body: string }
-export type Card = { account: string; signing: string; encryption: string }
+export type Card = { mainnet?: true; account: string; signing: string; encryption: string }
 export type Peer = { card: Card; pin: string }
 export type Persona = { nft?: string; name: string; bio: string; avatar: number }
 export type SocialEvent =
@@ -55,6 +55,9 @@ export type Trouble = {
   state: 'failed' | 'expired'
 }
 export type Profile = {
+  mainnet?: true
+  otherWallets?: Profile[]
+  nftWatch?: import('./nftWatch.ts').WatchAddress[]
   walletColor?: number
   chatStyle?: { color?: number; pattern: number }
   idleMinutes?: import('./inactivity.ts').Delay
@@ -106,14 +109,15 @@ function clean(value: string, count: number) {
   return text
 }
 
-// Match the v2 lab. Retain only the three Testnet roles in the encrypted profile.
-export async function identify(words: Words): Promise<Profile> {
+// Preserve existing Testnet identities. Never reuse transport or messaging keys across networks.
+export async function identify(words: Words, mainnet = false): Promise<Profile> {
+  const domain = mainnet ? 'XAVUO/mainnet/v2' : 'XAVUO/testnet/v2'
   const mnemonic = clean(words.mnemonic, 24)
   const passphrase = clean(words.passphrase, 12)
   if ((' ' + mnemonic + ' ').includes(' ' + passphrase + ' ')) throw Error('Independent secrets required')
   const seed = await mnemonicToSeed(mnemonic, passphrase)
   const derive = (role: string, size = 32) =>
-    hkdf(sha256, seed, undefined, utf8.decode('XAVUO/testnet/v2/' + role), size)
+    hkdf(sha256, seed, undefined, utf8.decode(domain + '/' + role), size)
   const transport = derive('transport', 16),
     sign = derive('sign'),
     box = derive('box')
@@ -121,14 +125,23 @@ export async function identify(words: Words): Promise<Profile> {
     const family = generateSeed({ entropy: transport, algorithm: 'ed25519' })
     const account = deriveAddress(deriveKeypair(family).publicKey)
     const data = [
-      'XAVUO/testnet/v2',
+      domain,
       account,
       base64urlnopad.encode(ed25519.getPublicKey(sign)),
       base64urlnopad.encode(x25519.getPublicKey(box)),
     ]
     const pin = hex.encode(sha256(utf8.decode(JSON.stringify(data))))
     const keys = { transport: base64.encode(transport), sign: base64.encode(sign), box: base64.encode(box) }
-    return { account, pin, keys, messages: [], groups: [], notes: [], contacts: [] }
+    return {
+      ...(mainnet ? { mainnet: true as const } : {}),
+      account,
+      pin,
+      keys,
+      messages: [],
+      groups: [],
+      notes: [],
+      contacts: [],
+    }
   } finally {
     for (const secret of [seed, transport, sign, box]) secret.fill(0)
   }
@@ -167,6 +180,9 @@ export function decodeProfile(blob: string, session: Session): Profile {
 
 export const nodes = ['wss://s.altnet.rippletest.net:51233', 'wss://testnet.xrpl-labs.com'] as const
 export function ledger(raw: string): number {
+  return checkedLedger(raw, false)
+}
+export function checkedLedger(raw: string, mainnet: boolean): number {
   if (raw.length > 65536) throw Error()
   const result = JSON.parse(raw)
   const info = result.result?.info
@@ -174,7 +190,7 @@ export function ledger(raw: string): number {
   if (
     result.id !== 1 ||
     result.status !== 'success' ||
-    info?.network_id !== 1 ||
+    info?.network_id !== (mainnet ? 0 : 1) ||
     !Number.isSafeInteger(last?.seq) ||
     last.seq < 1 ||
     !Number.isFinite(last.age) ||
@@ -186,6 +202,6 @@ export function ledger(raw: string): number {
       return /^\d+(-\d+)?$/.test(r) && lo > 0 && lo <= last.seq && last.seq <= hi
     })
   )
-    throw Error('Unverified Testnet')
+    throw Error('Unverified XRPL network')
   return last.seq
 }

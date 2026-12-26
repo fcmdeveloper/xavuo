@@ -53,12 +53,19 @@ android {
             signingConfig signingConfigs.debug
         }
         release {
-            // Testnet lab only. Uses the local Android SDK debug key.
+            // Local device builds only. The SDK debug key is not a distribution key.
             // see https://reactnative.dev/docs/signed-apk-android.
             signingConfig signingConfigs.debug
             minifyEnabled enableProguardInReleaseBuilds
             proguardFiles getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"
         }
+    }
+}
+
+// Prevent Gradle reusing the other policy's bundle when switching variants.
+tasks.configureEach { task ->
+    if (task.name.startsWith("createBundle") && task.name.endsWith("JsAndAssets")) {
+        task.inputs.property("xavuoPrivateMainnet", providers.environmentVariable("XAVUO_PRIVATE_MAINNET").orElse("0"))
     }
 }
 

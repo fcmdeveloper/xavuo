@@ -90,7 +90,7 @@ export const badge = (count: number, label: string, announce = false) => native.
 export const demoAlert = (label: string, count: number, sound: boolean) =>
   native.demoAlert(label, count, sound)
 export const watchActivity = (p: Profile | undefined, label: string, invitations = 0) => {
-  if (!p?.alerts?.badge || !p.alerts.background || !p.coverage?.high)
+  if (p?.mainnet || !p?.alerts?.badge || !p.alerts.background || !p.coverage?.high)
     return native.watchActivity('', 0, 0, false, '')
   return native.watchActivity(
     p.account,

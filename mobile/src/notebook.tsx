@@ -62,7 +62,7 @@ export function BookList({
   open: (book: Notebook) => void
   create: () => void
   versions: (book: Notebook) => void
-  backup: () => void
+  backup?: () => void
   exportVault: () => void
   busy: boolean
 }) {
@@ -97,7 +97,7 @@ export function BookList({
               undefined,
               [
                 { text: t('vaultExport'), icon: 'lock', onPress: exportVault },
-                { text: t('vaultRecover'), icon: 'recover', onPress: backup },
+                ...(backup ? [{ text: t('vaultRecover'), icon: 'recover' as const, onPress: backup }] : []),
                 { text: t('cancel'), style: 'cancel' },
               ],
               'info'
@@ -551,7 +551,8 @@ export function VersionList({
                 {t(p.vaultJob?.vault === v.id && p.vaultJob.record === x.id ? 'pending' : 'noteLocal')}
               </T>
             )}
-            {head &&
+            {!p.mainnet &&
+              head &&
               !conflict &&
               !x.entry.hash &&
               p.vaultJob?.record !== x.id &&

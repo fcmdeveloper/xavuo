@@ -27,7 +27,8 @@ type Props = {
   person: (address: string) => string
   count: number
   locked: Set<string>
-  openMLS: (hash: string) => void
+  hasKey: boolean
+  openMLS: (hash: string, failed: () => void) => void
   mls: boolean
   messages: Entry[]
   polls: Map<string, Poll>
@@ -56,6 +57,7 @@ export function GroupThread({
   count,
   mls,
   locked,
+  hasKey,
   openMLS,
   messages,
   polls,
@@ -88,6 +90,22 @@ export function GroupThread({
     visible(topic)
     return () => visible()
   }, [visible, topic, away])
+  // Open one message at a time using the most recently saved ratchet state.
+  // Only try the loaded page, never spin on a missing epoch or a failed record.
+  const [failures, fail] = React.useState(new Set<string>())
+  const trying = React.useRef(new Set<string>())
+  function unlock(hash: string) {
+    trying.current.add(hash)
+    openMLS(hash, () => fail((old) => new Set(old).add(hash)))
+  }
+  useEffect(() => {
+    if (!opened || busy || creating || !hasKey) return
+    const next = items.find((x) => locked.has(x.hash) && !trying.current.has(x.hash))
+    if (!next) return
+    // Let the screen finish any concurrent read-marker save before taking the job lock.
+    const timer = setTimeout(() => unlock(next.hash), 0)
+    return () => clearTimeout(timer)
+  }, [items, opened, busy, creating, hasKey, locked, failures])
   const writable = canPost(role, channel.mode)
   const trimmed = text.trim()
   let fits = true
@@ -127,11 +145,25 @@ export function GroupThread({
           renderItem={({ item, index }) => {
             const own = item.to !== account
             if (locked.has(item.hash))
-              return (
-                <Touch disabled={busy} label={t('mlsOpen')} onPress={() => openMLS(item.hash)} style={row}>
+              return !hasKey || failures.has(item.hash) ? (
+                <Touch
+                  disabled={busy}
+                  label={t(!hasKey ? 'mlsKeys' : 'retry')}
+                  onPress={() => (hasKey ? unlock(item.hash) : configure())}
+                  style={row}
+                >
                   <Icon name="shield" color={c.accent} />
-                  <T color={c.accent}>{t('mlsOpen')}</T>
+                  <T style={{ flex: 1 }} color={c.accent}>
+                    {t(!hasKey ? 'mlsNoKey' : 'mlsTryAgain')}
+                  </T>
                 </Touch>
+              ) : (
+                <View style={row}>
+                  <Icon name="lock" color={c.muted} />
+                  <T size={14} color={c.muted}>
+                    {t('mlsReading')}
+                  </T>
+                </View>
               )
             const poll = polls.get(item.hash)
             if (poll)

@@ -1,3 +1,4 @@
+import { remembered } from './epochs.ts'
 import type { Profile } from './core.ts'
 
 export function unreadCounts(p: Profile) {
@@ -43,7 +44,11 @@ export function markRead(p: Profile, address: string): Profile {
     const seen = new Set(
       p.letters
         ?.filter(
-          ({ event: e }) => e?.kind === 'space' && e.action === 'post' && channelKey(e, e.channel) === address
+          ({ event: e, from }) =>
+            e?.kind === 'space' &&
+            e.action === 'post' &&
+            channelKey(e, e.channel) === address &&
+            (!e.mls || !!remembered(p, e, e, from))
         )
         .map((l) => l.hash)
     )

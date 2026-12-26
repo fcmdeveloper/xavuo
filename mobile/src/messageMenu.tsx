@@ -1,3 +1,4 @@
+import { selected as currentNetwork } from './realms'
 import React, { useContext, useEffect, useMemo, useState } from 'react'
 import { ScrollView, View } from 'react-native'
 import { DialogContext, type Action } from './dialog'
@@ -53,7 +54,12 @@ export function useMessageMenu(p: Profile, t: Tr, busy: boolean, run: Job) {
     const receipt = receipts.get(item.hash)
     const actions: Action[] = []
     const tx = (letter: Letter) =>
-      dialog('XRPL Testnet', <Transaction letter={letter} account={p.account} t={t} />, [], 'info')
+      dialog(
+        'XRPL ' + currentNetwork(),
+        <Transaction letter={letter} account={p.account} t={t} />,
+        [],
+        'info'
+      )
     const e = item.event
     const body = e?.kind === 'space' && e.action === 'post' ? e.body : item.text
     if (

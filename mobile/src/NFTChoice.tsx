@@ -3,6 +3,7 @@ import { View, Image } from 'react-native'
 import Svg, { Rect, Circle } from 'react-native-svg'
 import { Colors, Touch, Icon, Rise } from './motion'
 import { T, row } from './ui'
+import { selected } from './realms'
 import { network } from './transport'
 import { gallery, nftOwner, readNFTs, type Token } from './nfts'
 import type { Tr } from './workspace'
@@ -11,17 +12,18 @@ import { hex } from '@scure/base'
 import { dark } from './avatars'
 const pending = new Map<string, Promise<Token[]>>()
 function load(account: string) {
-  const job = pending.get(account)
+  const key = selected() + '.' + account
+  const job = pending.get(key)
   if (job) return job
   const request = network(
     () => true,
     (call, n) => readNFTs(call, account, n),
     true
-  ).finally(() => pending.delete(account))
-  pending.set(account, request)
+  ).finally(() => pending.delete(key))
+  pending.set(key, request)
   return request
 }
-function Artwork({ token, size }: { token: Token; size: number }) {
+export function Artwork({ token, size }: { token: Token; size: number }) {
   const [failed, fail] = useState(false)
   if (token.image && !failed)
     return (

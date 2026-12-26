@@ -1,4 +1,4 @@
-import { validNFT } from './nfts.ts'
+import { validNFT, validCollection, type Collection } from './nfts.ts'
 import { validIcon } from './avatars.ts'
 import { fingerprint } from './envelope.ts'
 import { sha256 } from '@noble/hashes/sha2.js'
@@ -17,6 +17,7 @@ export type Space = {
   description: string
   channels: Channel[]
   avatar?: number
+  gate?: Collection
   nft?: string
 }
 type Member = { card: Card; role: Role }
@@ -28,6 +29,8 @@ export type GroupEvent = Base &
   (
     | { action: 'invite' | 'change' | 'details'; space: Space; role: Role }
     | { action: 'accept' | 'decline' | 'leave' | 'remove' }
+    | { action: 'individual'; group: string }
+    | { action: 'order'; names: string[]; version: number }
     | { action: 'roster'; epoch: string; page: number; pages: number; members: Member[] }
     | { action: 'post'; channel: string; body: string; batch?: string; ballot?: Ballot; mls?: true }
   )
@@ -69,6 +72,7 @@ function metadata(s: Space) {
   check(Array.isArray(s.channels) && s.channels.length >= 1 && s.channels.length <= 6)
   if (s.nft !== undefined) check(validNFT(s.nft) && s.avatar !== undefined)
   if (s.avatar !== undefined) check(validIcon(s.avatar))
+  if (s.gate !== undefined) check(validCollection(s.gate))
   const names = new Set<string>()
   return [
     s.kind,
@@ -80,8 +84,13 @@ function metadata(s: Space) {
       return [name, mode]
     }),
     // Omit the optional suffix for byte-identical original XV04 grants.
-    ...(s.avatar === undefined ? [] : [s.avatar]),
-    ...(s.nft ? [s.nft] : []),
+    ...(s.gate
+      ? [s.avatar ?? null, s.nft ?? null, s.gate]
+      : s.avatar === undefined
+        ? []
+        : s.nft
+          ? [s.avatar, s.nft]
+          : [s.avatar]),
   ]
 }
 // Only explicit fields are carried by the existing signed, two-party XV04 envelope.
@@ -100,6 +109,18 @@ export function spacePayload(e: GroupEvent) {
   if (e.action === 'invite' || e.action === 'change' || e.action === 'details') {
     check(sameSpace(e, e.space) && roles.includes(e.role))
     data.push(e.role, ...metadata(e.space))
+  } else if (e.action === 'order') {
+    check(
+      Array.isArray(e.names) &&
+        e.names.length >= 2 &&
+        e.names.length <= 6 &&
+        new Set(e.names).size === e.names.length
+    )
+    check(e.names.every((n) => clean(n, 28) && n) && Number.isSafeInteger(e.version) && e.version > 0)
+    data.push(e.names, e.version)
+  } else if (e.action === 'individual') {
+    check(typeof e.group === 'string' && /^[A-Za-z0-9+/]{22}==$/.test(e.group))
+    data.push(e.group)
   } else if (e.action === 'post') {
     check(clean(e.channel, 28) && e.channel && clean(e.body, e.mls ? 448 : 360) && e.body)
     data.push(e.channel, e.body)
@@ -161,7 +182,7 @@ export function spacePayload(e: GroupEvent) {
   return raw
 }
 export function parseSpace(values: any[]): GroupEvent {
-  const [, owner, id, prior, action, a, b, name, description, channels, avatar, nft] = values
+  const [, owner, id, prior, action, a, b, name, description, channels, avatar, nft, gate] = values
   const base = { kind: 'space' as const, owner, id, prior, action }
   if (action === 'invite' || action === 'change' || action === 'details')
     return {
@@ -173,11 +194,14 @@ export function parseSpace(values: any[]): GroupEvent {
         kind: b,
         name,
         description,
-        ...(avatar === undefined ? {} : { avatar }),
-        ...(nft === undefined ? {} : { nft }),
+        ...(avatar == null ? {} : { avatar }),
+        ...(nft == null ? {} : { nft }),
+        ...(gate === undefined ? {} : { gate }),
         channels: channels.map(([name, mode]: string[]) => ({ name, mode })),
       },
     }
+  if (action === 'order') return { ...base, names: a, version: b }
+  if (action === 'individual') return { ...base, group: a }
   if (action === 'post')
     return {
       ...base,
@@ -332,7 +356,12 @@ export function groupPeer(p: Profile, account: string, event?: GroupEvent): Peer
   const verified = p.peers?.find((x) => x.card.account === account)
   if (p.blocked?.includes(account)) return
   if (!event && verified) return verified
-  if (event && (event.action !== 'post' || account === event.owner || event.owner === p.account))
+  if (
+    event &&
+    ((event.action !== 'post' && event.action !== 'order') ||
+      account === event.owner ||
+      event.owner === p.account)
+  )
     return verified
   for (const l of directory(p).memberships) {
     if (
@@ -441,17 +470,103 @@ export function publication(
   }
 }
 const key = (e: GroupEvent, member: string) => [e.owner, e.id, member].join('.')
-type State = { account: string; distributed: Map<string, Space>; links: Map<string, Link>; posts: Post[] }
+type Switch = { members: Set<string>; complete: boolean }
+const switchKey = (s: Pick<Space, 'id' | 'owner'>, group: string) => s.owner + '.' + s.id + '.' + group
+type Order = Extract<GroupEvent, { action: 'order' }>
+const orderKey = (s: Pick<Space, 'owner' | 'id'>) => s.owner + '.' + s.id
+function arranged(s: Space, names: string[]) {
+  const list = names.map((n) => s.channels.find((c) => c.name === n))
+  check(list.length === s.channels.length && new Set(list).size === list.length && list.every(Boolean))
+  return { ...s, channels: list as Channel[] }
+}
+export function localOrder(p: Profile, s: Space, names: string[]) {
+  check(
+    s.owner === p.account &&
+      !directory(p).memberships.some((l) => sameSpace(l.space, s) && l.status !== 'closed')
+  )
+  return replaceSpace(p, s, arranged(s, names))
+}
+// A single order for the whole batch. Concurrent edits use the same tie-break
+// on every device, independent of which recipient was paid first.
+function rank(e: Order) {
+  return JSON.stringify(e.names)
+}
+function applyOrder(state: State, e: Order, s: Space, ledger: number) {
+  check(e.version <= ledger)
+  arranged(s, e.names)
+  const old = state.orders.get(orderKey(s))
+  if (!old || e.version > old.version || (e.version === old.version && rank(e) > rank(old)))
+    state.orders.set(orderKey(s), e)
+}
+export function orderPlan(p: Profile, s: Space, names: string[], version?: number): Delivery[] {
+  const { memberships, spaces } = directory(p)
+  const current = spaces.find((x) => sameSpace(x, s))
+  check(current && JSON.stringify(current.channels) === JSON.stringify(s.channels))
+  arranged(s, names)
+  const links = memberships.filter((l) => sameSpace(l.space, s) && l.status === 'active')
+  const own = s.owner === p.account
+  check(own || links[0]?.role === 'admin')
+  if (own) check(!rosterPlan(p, s).length && links.every((l) => l.space.channels.length === names.length))
+  const routes = channelRoutes(p, s, names[0], links)
+  check(routes.length > 0 && routes.length === (own ? links.length : 1 + listed(links[0]).length))
+  const last = (p.letters ?? []).reduce((n, l) => Math.max(n, l.ledger), 0)
+  const v = version ?? last + 1
+  const old = replay(p).orders.get(orderKey(s))
+  if (old) check(v > old.version || (v === old.version && JSON.stringify(names) === rank(old)))
+  return routes.flatMap(({ to, link }) => {
+    const event: Order = {
+      kind: 'space',
+      action: 'order',
+      owner: s.owner,
+      id: s.id,
+      prior: link.revision,
+      names,
+      version: v,
+    }
+    authorize(p, to, event)
+    if (
+      p.letters?.some(
+        (l) =>
+          l.from === p.account &&
+          l.to === to &&
+          l.event?.kind === 'space' &&
+          l.event.action === 'order' &&
+          spacePayload(l.event) === spacePayload(event)
+      )
+    )
+      return []
+    return [{ to, event }]
+  })
+}
+type State = {
+  orders: Map<string, Order>
+  changes: Map<string, Switch>
+  account: string
+  distributed: Map<string, Space>
+  links: Map<string, Link>
+  posts: Post[]
+}
 // Each invitation concerns one verified route. Only the owner changes access.
 // An authenticated revocation also wins over an acceptance in the same ledger.
-function advance(state: State, e: GroupEvent, from: string, to: string, hash: string) {
+function advance(
+  state: State,
+  e: GroupEvent,
+  from: string,
+  to: string,
+  hash: string,
+  ledger = Number.MAX_SAFE_INTEGER
+) {
   const owner = from === e.owner
   check(from !== to)
   if (!owner && to !== e.owner) {
-    check(e.action === 'post' && !!e.batch)
+    check(e.action === 'order' || (e.action === 'post' && !!e.batch))
     const self = state.links.get(key(e, state.account))
     check(self?.status === 'active' && self.roster?.epoch === e.prior)
     const other = listed(self).find((m) => m.card.account === (from === state.account ? to : from))
+    if (e.action === 'order') {
+      check(other && (from === state.account ? self.role : other.role) === 'admin')
+      return applyOrder(state, e, self.space, ledger)
+    }
     const channel = self.space.channels.find((ch) => ch.name === e.channel)
     check(other && channel && canPost(from === state.account ? self.role : other.role, channel.mode))
     state.posts.push({
@@ -483,9 +598,11 @@ function advance(state: State, e: GroupEvent, from: string, to: string, hash: st
         a.kind === b.kind &&
           a.name === b.name &&
           a.description === b.description &&
-          a.channels.every((c, i) => b.channels[i]?.name === c.name && b.channels[i].mode === c.mode)
+          JSON.stringify(a.gate) === JSON.stringify(b.gate) &&
+          a.channels.every((c) => b.channels.some((next) => next.name === c.name && next.mode === c.mode))
       )
     }
+    if (e.action === 'invite' && prev && state.account === member) state.orders.delete(orderKey(e))
     if (e.action === 'details') {
       check(prev && prev.status === 'active' && prev.role === e.role)
       state.distributed.set(e.owner + '.' + e.id, e.space)
@@ -505,6 +622,21 @@ function advance(state: State, e: GroupEvent, from: string, to: string, hash: st
     return
   }
   check(prev)
+  if (e.action === 'order') {
+    check(prev.status === 'active' && (owner || prev.role === 'admin'))
+    return applyOrder(state, e, prev.space, ledger)
+  }
+  if (e.action === 'individual') {
+    check(owner && prev.status === 'active')
+    const id = switchKey(e, e.group)
+    const change = state.changes.get(id) ?? { members: new Set<string>(), complete: false }
+    change.members.add(member)
+    change.complete ||= [...state.links.values()].every(
+      (l) => !sameSpace(l.space, e) || l.status !== 'active' || change.members.has(l.member)
+    )
+    state.changes.set(id, change)
+    return
+  }
   if (e.action === 'roster') {
     check(owner && prev.status === 'active')
     // A later page can arrive first when history is fetched newest-first.
@@ -545,7 +677,14 @@ function advance(state: State, e: GroupEvent, from: string, to: string, hash: st
   state.links.set(k, { ...prev, status: e.action === 'accept' ? 'active' : 'closed', revision: hash })
 }
 function replay(p: Profile): State {
-  const state: State = { account: p.account, distributed: new Map(), links: new Map(), posts: [] }
+  const state: State = {
+    orders: new Map(),
+    changes: new Map(),
+    account: p.account,
+    distributed: new Map(),
+    links: new Map(),
+    posts: [],
+  }
   const seen = new Set<string>()
   // transport.merge orders validated letters by ledger and transaction index.
   for (const x of p.letters ?? []) {
@@ -553,15 +692,38 @@ function replay(p: Profile): State {
       continue
     seen.add(x.hash)
     try {
-      advance(state, x.event, x.from, x.to, x.hash)
+      advance(state, x.event, x.from, x.to, x.hash, x.ledger)
+      if ((x.event.action === 'remove' || x.event.action === 'leave') && x.event.owner === p.account) {
+        const event = x.event
+        if (![...state.links.values()].some((l) => sameSpace(l.space, event) && l.status === 'active'))
+          state.orders.delete(orderKey(event))
+      }
     } catch {
       /* Missing predecessor or unauthorized event. Re-evaluate after backfill. */
     }
   }
   return state
 }
+// Scope the owner's validated decision to one MLS group ID. A fresh admission
+// creates a different ID, so backfilling an old decision cannot retire a new session.
+export function individualMode(p: Profile, s: Space, group: string) {
+  const state = replay(p),
+    change = state.changes.get(switchKey(s, group))
+  const targets = [...state.links.values()].filter(
+    (l) => sameSpace(l.space, s) && l.status === 'active' && !change?.members.has(l.member)
+  )
+  const done = !!change && (change.complete || !targets.length)
+  const plan: Delivery[] =
+    done || s.owner !== p.account
+      ? []
+      : targets.map((l) => ({
+          to: l.member,
+          event: { kind: 'space', id: s.id, owner: s.owner, action: 'individual', group, prior: l.revision },
+        }))
+  return { done, partial: !!change && !done, plan }
+}
 export function directory(p: Profile) {
-  const { links, posts, distributed } = replay(p)
+  const { links, posts, distributed, orders } = replay(p)
   const memberships = [...links.values()]
   const spaces = [...(p.spaces ?? [])]
   // Rebuild from the last validated grant, even if another member was invited first.
@@ -576,7 +738,17 @@ export function directory(p: Profile) {
     if (link.member === p.account && link.status !== 'closed' && !p.blocked?.includes(link.space.owner))
       spaces.push(link.space)
   }
-  return { spaces, memberships, posts }
+  return {
+    spaces: spaces.map((s) => {
+      const order = orders.get(orderKey(s))
+      if (!order) return s
+      const extra = s.channels.filter((c) => !order.names.includes(c.name))
+      const sorted = order.names.flatMap((n) => s.channels.filter((c) => c.name === n))
+      return { ...s, channels: [...sorted, ...extra] }
+    }),
+    memberships,
+    posts,
+  }
 }
 // Invitations remain actionable until a validated response or cancellation.
 export function incomingInvitations(p: Profile) {
@@ -597,6 +769,14 @@ export function authorize(p: Profile, to: string, e: GroupEvent) {
   if (e.action === 'invite' || e.action === 'change' || e.action === 'details') {
     const own = directory(p).spaces.find((s) => sameSpace(s, e))
     check(own && JSON.stringify(metadata(own)) === JSON.stringify(metadata(e.space)))
+  }
+  if (e.action === 'individual') {
+    const space = directory(p).spaces.find((s) => sameSpace(e, s))
+    check(
+      space &&
+        p.rooms?.[e.owner + '.' + e.id]?.live?.group === e.group &&
+        individualMode(p, space, e.group).plan.some((d) => d.to === to)
+    )
   }
   advance(replay(p), e, p.account, to, '')
 }

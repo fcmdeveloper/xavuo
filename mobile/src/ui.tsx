@@ -11,7 +11,7 @@ import {
 import Svg, { Path } from 'react-native-svg'
 import { symbol } from './brand'
 import { Colors, Icon, Touch, Reduced, font, type Glyph } from './motion'
-import { nodes, ledger } from './core'
+import { endpoints, verifiedHeight, type Realm } from './realms'
 
 export const row: ViewStyle = { flexDirection: 'row', alignItems: 'center', gap: 12 }
 export const spread: ViewStyle = { ...row, justifyContent: 'space-between' }
@@ -166,10 +166,13 @@ export function Mark({ width = 40 }: { width?: number }) {
     </Svg>
   )
 }
-export function useNetwork() {
+export function useNetwork(network?: Realm) {
   const [state, set] = useState({ seq: 0, host: '' })
   const [run, refresh] = useState(0)
   useEffect(() => {
+    if (!network) return
+    const expected = network,
+      nodes = endpoints(network)
     let closed = false,
       ws: WebSocket | undefined,
       timer: ReturnType<typeof setTimeout>
@@ -198,7 +201,7 @@ export function useNetwork() {
       socket.onerror = socket.onclose = () => finish()
       socket.onmessage = (e) => {
         try {
-          finish(ledger(e.data))
+          finish(verifiedHeight(e.data, expected))
         } catch {
           finish()
         }
@@ -212,7 +215,7 @@ export function useNetwork() {
       clearInterval(repeat)
       ws?.close()
     }
-  }, [run])
+  }, [run, network])
   return { ...state, refresh: () => refresh((x) => x + 1) }
 }
 

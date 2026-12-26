@@ -6,7 +6,7 @@ Este repositorio contiene los laboratorios de transporte, identidad y cifrado de
 
 ## Desarrollo local
 
-El [cliente móvil de XAVUO](mobile/README.md) está en `mobile/`. Incluye el alta y recuperación de identidad, una caché cifrada local y chat cifrado entre identidades verificadas en XRPL Testnet. Los experimentos independientes de la raíz permiten evaluar el transporte y el cifrado por separado.
+El [cliente móvil de XAVUO](mobile/README.md) está en `mobile/`. Incluye el alta y recuperación de identidad, una caché cifrada local y chat cifrado entre identidades verificadas en XRPL Testnet. El selector de red separa las billeteras y los historiales. La versión normal permite consultar NFT en Mainnet y mantiene deshabilitada la firma real. Existe una variante privada experimental para chat directo con confirmación por operación. No está auditada ni preparada para distribución. Los experimentos independientes de la raíz siguen en Testnet.
 
 Usa Node.js 22.23.4 y npm 10.9.9. Desde la raíz del repositorio ejecuta
 

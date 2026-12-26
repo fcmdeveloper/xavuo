@@ -45,7 +45,15 @@ export function VaultShelf({ p, t, enter }: { p: Profile; t: Tr; enter: (room: R
                 t('vaultTools'),
                 undefined,
                 [
-                  { text: t('vaultRecover'), icon: 'recover', onPress: () => enter({ kind: 'recover' }) },
+                  ...(p.mainnet
+                    ? []
+                    : [
+                        {
+                          text: t('vaultRecover'),
+                          icon: 'recover' as const,
+                          onPress: () => enter({ kind: 'recover' }),
+                        },
+                      ]),
                   { text: t('vaultImport'), icon: 'lock', onPress: () => enter({ kind: 'import' }) },
                   {
                     text: t('vaultAbout'),
@@ -90,6 +98,7 @@ export function VaultShelf({ p, t, enter }: { p: Profile; t: Tr; enter: (room: R
           {t('device')} · {p.notes.length}
         </T>
       )}
+      {p.mainnet && vaults.length > 0 && <T color={c.muted}>{t('mainLocal')}</T>}
       {vaults.map((v, i) => (
         <Rise key={v.id} delay={Math.min(i, 4) * 50}>
           <Touch
@@ -105,8 +114,8 @@ export function VaultShelf({ p, t, enter }: { p: Profile; t: Tr; enter: (room: R
                 {v.name}
               </T>
               <T color={c.muted} size={13}>
-                {t('noteHistory')} · {v.records.length} · Testnet {v.records.filter(backed).length}/
-                {v.records.length}
+                {t('noteHistory')} · {v.records.length} · {p.mainnet ? 'Mainnet' : 'Testnet'}{' '}
+                {v.records.filter(backed).length}/{v.records.length}
               </T>
             </View>
             <Icon name="go" color={c.accent} />
@@ -443,21 +452,23 @@ export function VaultRoom({ p, t, initial, save, active, exit, drain, backRef }:
               {report}
             </T>
           )}
-          <Button
-            disabled={busy}
-            alt
-            label={t('faucet')}
-            onPress={() =>
-              ask('faucet', 'fundHelp', async () => {
-                if (await funded(p.account, live)) {
-                  say('funded')
-                  return
-                }
-                await fund(p.account, live)
-                if (live()) say('sentRequest')
-              })
-            }
-          />
+          {!p.mainnet && (
+            <Button
+              disabled={busy}
+              alt
+              label={t('faucet')}
+              onPress={() =>
+                ask('faucet', 'fundHelp', async () => {
+                  if (await funded(p.account, live)) {
+                    say('funded')
+                    return
+                  }
+                  await fund(p.account, live)
+                  if (live()) say('sentRequest')
+                })
+              }
+            />
+          )}
         </>
       )
     if (page === 'import' || page === 'export')
@@ -547,7 +558,7 @@ export function VaultRoom({ p, t, initial, save, active, exit, drain, backRef }:
             }
           })
         }
-        backup={() => navigate('recover')}
+        backup={p.mainnet ? undefined : () => navigate('recover')}
       />
     )
   }

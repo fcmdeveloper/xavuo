@@ -42,7 +42,14 @@ export const blankNote: Content = {
 export const memoLimit = 1019
 const bytes = utf8.decode
 const context = (p: Profile, label: string) =>
-  bytes('XAVUO/testnet/v2/vault/' + p.account + '/' + p.pin + '/' + label)
+  bytes(
+    (p.mainnet ? 'XAVUO/mainnet/v2/vault/' : 'XAVUO/testnet/v2/vault/') +
+      p.account +
+      '/' +
+      p.pin +
+      '/' +
+      label
+  )
 const check = (valid: unknown) => {
   if (!valid) throw Error('Vault')
 }

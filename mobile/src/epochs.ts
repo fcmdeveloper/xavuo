@@ -5,6 +5,7 @@ import { gcm } from '@noble/ciphers/aes.js'
 import type { Profile } from './core.ts'
 import { fingerprint, type Entropy } from './envelope.ts'
 import {
+  individualMode,
   directory,
   listed,
   sameSpace,
@@ -22,6 +23,7 @@ type Session = {
   epoch: string
   people: string[]
   packages: string[]
+  roster?: string
   revisions: string[]
 }
 type Archive = { key: string; messages: Record<string, { text: string; channel: string; from: string }> }
@@ -34,18 +36,19 @@ export type Room = {
   history?: Record<string, Archive>
 }
 export type Worker = (request: Record<string, unknown>) => Promise<any>
-const key = (s: Space) => s.owner + '.' + s.id
+type SpaceId = Pick<Space, 'id' | 'owner'>
+const key = (s: SpaceId) => s.owner + '.' + s.id
 const bytes = utf8.decode
 const hash = (s: string) => hex.encode(sha256(bytes(s)))
 const epoch = (live: Session) => live.group + '.' + live.epoch
-export const room = (p: Profile, s: Space): Room => p.rooms?.[key(s)] ?? {}
+export const room = (p: Profile, s: SpaceId): Room => p.rooms?.[key(s)] ?? {}
 function update(p: Profile, s: Space, next: Room): Profile {
   return { ...p, rooms: { ...p.rooms, [key(s)]: next } }
 }
 function check(x: unknown): asserts x {
   if (!x) throw Error('MLS')
 }
-function membership(p: Profile, s: Space) {
+export function membership(p: Profile, s: Space) {
   const links = directory(p).memberships.filter((l) => sameSpace(l.space, s) && l.status === 'active')
   const own = s.owner === p.account
   if (own) check(rosterPlan(p, s).length === 0)
@@ -61,13 +64,14 @@ function membership(p: Profile, s: Space) {
   const people = [s.owner, ...members.sort()]
   check(people.length >= 2 && people.length <= 12 && !people.some((a) => p.blocked?.includes(a)))
   const revisions = people.map((a) => links.find((l) => l.member === a)?.revision ?? '')
-  return { people, revisions }
+  return { people, revisions, roster: links[0].roster?.epoch ?? '' }
 }
 function same(a: string[], b: string[]) {
   return a.length === b.length && a.every((x, i) => x === b[i])
 }
 function matches(p: Profile, s: Space, live: Session) {
-  const { people, revisions } = membership(p, s)
+  const { people, revisions, roster } = membership(p, s)
+  check(live.roster === undefined || live.roster === roster)
   check(same(people, live.people) && revisions.every((r, i) => !r || live.revisions[i] === r))
 }
 const domain = 'XAVUO/testnet/MLS/1'
@@ -161,15 +165,34 @@ export async function receiveCode(p: Profile, s: Space, input: string, worker: W
     entropy
   )
 }
+export function sessionMode(p: Profile, s: Space) {
+  const r = room(p, s)
+  if (!r.live) return r.history ? 'restore' : 'individual'
+  const transition = individualMode(p, s, r.live.group)
+  if (transition.done) return 'individual'
+  if (transition.partial) return 'changing'
+  try {
+    matches(p, s, r.live)
+    return 'mls'
+  } catch {
+    return 'stale'
+  }
+}
 export function enrollmentStatus(p: Profile, s: Space) {
   const r = room(p, s)
   try {
     const { people, revisions } = membership(p, s)
-    const current = r.live
+    const mode = sessionMode(p, s)
+    const ready = mode === 'mls'
+    const current = mode === 'individual' || mode === 'changing' ? undefined : r.live
     const rotate =
       !!current &&
       current.people.length === people.length + 1 &&
-      people.every((a) => current.people.includes(a))
+      people.every(
+        (a, i) =>
+          current.people.includes(a) &&
+          (!revisions[i] || current.revisions[current.people.indexOf(a)] === revisions[i])
+      )
     const received = Object.values(r.offers ?? {}).flatMap((code) => {
       try {
         return [offer(p, s, code, people, revisions).account]
@@ -180,8 +203,7 @@ export function enrollmentStatus(p: Profile, s: Space) {
     let shareable = false
     if (r.out) {
       if (p.account === s.owner && current) {
-        matches(p, s, current)
-        shareable = true
+        shareable = ready
       } else if (p.account !== s.owner && r.pending) {
         const [d, k, t, a, [revision, pub]] = JSON.parse(utf8.encode(base64.decode(r.out.split('.')[0])))
         shareable =
@@ -193,7 +215,7 @@ export function enrollmentStatus(p: Profile, s: Space) {
           pub === r.pending.pub
       }
     }
-    return { received, total: people.length - 1, rotate, shareable }
+    return { received, total: people.length - 1, rotate, shareable, ready, mode }
   } catch {
     return undefined
   }
@@ -211,11 +233,12 @@ export async function enroll(
   const r = room(p, s),
     me = p.account,
     owner = me === s.owner
-  const { people, revisions } = membership(p, s)
+  const { people, revisions, roster } = membership(p, s)
+  check(sessionMode(p, s) !== 'changing')
   let packages: string[], group: string, result, out: string | undefined
   if (rotate) {
     const l = r.live
-    check(l)
+    check(l && sessionMode(p, s) !== 'individual')
     const removed = l.people.filter((x) => !people.includes(x))
     check(removed.length === 1 && people.length === l.people.length - 1)
     group = l.group
@@ -227,10 +250,11 @@ export async function enroll(
     if (!owner) {
       const v = verify(p, s, input.trim(), 'commit', s.owner).data
       check(v[0] === group && v[1] === l.epoch && v[2] === removed[0])
+      check(v[4] === undefined || v[4] === roster)
       packet = v[3]
     }
     result = await worker({ ...l, me, op: owner ? 'remove' : 'advance', removed: removed[0], packet })
-    if (owner) out = sign(p, s, 'commit', [group, l.epoch, removed[0], result.packet])
+    if (owner) out = sign(p, s, 'commit', [group, l.epoch, removed[0], result.packet, roster])
   } else if (owner) {
     const lines = input.trim().split(/\s+/)
     check(lines.length === people.length - 1)
@@ -250,19 +274,23 @@ export async function enroll(
     ]
     group = base64.encode(hex.decode(await randomId(entropy)))
     result = await worker({ op: 'create', me, group, people, packages, priv: own.priv })
-    out = sign(p, s, 'welcome', [group, people, packages, revisions, result.packet])
+    out = sign(p, s, 'welcome', [group, people, packages, revisions, result.packet, roster])
   } else {
     const v = verify(p, s, input.trim(), 'welcome', s.owner).data
     group = v[0]
     packages = v[2]
     const index = people.indexOf(me)
     check(
-      same(people, v[1]) && r.pending && packages[index] === r.pending.pub && v[3][index] === revisions[index]
+      (v[5] === undefined || v[5] === roster) &&
+        same(people, v[1]) &&
+        r.pending &&
+        packages[index] === r.pending.pub &&
+        v[3][index] === revisions[index]
     )
     revisions.splice(0, revisions.length, ...v[3])
     result = await worker({ op: 'join', me, group, people, packages, priv: r.pending.priv, packet: v[4] })
   }
-  const live = { state: result.state, epoch: result.epoch, people, packages, group, revisions }
+  const live = { roster, state: result.state, epoch: result.epoch, people, packages, group, revisions }
   check(!r.history?.[epoch(live)] && base64.decode(result.historyKey).length === 32)
   return update(p, s, {
     live,
@@ -273,7 +301,7 @@ export async function enroll(
 }
 type Post = Extract<GroupEvent, { action: 'post' }>
 const ref = (e: Post, from: string) => hash(JSON.stringify([from, e.channel, e.batch, e.body]))
-export function remembered(p: Profile, s: Space, e: Post, from: string) {
+export function remembered(p: Profile, s: SpaceId, e: Post, from: string) {
   for (const h of Object.values(room(p, s).history ?? {})) {
     const msg = h.messages[ref(e, from)]
     if (msg) return msg.text
@@ -295,11 +323,11 @@ function record(p: Profile, s: Space, state: string, e: Post, from: string, text
 }
 export function checkOutgoing(p: Profile, s: Space, e: Post) {
   const r = room(p, s)
+  const mode = sessionMode(p, s)
+  check(mode === 'individual' || mode === 'mls')
   if (e.ballot) return
-  if (!e.mls) {
-    check(!r.live && !r.history)
-    return
-  }
+  check((mode === 'mls') === !!e.mls)
+  if (!e.mls) return
   check(r.live && r.history?.[epoch(r.live)]?.messages[ref(e, p.account)])
   matches(p, s, r.live)
 }
@@ -312,8 +340,7 @@ export async function sealPost(
   worker: Worker
 ) {
   const l = room(p, s).live
-  check(l)
-  matches(p, s, l)
+  check(l && sessionMode(p, s) === 'mls')
   postPlan(p, s, channel, text, batch)
   const result = await worker({
     ...l,
@@ -367,13 +394,18 @@ export async function archive(p: Profile, s: Space, entropy: Entropy) {
     }
   }
   check(parts.length)
-  const code = 'XVH1.' + base64.encode(bytes(JSON.stringify(parts)))
+  // The outer authenticated list also detects missing or reordered epochs.
+  const code = 'XVH2.' + (await wrapEpoch(p, 'index/v2/' + key(s), JSON.stringify(parts), entropy))
   check(code.length <= 4000000)
   return code
 }
 export function restoreHistory(p: Profile, s: Space, code: string) {
-  check(code.startsWith('XVH1.') && code.length <= 4000000)
-  const parts = JSON.parse(utf8.encode(base64.decode(code.slice(5))))
+  check(/^XVH[12]\./.test(code) && code.length <= 4000000)
+  const parts = JSON.parse(
+    code.startsWith('XVH2.')
+      ? unwrapEpoch(p, 'index/v2/' + key(s), code.slice(5))
+      : utf8.encode(base64.decode(code.slice(5)))
+  )
   check(Array.isArray(parts) && parts.length)
   const r = room(p, s),
     history = { ...r.history }

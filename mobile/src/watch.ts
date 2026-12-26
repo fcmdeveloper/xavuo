@@ -1,4 +1,4 @@
-import { ledger, nodes } from './core.ts'
+import { selected, endpoints, verifiedHeight } from './realms.ts'
 import type { Active } from './transport.ts'
 
 export type InboxState = 'checking' | 'live' | 'catchingUp' | 'reconnecting' | 'storage'
@@ -6,6 +6,8 @@ type Delay = ReturnType<typeof setTimeout>
 type Read = () => Promise<'idle' | 'again' | 'pending' | 'storage'>
 // Subscriptions only wake the authenticated history reader. Never display or persist stream payloads.
 export function watch(account: string, active: Active, read: Read, state: (s: InboxState) => void) {
+  const network = selected(),
+    nodes = endpoints(network)
   let stopped = false,
     reading = false,
     dirty = false,
@@ -14,7 +16,7 @@ export function watch(account: string, active: Active, read: Read, state: (s: In
   let socket: WebSocket | undefined,
     attempts = 0,
     errors = 0
-  const alive = () => !stopped && active()
+  const alive = () => !stopped && active() && selected() === network
   function wake(ms: number) {
     if (!alive()) return
     if (reading) {
@@ -94,7 +96,7 @@ export function watch(account: string, active: Active, read: Read, state: (s: In
         if (data.type !== 'response') return
         if (data.status !== 'success') throw Error()
         if (data.id === 1) {
-          ledger(event.data)
+          verifiedHeight(event.data, network)
           if (stage === 0) {
             stage = 1
             request('subscribe')

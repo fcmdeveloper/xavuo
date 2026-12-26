@@ -44,7 +44,7 @@ export function Balance({
   return (
     <View style={{ backgroundColor: c.surface, borderRadius: 20, padding: 18, gap: 10 }}>
       <View style={spread}>
-        <T w={2}>XRPL Testnet</T>
+        <T w={2}>XRPL {p.mainnet ? 'Mainnet' : 'Testnet'}</T>
         {!!data && data !== 'error' && (
           <T color={c.muted} size={12}>
             #{data.ledger}
@@ -67,7 +67,12 @@ export function Balance({
       ) : (
         <T>{t(data === undefined ? 'checking' : data === null ? 'unfundedWallet' : 'disconnected')}</T>
       )}
-      {data === null && <Button disabled={busy} label={t('faucet')} onPress={activate} />}
+      {p.mainnet && (
+        <T size={14} color={c.muted}>
+          {t('noWithdraw')}
+        </T>
+      )}
+      {data === null && !p.mainnet && <Button disabled={busy} label={t('faucet')} onPress={activate} />}
       <T size={14} w={2}>
         {t('chatUsage')}
       </T>

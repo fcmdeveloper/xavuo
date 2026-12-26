@@ -1,3 +1,4 @@
+import { selected as currentNetwork } from './realms'
 import React, { useContext, useState, useEffect, useRef } from 'react'
 import { View, FlatList, ScrollView, ActivityIndicator } from 'react-native'
 import { Colors, Touch, Icon, Rise } from './motion'
@@ -29,7 +30,7 @@ export function Detail({ item, t }: { item: Activity; t: Tr }) {
           {item.type}
         </T>
         <T color={item.result === 'tesSUCCESS' ? c.accent : toneColor(c, 'danger')} w={2}>
-          {item.result} · XRPL Testnet
+          {item.result} · XRPL {currentNetwork()}
         </T>
         {item.date !== undefined && field(t('txTime'), new Date(item.date).toLocaleString())}
         {field('Hash', item.hash)}
@@ -137,7 +138,7 @@ export function ActivityScreen({
           {t('txActivity')}
         </T>
         <T size={13} color={c.muted}>
-          XRPL Testnet · {range || short(account)}
+          XRPL {currentNetwork()} · {range || short(account)}
         </T>
         <Input
           value={query}

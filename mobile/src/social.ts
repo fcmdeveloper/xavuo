@@ -68,7 +68,8 @@ export function readLetter(p: Profile, peer: Peer, from: string, to: string, fra
 export function inspectContact(p: Profile, value: string, expected?: string) {
   const raw = value.trim()
   if (isValidClassicAddress(raw)) return { kind: 'walletQr' } as const
-  const peer = parseCode(raw)
+  if (raw.startsWith(p.mainnet ? 'xavuo-tn-v2.' : 'xavuo-mn-v2.')) return { kind: 'wrongRealm' } as const
+  const peer = parseCode(raw, !!p.mainnet)
   const address = peer.card.account
   if (address === p.account) return { kind: 'ownQr' } as const
   if (expected && expected !== address) return { kind: 'otherQr' } as const

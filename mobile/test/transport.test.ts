@@ -1,3 +1,4 @@
+import { InsufficientFunds, HighFee, cost, checkFunds } from '../src/cost.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
@@ -18,7 +19,8 @@ test('persist before submit, ambiguous response, restart, identical retry, valid
     sequence = 6,
     rows: any[] = []
   const blobs: string[] = []
-  let failure = false
+  let failure = false,
+    balance = '1000011'
   const real = globalThis.WebSocket
   t.after(() => {
     globalThis.WebSocket = real
@@ -39,11 +41,14 @@ test('persist before submit, ambiguous response, restart, identical retry, valid
         case 'server_info':
           result = { info: { network_id: 1, validated_ledger: { seq, age: 2 }, complete_ledgers: '1-999' } }
           break
+        case 'server_state':
+          result = { state: { validated_ledger: { seq, reserve_base: 1000000, reserve_inc: 200000 } } }
+          break
         case 'account_info':
           result = {
             validated: true,
             ledger_index: seq,
-            account_data: { Account: account, Sequence: sequence },
+            account_data: { Account: account, Sequence: sequence, Balance: balance, OwnerCount: 0 },
           }
           break
         case 'account_tx':
@@ -83,6 +88,17 @@ test('persist before submit, ambiguous response, restart, identical retry, valid
       this.onmessage({ data: JSON.stringify({ type: 'response', id, status: 'success', result }) })
     }
   } as any
+  balance = '1000010'
+  let persisted = false
+  await assert.rejects(
+    send(p, peer, 'test', random, active, async () => {
+      persisted = true
+    }),
+    InsufficientFunds
+  )
+  assert.equal(persisted, false)
+  assert.equal(blobs.length, 0)
+  balance = '1000011'
   await assert.rejects(prepare(p, peer, 'test', random, 1, 400, '101'))
   await assert.rejects(
     send(p, peer, 'test', random, active, async () => {
@@ -182,17 +198,25 @@ test('locking after persistence leaves a recoverable signed message and prevents
         info: { network_id: 1, validated_ledger: { seq: 50, age: 1 }, complete_ledgers: '1-50' },
         validated: true,
         ledger_index: 50,
-        account_data: { Account: account, Sequence: 4 },
+        state: { validated_ledger: { seq: 50, reserve_base: 1000000, reserve_inc: 200000 } },
+        account_data: { Account: account, Sequence: 4, Balance: '2000000', OwnerCount: 1 },
         drops: { open_ledger_fee: '10' },
       }
       this.onmessage({ data: JSON.stringify({ type: 'response', id, status: 'success', result }) })
     }
   } as any
   await assert.rejects(
-    send(pair(a, peer), peer, 'Synthetic interruption', random, () => unlocked, async (next) => {
-      snapshot = encodeProfile(next, session, await random())
-      unlocked = false
-    }),
+    send(
+      pair(a, peer),
+      peer,
+      'Synthetic interruption',
+      random,
+      () => unlocked,
+      async (next) => {
+        snapshot = encodeProfile(next, session, await random())
+        unlocked = false
+      }
+    ),
     /Locked/
   )
   assert.ok(!commands.includes('submit'))
@@ -202,4 +226,22 @@ test('locking after persistence leaves a recoverable signed message and prevents
   assert.equal(restored.pending?.to, b.account)
   assert.equal(restored.pending?.last, 62)
   await assert.rejects(prepare(restored, peer, 'Second', random, 4, 50, '10'))
+})
+test('quotes count the transferred drop for each recipient and protect the full reserve', async () => {
+  assert.equal(cost(3, '10'), 33n)
+  assert.equal(cost(3, '100'), 303n)
+  assert.throws(() => cost(1, '101'), HighFee)
+  const call = async (cmd: string) =>
+    cmd === 'server_state'
+      ? { state: { validated_ledger: { seq: 55, reserve_base: 1000000, reserve_inc: 200000 } } }
+      : cmd === 'fee'
+        ? { drops: { open_ledger_fee: '10' } }
+        : {
+            ledger_index: 55,
+            validated: true,
+            account_data: { Account: 'a', Sequence: 4, OwnerCount: 2, Balance: '1400032' },
+          }
+  await assert.rejects(checkFunds(call, 'a', 55, 3), InsufficientFunds)
+  assert.equal((await checkFunds(call, 'a', 55, 2)).fee, '10')
+  await assert.rejects(checkFunds(call, 'a', 55, 1, '32'), InsufficientFunds)
 })

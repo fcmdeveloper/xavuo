@@ -176,6 +176,7 @@ export function prepareLine(p: Profile, q: Quote) {
   }
 }
 export async function openLine(p: Profile, review: Quote, active: Active, save: Save) {
+  if (p.mainnet) throw Error('Testnet only')
   return network(active, async (call, n) => {
     const q = await quoteLine(call, p.account, review.limit, n)
     if (
