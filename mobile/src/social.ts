@@ -1,4 +1,5 @@
 import { validNFT } from './nfts.ts'
+import type { PublicIdentity } from './publicProfile.ts'
 import { markRead } from './unread.ts'
 import { parseSpace, spacePayload } from './groups.ts'
 import { hex, utf8 } from '@scure/base'
@@ -345,4 +346,30 @@ export function conversations(p: Profile, query = '') {
         (a.last && b.last ? order(b.last, a.last) : Number(!!b.last) - Number(!!a.last)) ||
         a.name.localeCompare(b.name)
     )
+}
+
+type Conversation = ReturnType<typeof conversations>[number]
+
+export function needsPublicProfile(contact: Conversation) {
+  return !contact.persona && contact.sharing !== 'contactBlocked'
+}
+
+// Choose the whole received profile, even when its bio is blank or its avatar is a
+// classic icon. An in-flight public read can finish after an encrypted update.
+export function displayContact(contact: Conversation, published?: PublicIdentity) {
+  const fallback = needsPublicProfile(contact) ? published : undefined
+  const details = contact.persona ?? fallback?.fields
+  const sharedName = details?.name || undefined
+  return {
+    ...contact,
+    name: contact.alias || sharedName || short(contact.address),
+    sharedName,
+    about: details?.bio,
+    avatar: {
+      account: contact.address,
+      index: contact.persona?.avatar ?? parseInt(contact.peer.pin.slice(0, 2), 16) % 6,
+      nft: contact.persona?.nft,
+      publicToken: fallback?.token,
+    },
+  }
 }

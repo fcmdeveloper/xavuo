@@ -14,6 +14,8 @@ import {
 import { mine, pair, parseCode, publicCode, fingerprint } from '../src/envelope.ts'
 import {
   setAlias,
+  displayContact,
+  needsPublicProfile,
   inspectContact,
   setHidden,
   conversations,
@@ -167,6 +169,59 @@ test('reject ignores earlier sequences and block suppresses new invitations', as
 })
 // Simulate an encrypted profile saved by an earlier client.
 const legacy = (p: Profile, body: string, title: string) => ({ ...p, contacts: [{ title, body }] })
+test('only incoming shared profiles override public data, including empty bios and classic icons', async () => {
+  const a = await user(), b = await user()
+  const token = { id: 'A'.repeat(64), issuer: a.account }
+  const pub = { sequence: 1, locator: token.id, fields: { name: 'Public', bio: 'Public bio' }, token }
+  const outbound = await payment(b, a, update)
+  const local = merge(pair(b, card(a)), [outbound.row], 110)
+  const before = conversations(local)[0]
+  assert.equal(needsPublicProfile(before), true)
+  const fallback = displayContact(before, pub)
+  assert.equal(fallback.name, 'Public')
+  assert.equal(fallback.about, 'Public bio')
+  assert.equal(fallback.avatar.publicToken, token)
+  assert.equal(fallback.avatar.nft, undefined)
+  assert.equal(displayContact(before).name, short(a.account))
+  const shared = { name: 'Luna', bio: '', avatar: 0 }
+  const incoming = await payment(a, b, { kind: 'profile', value: shared }, 2)
+  const synced = merge(local, [incoming.row, outbound.row], 110)
+  const after = conversations(synced)[0]
+  assert.equal(needsPublicProfile(after), false)
+  const view = displayContact(after, pub)
+  assert.deepEqual(view, displayContact(after))
+  assert.equal(view.name, 'Luna')
+  assert.equal(view.about, '')
+  assert.deepEqual(view.avatar, { account: a.account, index: 0, nft: undefined, publicToken: undefined })
+  const alias = displayContact(conversations(setAlias(synced, a.account, 'Casa'))[0], pub)
+  assert.equal(alias.name, 'Casa')
+  assert.equal(alias.sharedName, 'Luna')
+  assert.deepEqual(alias.avatar, view.avatar)
+})
+
+test('the newest private NFT and its own fallback icon win after replay and restart', async () => {
+  const a = await user(), b = await user()
+  const nft = avatarRef('w', 'C'.repeat(64), (await user()).account, 'Testnet')
+  const later = { ...persona, name: 'Lago', bio: 'From a contact', avatar: 34, nft }
+  const old = await payment(a, b, update)
+  const next = await payment(a, b, { kind: 'profile', value: later }, 2)
+  const current = merge(pair(b, card(a)), [next.row, old.row, next.row], 110)
+  const session = { key: randomBytes(32), proof: 'fixture' }
+  const restored = decodeProfile(encodeProfile(current, session, await random()), session)
+  const token = { id: 'D'.repeat(64), issuer: a.account }
+  const pub = { sequence: 2, locator: token.id, fields: { name: 'Public', bio: 'New public bio' }, token }
+  for (const p of [current, restored, merge(restored, [old.row], 120)]) {
+    const contact = conversations(p)[0]
+    const result = displayContact(contact, pub)
+    assert.equal(result.name, later.name)
+    assert.equal(result.about, later.bio)
+    assert.equal(result.avatar.nft, nft)
+    assert.equal(result.avatar.index, later.avatar)
+    assert.equal(result.avatar.publicToken, undefined)
+    assert.deepEqual(result, displayContact(contact))
+  }
+})
+
 test('wallet-local aliases survive profile updates and both names remain searchable', async () => {
   const a = await user(),
     b = await user(),

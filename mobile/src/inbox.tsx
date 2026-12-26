@@ -52,10 +52,7 @@ export function Inbox({
   const [expanded, expand] = useState(false)
   const threads = useContacts(p).filter(
     (x) =>
-      !x.hidden &&
-      [x.name, x.address, x.sharedName ?? '', x.persona?.name ?? ''].some((s) =>
-        s.toLowerCase().includes(query.trim().toLowerCase())
-      )
+      [x.name, x.address, x.sharedName ?? ''].some((s) => s.toLowerCase().includes(query.trim().toLowerCase()))
   )
   const hidden = useMemo(
     () => (contacts && p.hiddenPeers?.length ? conversations(p).filter((x) => x.hidden) : []),
@@ -277,13 +274,12 @@ export function Inbox({
               (
                 {
                   address,
-                  publicToken,
+                  avatar,
                   peer,
                   name,
                   alias,
                   sharedName,
                   state,
-                  persona,
                   last,
                   sharing,
                   concealed,
@@ -321,13 +317,8 @@ export function Inbox({
                             borderColor: c.surface,
                           }}
                         >
-                          <Rise key={persona?.avatar ?? 'default'}>
-                            <Avatar
-                              account={address}
-                              publicToken={publicToken}
-                              nft={persona?.nft}
-                              index={persona?.avatar ?? parseInt(peer.pin.slice(0, 2), 16) % 6}
-                            />
+                          <Rise key={avatar.index}>
+                            <Avatar {...avatar} />
                           </Rise>
                           <View style={{ flex: 1, gap: 5 }}>
                             <View style={{ ...spread, gap: 6 }}>

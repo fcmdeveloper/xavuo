@@ -576,7 +576,7 @@ export function Chat({
         {feedback}
       </ScrollView>
     )
-  const avatar = contact?.persona?.avatar ?? parseInt(peer.pin.slice(0, 2), 16) % 6
+  const avatar = contact?.avatar ?? { index: parseInt(peer.pin.slice(0, 2), 16) % 6 }
   const share = (event: SocialEvent) => {
     const profile = event.kind === 'profile'
     confirm(
@@ -808,13 +808,7 @@ export function Chat({
         )}
         <Rise style={panel}>
           <View style={row}>
-            <Avatar
-              account={address}
-              publicToken={contact?.publicToken}
-              nft={contact?.persona?.nft}
-              index={avatar}
-              size={62}
-            />
+            <Avatar {...avatar} size={62} />
             <View style={{ flex: 1, gap: 4 }}>
               <T w={2} size={18}>
                 {contact?.name ?? short(address)}
@@ -1053,14 +1047,8 @@ export function Chat({
             }}
             style={{ ...row, width: '100%', justifyContent: 'flex-start' }}
           >
-            <Rise key={avatar}>
-              <Avatar
-                account={address}
-                publicToken={contact?.publicToken}
-                nft={contact?.persona?.nft}
-                index={avatar}
-                size={46}
-              />
+            <Rise key={avatar.index}>
+              <Avatar {...avatar} size={46} />
             </Rise>
             <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
               <T size={17} w={2} limit={1}>

@@ -12,7 +12,7 @@ import { realm, privateMode, walletId, requireWallet } from './realms'
 import { cleared, readPublic, publicStatus, type PublicIdentity, type Changes } from './publicProfile'
 import type { Key } from './i18n'
 import { visibility, toggleField } from './profileVisibility'
-import { conversations } from './social'
+import { conversations, displayContact, needsPublicProfile } from './social'
 
 // Only visible, verified contacts. Keep reads bounded and scoped to the current wallet.
 function usePublished(p: Profile, addresses: string[], revision = '', avatarOnly = false) {
@@ -74,16 +74,9 @@ export function SelfAvatar({ p, children, size }: { p: Profile; children: React.
 }
 export function useContacts(p: Profile, only?: string) {
   const base = React.useMemo(() => conversations(p), [p])
-  const people = usePublished(
-    p,
-    base.filter((x) => (only !== undefined ? x.address === only : !x.hidden)).map((x) => x.address)
-  )
-  return base.map((x) => {
-    const pub = people[x.address]
-    const sharedName = pub?.fields?.name || x.persona?.name
-    const name = x.alias || sharedName || x.name
-    return { ...x, name, sharedName, publicToken: pub?.token, about: pub?.fields?.bio || x.persona?.bio }
-  })
+  const contacts = base.filter((x) => (only !== undefined ? x.address === only : !x.hidden))
+  const people = usePublished(p, contacts.filter(needsPublicProfile).map((x) => x.address))
+  return contacts.map((x) => displayContact(x, people[x.address]))
 }
 type Props = {
   p: Profile
