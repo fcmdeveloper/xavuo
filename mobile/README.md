@@ -254,6 +254,8 @@ La regresión local se ejecuta desde la raíz con `node --experimental-strip-typ
 
 ### Ensayo con dos dispositivos en Testnet
 
+En la versión `02e280f` se comprobó en iPhone y Android que el nombre y la red quedan alineados con el isotipo y que **Copiar mensaje** permite pegar el texto en el editor. La comprobación de los recibos automáticos entre teléfonos sigue pendiente.
+
 Se creó un grupo privado en iOS y se aceptó en Android como lector. El invitado pudo consultar el canal sin escribir. El propietario añadió un canal de debate y uno de anuncios y actualizó al invitado a miembro. Android pudo escribir en el debate y solo leer los anuncios. Una publicación del debate enviada desde Android apareció una vez en iOS.
 
 La invitación inicial se encontró al abrir Grupos en Android sin recibir aviso. La actualización `0bb88b1` añadió el indicador y los avisos de invitaciones. Tras actualizar sin desinstalar, ambos teléfonos conservaron el grupo y mostraron **Rotación verificada** en el laboratorio local. El ensayo de rotación se ejecutó independientemente en cada teléfono.
