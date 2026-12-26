@@ -9,7 +9,24 @@ import { generateSeed, deriveKeypair, deriveAddress } from 'ripple-keypairs'
 
 export type Words = { mnemonic: string; passphrase: string }
 export type Item = { title: string; body: string }
+export type Card = { account: string; signing: string; encryption: string }
+export type Peer = { card: Card; pin: string }
+export type Keys = { transport: string; sign: string; box: string }
+export type Letter = {
+  id: string
+  from: string
+  to: string
+  text: string
+  hash: string
+  ledger: number
+  sequence: number
+}
+export type Pending = { blob: string; hash: string; to: string; sequence: number; last: number; id: string }
 export type Profile = {
+  keys?: Keys
+  peers?: Peer[]
+  letters?: Letter[]
+  pending?: Pending
   account: string
   pin: string
   messages: Item[]
@@ -35,12 +52,11 @@ function clean(value: string, count: number) {
   return text
 }
 
-// Match the v2 Testnet lab exactly. Persist only public identifiers, never the backup or signer.
+// Match the v2 lab. Retain only the three Testnet roles in the encrypted profile.
 export async function identify(words: Words): Promise<Profile> {
   const mnemonic = clean(words.mnemonic, 24)
   const passphrase = clean(words.passphrase, 12)
-  if ((' ' + mnemonic + ' ').includes(' ' + passphrase + ' '))
-    throw Error('Independent secrets required')
+  if ((' ' + mnemonic + ' ').includes(' ' + passphrase + ' ')) throw Error('Independent secrets required')
   const seed = await mnemonicToSeed(mnemonic, passphrase)
   const derive = (role: string, size = 32) =>
     hkdf(sha256, seed, undefined, utf8.decode('XAVUO/testnet/v2/' + role), size)
@@ -57,7 +73,8 @@ export async function identify(words: Words): Promise<Profile> {
       base64urlnopad.encode(x25519.getPublicKey(box)),
     ]
     const pin = hex.encode(sha256(utf8.decode(JSON.stringify(data))))
-    return { account, pin, messages: [], groups: [], notes: [], contacts: [] }
+    const keys = { transport: base64.encode(transport), sign: base64.encode(sign), box: base64.encode(box) }
+    return { account, pin, keys, messages: [], groups: [], notes: [], contacts: [] }
   } finally {
     for (const secret of [seed, transport, sign, box]) secret.fill(0)
   }

@@ -14,8 +14,9 @@ export const preferences = (value = '') => native.preferences(value)
 export const tap = (success = false) => native.tap(success)
 export const entropy = async () => base64.decode(await native.random())
 export const hasProfile = async () => (await native.load()) != null
-export const persist = async (profile: Profile, session: Session) => {
+export const persist = async (profile: Profile, session: Session, active = () => true) => {
   const bytes = await entropy()
+  if (!active()) throw Error()
   return native.save(encodeProfile(profile, session, bytes))
 }
 export async function unlock(code: string, create?: Profile) {

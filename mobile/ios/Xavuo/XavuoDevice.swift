@@ -3,10 +3,26 @@ import CommonCrypto
 import Security
 import React
 import UIKit
+import AVFoundation
 
 @objc(XavuoDevice)
 final class XavuoDevice: NSObject {
   @objc static func requiresMainQueueSetup() -> Bool { false }
+  @objc func scan(_ resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
+    AVCaptureDevice.requestAccess(for: .video) { granted in
+      DispatchQueue.main.async {
+        guard granted, UIApplication.shared.applicationState == .active,
+              let host = RCTPresentedViewController() else {
+          reject("SCAN", "Camera unavailable", nil)
+          return
+        }
+        let vc = ContactScanner()
+        vc.modalPresentationStyle = .fullScreen
+        vc.result = { value in resolve(value) }
+        host.present(vc, animated: true)
+      }
+    }
+  }
   private let context = Data("XAVUO/testnet/mobile/v1".utf8)
 
   @objc func preferences(_ value: String, resolver resolve: RCTPromiseResolveBlock, rejecter reject: RCTPromiseRejectBlock) {
@@ -87,6 +103,56 @@ final class XavuoDevice: NSObject {
     DispatchQueue.main.async {
       if success { UINotificationFeedbackGenerator().notificationOccurred(.success) }
       else { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
+    }
+  }
+}
+
+private final class ContactScanner: UIViewController, AVCaptureMetadataOutputObjectsDelegate {
+  var result: ((String?) -> Void)?
+  private let camera = AVCaptureSession()
+  private let queue = DispatchQueue(label: "com.xavuo.testnet.scan")
+  private lazy var preview = AVCaptureVideoPreviewLayer(session: camera)
+  private let closeButton = UIButton(type: .close)
+
+  override func viewDidLoad() {
+    super.viewDidLoad()
+    view.backgroundColor = .black
+    preview.videoGravity = .resizeAspectFill
+    view.layer.addSublayer(preview)
+    closeButton.addTarget(self, action: #selector(cancel), for: .touchUpInside)
+    view.addSubview(closeButton)
+    NotificationCenter.default.addObserver(self, selector: #selector(cancel),
+      name: UIApplication.didEnterBackgroundNotification, object: nil)
+  }
+  override func viewDidLayoutSubviews() {
+    super.viewDidLayoutSubviews()
+    preview.frame = view.bounds
+    closeButton.frame = CGRect(x: 18, y: view.safeAreaInsets.top + 10, width: 44, height: 44)
+  }
+  override func viewDidAppear(_ animated: Bool) {
+    super.viewDidAppear(animated)
+    let output = AVCaptureMetadataOutput()
+    guard let device = AVCaptureDevice.default(for: .video),
+          let input = try? AVCaptureDeviceInput(device: device), camera.canAddInput(input),
+          camera.canAddOutput(output) else { cancel(); return }
+    camera.addInput(input)
+    camera.addOutput(output)
+    output.setMetadataObjectsDelegate(self, queue: .main)
+    guard output.availableMetadataObjectTypes.contains(.qr) else { cancel(); return }
+    output.metadataObjectTypes = [.qr]
+    queue.async { [camera] in camera.startRunning() }
+  }
+  @objc private func cancel() { finish(nil) }
+  private func finish(_ value: String?) {
+    guard let done = result else { return }
+    result = nil
+    queue.async { [camera] in camera.stopRunning() }
+    dismiss(animated: true) { done(value) }
+  }
+  func metadataOutput(_ output: AVCaptureMetadataOutput, didOutput objects: [AVMetadataObject],
+                      from connection: AVCaptureConnection) {
+    if let value = (objects.first as? AVMetadataMachineReadableCodeObject)?.stringValue {
+      finish(String(value.prefix(151)))
     }
   }
 }

@@ -53,7 +53,7 @@ export function Tabs({ tab, set, t }: { tab: Tab; set: (v: Tab) => void; t: Tr }
 }
 
 type Props = { tab: Tab; profile: Profile; t: Tr; edit: (i: number) => void }
-export function List({ tab, profile, t, edit }: Props) {
+export function List({ tab, profile, t, edit, chat }: Props & { chat: () => void }) {
   const c = useContext(Colors),
     entries = profile[tab]
   return (
@@ -70,6 +70,25 @@ export function List({ tab, profile, t, edit }: Props) {
           <Icon name="plus" color={c.onAccent} />
         </Touch>
       </View>
+      {tab === 'messages' && (
+        <>
+          <Rise style={{ gap: 14, padding: 18, borderRadius: 20, backgroundColor: c.surface }}>
+            <View style={row}>
+              <Icon name="shield" color={c.accent} />
+              <T color={c.accent} w={2}>
+                XRPL Testnet
+              </T>
+            </View>
+            <T color={c.muted} size={14}>
+              {profile.pending ? t('pending') : profile.peers?.length ? t('networkHelp') : t('linkHelp')}
+            </T>
+            <Button label={t('direct')} icon="go" onPress={chat} />
+          </Rise>
+          <T size={18} w={2}>
+            {t('saved')}
+          </T>
+        </>
+      )}
       {entries.length === 0 ? (
         <View style={center}>
           <View style={{ backgroundColor: c.surface, borderRadius: 32, padding: 22, marginBottom: 20 }}>
@@ -78,10 +97,7 @@ export function List({ tab, profile, t, edit }: Props) {
           <T size={20} w={2}>
             {t(`${tab}New`)}
           </T>
-          <T
-            color={c.muted}
-            style={{ textAlign: 'center', maxWidth: 290, marginTop: 8, marginBottom: 24 }}
-          >
+          <T color={c.muted} style={{ textAlign: 'center', maxWidth: 290, marginTop: 8, marginBottom: 24 }}>
             {t(`${tab}Hint`)}
           </T>
           <Button label={t(`${tab}New`)} onPress={() => edit(-1)} icon="plus" alt />

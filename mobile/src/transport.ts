@@ -1,0 +1,284 @@
+import { base64, hex } from '@scure/base'
+import { sha512 } from '@noble/hashes/sha2.js'
+import { encode, encodeForSigning } from 'ripple-binary-codec'
+import { deriveAddress, deriveKeypair, generateSeed, sign } from 'ripple-keypairs'
+import { ledger, nodes, type Profile, type Peer, type Pending, type Letter } from './core.ts'
+import { seal, open, type Entropy } from './envelope.ts'
+
+export type Active = () => boolean
+type Request = (cmd: string, params?: object) => Promise<any>
+const uint = (x: unknown): x is number => Number.isSafeInteger(x) && Number(x) > 0 && Number(x) <= 0xffffffff
+const hash = (blob: string) => hex.encode(sha512(hex.decode('54584e00' + blob)).subarray(0, 32)).toUpperCase()
+const check = (active: Active) => {
+  if (!active()) throw Error('Locked')
+}
+
+function connect(endpoint: string, active: Active) {
+  const ws = new WebSocket(endpoint)
+  let id = 0
+  let fail = () => {}
+  ws.onclose = ws.onerror = () => fail()
+  const call: Request = (command, params = {}) =>
+    new Promise((resolve, reject) => {
+      check(active)
+      const current = ++id
+      const timer = setTimeout(() => fail(), 12000)
+      fail = () => {
+        clearTimeout(timer)
+        reject(Error('Network'))
+      }
+      const send = () => {
+        if (!active()) return fail()
+        ws.send(JSON.stringify({ ...params, command, id: current, api_version: 2 }))
+      }
+      ws.onmessage = (e) => {
+        try {
+          check(active)
+          if (typeof e.data !== 'string' || e.data.length > 2_000_000) throw Error()
+          const data = JSON.parse(e.data)
+          if (data.id !== current || data.type !== 'response') return
+          clearTimeout(timer)
+          if (data.status !== 'success') {
+            if (command === 'account_info' && data.error === 'actNotFound') return resolve(null)
+            if (command === 'tx' && data.error === 'txnNotFound') return resolve(null)
+            return fail()
+          }
+          resolve(current === 1 ? ledger(e.data) : data.result)
+        } catch {
+          fail()
+        }
+      }
+      if (current === 1) ws.onopen = send
+      else if (ws.readyState === 1) send()
+      else fail()
+    })
+  return { call, close: () => ws.close() }
+}
+
+// Fail over only before starting the operation. Never repeat a write implicitly.
+export async function network<T>(active: Active, task: (call: Request, seq: number) => Promise<T>) {
+  for (const endpoint of nodes) {
+    check(active)
+    const socket = connect(endpoint, active)
+    let verified = false
+    try {
+      const seq = await socket.call('server_info')
+      verified = true
+      return await task(socket.call, seq)
+    } catch (error) {
+      if (verified) throw error
+    } finally {
+      socket.close()
+    }
+  }
+  throw Error('No Testnet node')
+}
+
+async function account(call: Request, address: string, min: number) {
+  const r = await call('account_info', { account: address, ledger_index: 'validated' })
+  if (r === null) return null
+  if (
+    r.validated !== true ||
+    !uint(r.ledger_index) ||
+    r.ledger_index < min ||
+    r.account_data?.Account !== address ||
+    !uint(r.account_data.Sequence)
+  )
+    throw Error('Account')
+  return { sequence: r.account_data.Sequence as number, ledger: r.ledger_index as number }
+}
+export function funded(address: string, active: Active) {
+  return network(active, async (call, seq) => !!(await account(call, address, seq)))
+}
+// Only after explicit confirmation. No generated wallet, seed or key returned to the UI.
+export async function fund(address: string, active: Active) {
+  if (await funded(address, active)) return
+  check(active)
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), 30000)
+  try {
+    const options = {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ destination: address }),
+      redirect: 'error' as const,
+      signal: controller.signal,
+    }
+    const res = await fetch('https://faucet.altnet.rippletest.net/accounts', options)
+    if (!res.ok) throw Error('Faucet')
+    await (res as { body?: { cancel?: () => Promise<void> } }).body?.cancel?.()
+  } finally {
+    clearTimeout(timer)
+  }
+}
+export async function prepare(
+  p: Profile,
+  peer: Peer,
+  text: string,
+  entropy: Entropy,
+  sequence: number,
+  seq: number,
+  fee: string
+): Promise<Pending> {
+  if (
+    !p.keys ||
+    p.pending ||
+    !p.peers?.some((x) => x.pin === peer.pin) ||
+    !uint(sequence) ||
+    !uint(seq) ||
+    !uint(seq + 12) ||
+    typeof fee !== 'string' ||
+    !/^(?:[1-9][0-9]?|100)$/.test(fee)
+  )
+    throw Error('Limits')
+  const { frame, id } = await seal(p, peer, text, entropy)
+  const transport = base64.decode(p.keys.transport)
+  try {
+    const pair = deriveKeypair(generateSeed({ entropy: transport, algorithm: 'ed25519' }))
+    if (deriveAddress(pair.publicKey) !== p.account) throw Error()
+    const tx = {
+      TransactionType: 'Payment',
+      Account: p.account,
+      Destination: peer.card.account,
+      Amount: '1',
+      Fee: fee,
+      Sequence: sequence,
+      LastLedgerSequence: seq + 12,
+      SigningPubKey: pair.publicKey,
+      Memos: [{ Memo: { MemoData: hex.encode(frame).toUpperCase() } }],
+    }
+    const blob = encode({ ...tx, TxnSignature: sign(encodeForSigning(tx), pair.privateKey) })
+    return { blob, hash: hash(blob), id, sequence, last: seq + 12, to: peer.card.account }
+  } finally {
+    transport.fill(0)
+  }
+}
+export type Save = (profile: Profile) => Promise<void>
+export async function send(
+  p: Profile,
+  peer: Peer,
+  text: string,
+  entropy: Entropy,
+  active: Active,
+  save: Save
+) {
+  return network(active, async (call, seq) => {
+    if (!(await account(call, peer.card.account, seq))) throw Error('Unfunded')
+    const self = await account(call, p.account, seq)
+    if (!self) throw Error('Unfunded')
+    const fee = (await call('fee')).drops?.open_ledger_fee
+    check(active)
+    const pending = await prepare(p, peer, text, entropy, self.sequence, self.ledger, fee)
+    check(active)
+    const next = { ...p, pending }
+    await save(next)
+    check(active)
+    // A timeout is indeterminate. The persisted signed bytes are the sole retry candidate.
+    try {
+      await call('submit', { tx_blob: pending.blob, fail_hard: true })
+    } catch {}
+    return next
+  })
+}
+
+export function accept(p: Profile, r: any, upper: number): Letter | undefined {
+  const tx = r?.tx_json,
+    data = tx?.Memos?.[0]?.Memo?.MemoData
+  if (
+    r?.validated !== true ||
+    !uint(r.ledger_index) ||
+    r.ledger_index > upper ||
+    r.meta?.TransactionResult !== 'tesSUCCESS' ||
+    r.meta.delivered_amount !== '1' ||
+    tx?.TransactionType !== 'Payment' ||
+    (tx.DeliverMax ?? tx.Amount) !== '1' ||
+    !uint(tx.Sequence) ||
+    tx.Memos?.length !== 1 ||
+    typeof data !== 'string' ||
+    data.length > 2038 ||
+    !data.startsWith('01') ||
+    !/^[A-F0-9]{64}$/.test(r.hash)
+  )
+    return
+  const from = tx.Account,
+    to = tx.Destination
+  if (from !== p.account && to !== p.account) return
+  const peer = p.peers?.find((v) => v.card.account === (from === p.account ? to : from))
+  if (!peer) return
+  try {
+    const { DeliverMax, ...fields } = tx
+    if (hash(encode({ ...fields, Amount: DeliverMax ?? tx.Amount })) !== r.hash) return
+    const message = open(p, peer, from, to, hex.decode(data))
+    return { ...message, from, to, ledger: r.ledger_index, sequence: tx.Sequence, hash: r.hash }
+  } catch {
+    return
+  }
+}
+export function merge(p: Profile, rows: any[], upper: number) {
+  const letters = [...(p.letters ?? [])]
+  let pending = p.pending
+  for (const row of rows) {
+    const letter = accept(p, row, upper)
+    if (!letter) continue
+    if (pending?.hash === letter.hash && pending.id === letter.id) pending = undefined
+    if (!letters.some((x) => x.hash === letter.hash || (x.from === letter.from && x.id === letter.id)))
+      letters.push(letter)
+  }
+  letters.sort((a, b) => a.ledger - b.ledger || a.sequence - b.sequence)
+  return { ...p, pending, letters }
+}
+
+export async function sync(p: Profile, active: Active, retry = false) {
+  return network(active, async (call, seq) => {
+    const info = await account(call, p.account, seq)
+    if (!info) throw Error('Unfunded')
+    const upper = info.ledger
+    let next = p,
+      marker: unknown
+    for (let page = 0; page < 5; page++) {
+      const batch = await call('account_tx', {
+        account: p.account,
+        ledger_index_min: -1,
+        ledger_index_max: upper,
+        binary: false,
+        forward: false,
+        limit: 20,
+        marker,
+      })
+      if (
+        batch.account !== p.account ||
+        batch.validated !== true ||
+        !Array.isArray(batch.transactions) ||
+        batch.transactions.length > 200
+      )
+        throw Error('History')
+      next = merge(next, batch.transactions, upper)
+      marker = batch.marker
+      if (!marker) break
+    }
+    const queued = next.pending
+    let outcome: 'pending' | 'expired' | 'failed' | 'synced' = queued ? 'pending' : 'synced'
+    if (queued) {
+      if (hash(queued.blob) !== queued.hash) throw Error()
+      const record = await call('tx', { transaction: queued.hash, binary: false })
+      if (record?.validated === true && record.hash === queued.hash && uint(record.ledger_index)) {
+        if (record.meta?.TransactionResult === 'tesSUCCESS') {
+          next = merge(next, [record], record.ledger_index)
+          if (!next.pending) outcome = 'synced'
+        } else if (/^tec[A-Z_]+$/.test(record.meta?.TransactionResult)) {
+          next = { ...next, pending: undefined }
+          outcome = 'failed'
+        }
+      } else if (record === null && info.sequence === queued.sequence) {
+        if (upper > queued.last) {
+          next = { ...next, pending: undefined }
+          outcome = 'expired'
+        } else if (retry) {
+          check(active)
+          await call('submit', { tx_blob: queued.blob, fail_hard: true })
+        }
+      }
+    }
+    return { profile: next, outcome, more: !!marker }
+  })
+}

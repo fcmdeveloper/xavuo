@@ -19,6 +19,7 @@ import { Button, T, Input, PinDots, Mark, center, row, spread, useNetwork } from
 import { generate, identify, type Profile, type Session, type Words } from './src/core'
 import { hasProfile, entropy, unlock, persist, tap, preferences } from './src/device'
 import { Editor, List, Tabs, type Tab } from './src/workspace'
+import { Chat } from './src/chat'
 
 type Page =
   | 'start'
@@ -33,6 +34,7 @@ type Page =
   | 'locked'
   | 'success'
   | 'home'
+  | 'chat'
   | 'editor'
   | 'profile'
   | 'settings'
@@ -55,8 +57,7 @@ function Client() {
   const t = (key: Key) => strings[key][language]
   const system = useColorScheme(),
     small = useWindowDimensions().height < 760
-  const palette =
-    themes[mode === 2 ? (system === 'light' ? 'light' : 'dark') : mode === 1 ? 'light' : 'dark']
+  const palette = themes[mode === 2 ? (system === 'light' ? 'light' : 'dark') : mode === 1 ? 'light' : 'dark']
   const c = { ...palette, muted: palette === themes.light ? '#53647B' : palette.muted }
   const [motion, mute] = useState(false),
     [haptic, vibrate] = useState(true),
@@ -152,7 +153,7 @@ function Client() {
       go(returnPage)
       return
     }
-    if (page === 'editor' || page === 'profile') {
+    if (page === 'editor' || page === 'profile' || page === 'chat') {
       go('home')
       return
     }
@@ -185,9 +186,11 @@ function Client() {
     })
     return () => sub.remove()
   })
+  const running = useRef<number | undefined>(undefined)
   async function job(task: (active: () => boolean) => Promise<void>, message: Key = 'storage') {
-    if (busy) return
+    if (busy || running.current === epoch.current) return
     const before = epoch.current
+    running.current = before
     const active = () => before === epoch.current
     working(true)
     fail(undefined)
@@ -196,7 +199,10 @@ function Client() {
     } catch {
       if (active()) fail(message)
     } finally {
-      if (active()) working(false)
+      if (active()) {
+        running.current = undefined
+        working(false)
+      }
     }
   }
   function setup(restore = false) {
@@ -391,10 +397,7 @@ function Client() {
               }}
             >
               {(page === 'seed' ? words.mnemonic : words.passphrase).split(' ').map((word, i) => (
-                <View
-                  key={i}
-                  style={{ ...row, gap: 5, width: '33.33%', paddingVertical: 9, paddingLeft: 4 }}
-                >
+                <View key={i} style={{ ...row, gap: 5, width: '33.33%', paddingVertical: 9, paddingLeft: 4 }}>
                   <T size={12} color={c.muted}>
                     {i + 1}
                   </T>
@@ -404,11 +407,7 @@ function Client() {
                 </View>
               ))}
             </View>
-            <Button
-              label={t('written')}
-              onPress={() => go(page === 'seed' ? 'pass' : 'verify')}
-              icon="go"
-            />
+            <Button label={t('written')} onPress={() => go(page === 'seed' ? 'pass' : 'verify')} icon="go" />
           </>
         )
       case 'verify': {
@@ -557,7 +556,7 @@ function Client() {
                 </>
               )}
             </View>
-            {info('readonly')}
+            {info('networkHelp')}
             <Button label={t('refresh')} onPress={net.refresh} disabled={net.seq === 0} icon="recover" />
           </>
         )
@@ -582,7 +581,7 @@ function Client() {
                 trackColor={{ true: c.accent }}
               />
             </View>
-            {info('readonly')}
+            {info('networkHelp')}
             {!!profile && <Button alt label={t('lock')} onPress={lock} icon="lock" />}
           </>
         )
@@ -595,6 +594,33 @@ function Client() {
             <Button label={t('lock')} icon="lock" onPress={lock} />
           </>
         )
+      case 'chat': {
+        const session = key.current
+        return (
+          profile &&
+          session && (
+            <Chat
+              p={profile}
+              t={t}
+              busy={busy}
+              run={(task, err) => {
+                if (key.current !== session) return
+                job(
+                  async (active) =>
+                    task(active, async (next) => {
+                      if (!active()) throw Error()
+                      await persist(next, session, active)
+                      if (!active()) throw Error()
+                      setProfile(next)
+                      if (haptic) tap(true)
+                    }),
+                  err
+                )
+              }}
+            />
+          )
+        )
+      }
       case 'home':
         return (
           profile && (
@@ -602,6 +628,7 @@ function Client() {
               tab={tab}
               profile={profile}
               t={t}
+              chat={() => go('chat')}
               edit={(i) => {
                 edit(i)
                 go('editor')

@@ -1,0 +1,117 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { randomBytes } from 'node:crypto'
+import { decode } from 'ripple-binary-codec'
+import { generate, identify, type Profile } from '../src/core.ts'
+import { mine, pair, parseCode, publicCode } from '../src/envelope.ts'
+import { merge, prepare, send, sync } from '../src/transport.ts'
+
+const random = async () => randomBytes(48)
+const active = () => true
+test('persist before submit, ambiguous response, restart, identical retry, validation and deduplication', async (t) => {
+  const a = await identify(generate(await random())),
+    b = await identify(generate(await random()))
+  const peer = parseCode(publicCode(mine(b))),
+    p = pair(a, peer)
+  let saved: Profile = p,
+    seq = 400,
+    sequence = 6,
+    rows: any[] = []
+  let blobs: string[] = []
+  const real = globalThis.WebSocket
+  t.after(() => {
+    globalThis.WebSocket = real
+  })
+  globalThis.WebSocket = class {
+    readyState = 1
+    onopen!: () => void
+    onmessage!: (e: any) => void
+    onerror!: () => void
+    constructor() {
+      queueMicrotask(() => this.onopen())
+    }
+    close() {}
+    send(data: string) {
+      const { command, id, account, tx_blob } = JSON.parse(data)
+      let result
+      switch (command) {
+        case 'server_info':
+          result = { info: { network_id: 1, validated_ledger: { seq, age: 2 }, complete_ledgers: '1-999' } }
+          break
+        case 'account_info':
+          result = {
+            validated: true,
+            ledger_index: seq,
+            account_data: { Account: account, Sequence: sequence },
+          }
+          break
+        case 'account_tx':
+          result = { validated: true, account, transactions: rows }
+          break
+        case 'fee':
+          result = { drops: { open_ledger_fee: '10' } }
+          break
+        case 'submit':
+          assert.equal(saved.pending?.blob, tx_blob)
+          blobs.push(tx_blob)
+          if (blobs.length === 1) return this.onerror()
+          result = { engine_result: 'tesSUCCESS' }
+          break
+        case 'tx':
+          return this.onmessage({
+            data: JSON.stringify({ id, type: 'response', status: 'error', error: 'txnNotFound' }),
+          })
+        default:
+          throw Error()
+      }
+      this.onmessage({ data: JSON.stringify({ type: 'response', id, status: 'success', result }) })
+    }
+  } as any
+  await assert.rejects(prepare(p, peer, 'test', random, 1, 400, '101'))
+  await assert.rejects(
+    send(p, peer, 'test', random, active, async () => {
+      throw Error('storage')
+    })
+  )
+  assert.equal(blobs.length, 0)
+  await send(p, peer, 'test', random, active, async (next) => {
+    saved = JSON.parse(JSON.stringify(next))
+  })
+  const pending = saved.pending!
+  assert.equal(blobs.length, 1)
+  assert.equal((await sync(saved, active)).outcome, 'pending')
+  assert.equal(blobs.length, 1)
+  await assert.rejects(prepare(saved, peer, 'second', random, 6, 400, '10'))
+  const res = await sync(saved, active, true)
+  assert.deepEqual(blobs, [pending.blob, pending.blob])
+  assert.equal(res.outcome, 'pending')
+  const row = {
+    hash: pending.hash,
+    tx_json: decode(pending.blob),
+    meta: { delivered_amount: '1', TransactionResult: 'tesSUCCESS' },
+    ledger_index: 401,
+    validated: true,
+  }
+  seq = 402
+  for (const fake of [
+    { ...row, validated: false },
+    { ...row, hash: '0'.repeat(64) },
+    { ...row, meta: { delivered_amount: '0' } },
+    { ...row, ledger_index: 404 },
+    { ...row, tx_json: { ...row.tx_json, Destination: a.account } },
+  ]) {
+    assert.equal(merge(saved, [fake], seq).letters.length, 0)
+  }
+  rows = [row, row]
+  const result = await sync(saved, active, true)
+  assert.equal(result.profile.pending, undefined)
+  assert.equal(result.profile.letters?.length, 1)
+  assert.equal(result.profile.letters?.[0].text, 'test')
+  rows = []
+  seq = 415
+  sequence = 7
+  assert.equal((await sync(saved, active, true)).outcome, 'pending')
+  sequence = 6
+  assert.equal((await sync(saved, active, true)).outcome, 'expired')
+  assert.equal(blobs.length, 2)
+})

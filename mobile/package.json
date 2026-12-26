@@ -15,11 +15,13 @@
     "@noble/hashes": "2.5.0",
     "@scure/base": "2.5.1",
     "@scure/bip39": "2.5.0",
+    "qrcode-generator": "2.0.4",
     "react": "19.3.0",
     "react-native": "0.88.1",
     "react-native-safe-area-context": "5.10.1",
     "react-native-svg": "15.15.4",
     "ripple-address-codec": "6.0.0",
+    "ripple-binary-codec": "3.0.0",
     "ripple-keypairs": "4.0.0"
   },
   "devDependencies": {

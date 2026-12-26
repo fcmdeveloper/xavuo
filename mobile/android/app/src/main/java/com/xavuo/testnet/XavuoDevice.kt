@@ -3,6 +3,11 @@ package com.xavuo.testnet.keyprobe
 import android.util.AtomicFile
 import android.util.Base64
 import android.view.HapticFeedbackConstants
+import android.app.Dialog
+import android.view.WindowManager
+import com.google.zxing.BarcodeFormat
+import com.journeyapps.barcodescanner.BarcodeView
+import com.journeyapps.barcodescanner.DefaultDecoderFactory
 import com.facebook.react.ReactPackage
 import com.facebook.react.bridge.*
 import com.facebook.react.uimanager.ViewManager
@@ -20,6 +25,50 @@ class DevicePackage : ReactPackage {
 class XavuoDevice(private val app: ReactApplicationContext) : ReactContextBaseJavaModule(app) {
   override fun getName() = "XavuoDevice"
   private val rng = SecureRandom()
+  private var scanner: Dialog? = null
+
+  init {
+    app.addLifecycleEventListener(object: LifecycleEventListener {
+      override fun onHostPause() { scanner?.dismiss() }
+      override fun onHostDestroy() { scanner?.dismiss() }
+      override fun onHostResume() {}
+    })
+  }
+
+  @ReactMethod fun scan(p: Promise) {
+    app.runOnUiQueueThread {
+      val host = app.currentActivity
+      if (host == null || scanner != null) {
+        p.reject("SCAN", "Camera unavailable")
+        return@runOnUiQueueThread
+      }
+      try {
+        val dialog = Dialog(host)
+        val view = BarcodeView(host)
+        view.decoderFactory = DefaultDecoderFactory(listOf(BarcodeFormat.QR_CODE))
+        dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        dialog.setContentView(view)
+        var result: String? = null
+        dialog.setOnDismissListener {
+          view.pause()
+          scanner = null
+          p.resolve(result)
+        }
+        dialog.show()
+        scanner = dialog
+        val size = (host.resources.displayMetrics.widthPixels * .90).toInt()
+        dialog.window?.setLayout(size, size)
+        view.decodeSingle { code ->
+          result = code.text.take(151)
+          dialog.dismiss()
+        }
+        view.resume()
+      } catch (_: Exception) {
+        scanner?.dismiss()
+        if (scanner == null) p.reject("SCAN", "Camera unavailable")
+      }
+    }
+  }
   private val file = AtomicFile(File(app.noBackupFilesDir, "xavuo-testnet"))
   private val aad = "XAVUO/testnet/mobile/v1".toByteArray()
 

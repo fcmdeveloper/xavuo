@@ -1,6 +1,6 @@
 # XAVUO para iOS y Android
 
-**Prototipo Testnet de solo lectura.** Usa exclusivamente identidades y datos desechables. Nunca escribas palabras de una cartera real. Las pantallas se pueden usar sin conexión. La app consulta `server_info` por WebSocket en nodos públicos de XRPL Testnet y comprueba red 1, frescura y cobertura antes de mostrar un ledger validado. Los nodos pueden ver la IP. No hay faucet, firma de pagos, envíos ni selección de Mainnet en este cliente.
+**Prototipo exclusivo de XRPL Testnet, sin auditoría.** Usa solo identidades desechables y mensajes sintéticos. Mantén las claves separadas de cualquier red real. Este cliente comprueba la red 1, la frescura y la cobertura del ledger mediante `server_info` en nodos públicos. El transporte utiliza transacciones reales de prueba. Los nodos pueden ver tu IP y en el ledger quedan visibles las direcciones, las horas, los importes y los datos cifrados.
 
 ## Probar el cliente
 
@@ -8,14 +8,28 @@ La pantalla de bienvenida presenta el símbolo aprobado, la marca y el acceso pa
 
 1. Crea una identidad de prueba. Se generan dos secretos independientes de 24 y 12 palabras. Confirma tres posiciones y establece un PIN local de seis dígitos.
 2. Abre el perfil para ver la dirección de transporte y la huella. La recuperación desde una instalación limpia deriva los mismos datos de identidad. Compara la huella con tu copia de confianza antes de crear el perfil.
-3. Prueba los cuatro módulos. Mensajes guarda borradores y Grupos permite preparar un grupo. Notas y Contactos guardan registros locales. Los alias de dirección carecen de verificación de titularidad. No hay intercambio entre teléfonos, invitaciones ni sincronización de historial en esta versión.
+3. En Mensajes puedes abrir el chat cifrado o guardar borradores locales. Grupos permite preparar un grupo. Notas y Contactos guardan registros locales. Los alias locales quedan fuera de la lista de claves verificadas.
 4. Bloquea el cliente, reinicia y comprueba que el contenido local solo reaparezca al introducir el PIN. No hay restablecimiento del PIN ni migración de los registros. Desinstalar la app puede destruirlos.
+
+## Prueba entre dos teléfonos
+
+1. Usa identidades **diferentes**. En Mensajes → Chat cifrado, un perfil creado en la primera versión pide las dos frases de prueba originales una sola vez. Se exige una coincidencia exacta de cuenta y huella antes de guardar las claves dentro del perfil cifrado. Si no tienes las frases, conserva la instalación y sus datos.
+2. En cada teléfono usa Activar cuenta Testnet y confirma la solicitud si necesitas fondos. La app comprueba el estado de la cuenta y solicita al faucet de XRPL que financie la dirección pública. Espera la validación antes de enviar.
+3. Escanea el QR del otro teléfono. Comprueba su huella completa en persona y confirma. Para el segundo escaneo vuelve a Mi QR público en el teléfono ya vinculado. El QR solo contiene la cuenta y las claves públicas. También puedes introducir ese código manualmente. El lector usa AVFoundation o ZXing en el dispositivo. Se rechazan los contactos duplicados y la sustitución de claves.
+4. Elige el contacto, escribe texto sintético y comprueba la dirección antes de confirmar. Cada envío usa un Payment de 1 drop y una comisión máxima de 100 drops, con caducidad tras 12 ledgers. El límite es de 712 bytes UTF-8 para un único Memo. La prueba usa cuentas Testnet activadas en ambos extremos.
+5. Pulsa Sincronizar mensajes en el receptor y responde. La validación identifica el ledger que incluyó la transacción. No acredita lectura. Si un envío queda pendiente, sincroniza primero. El reintento verifica el hash, la secuencia y el vencimiento antes de reenviar exactamente los mismos bytes. Solo se admite una transacción pendiente por perfil. Si hay conflicto de secuencia, se conserva hasta aclarar el resultado.
+6. Vuelve a sincronizar para comprobar la deduplicación. Las dos frases y una nueva verificación del contacto permiten descifrar los mensajes disponibles en una instalación limpia. La consulta recorre hasta cinco páginas recientes de `account_tx` solicitando 20 registros por página. La pantalla muestra los últimos 40 mensajes del contacto. La cobertura histórica depende del nodo y de los reinicios de Testnet. La recuperación excluye borradores, notas, contactos y la cola local.
+
+### Interoperabilidad y límites
+
+El formato XV03 conserva los dos destinatarios del JWE del laboratorio para que emisor y receptor puedan recuperar el mensaje. El cliente usa X25519, [ECDH-ES+A256KW](https://www.rfc-editor.org/rfc/rfc7518.html#section-4.6.2), A256GCM y firma Ed25519 con bibliotecas Noble. Las pruebas cruzadas utilizan `jose` en Node. La implementación es experimental. La pérdida de ambas frases compromete el historial. El modo móvil aún no gestiona rotación, múltiples fragmentos, sincronización en segundo plano ni verificación independiente del consenso. Consulta la documentación de [account_tx](https://xrpl.org/docs/references/http-websocket-apis/public-api-methods/account-methods/account_tx) y [envío fiable](https://xrpl.org/docs/concepts/transactions/reliable-transaction-submission).
 
 ## Compilación local
 
 En la raíz del repositorio, con Node 22.23.4 y npm 10.9.9, ejecuta lo siguiente.
 
 ```sh
+npm ci
 cd mobile
 npm ci
 npm run typecheck
@@ -45,7 +59,7 @@ cd android
 
 ## Límites de seguridad
 
-- Se deriva la identidad experimental v2 en memoria y se comprueba contra el vector del laboratorio. El archivo local guarda identificadores públicos y contenido cifrado. No conserva las palabras ni claves privadas XRPL. Se admite un perfil por instalación.
+- Se deriva la identidad experimental v2 en memoria y se comprueba contra el vector del laboratorio. El perfil cifrado guarda las claves derivadas de mensajería y transporte Testnet, la cola y el contenido local. Las frases y las claves financieras quedan fuera del almacenamiento. Se admite un perfil por instalación.
 - El PIN y una sal secreta aleatoria de 32 bytes protegida por Keychain o Android Keystore derivan la clave con PBKDF2-HMAC-SHA256 y 600.000 iteraciones. AES-256-GCM usa un nonce aleatorio de 12 bytes en cada escritura. El archivo tiene un límite de 1 MiB. La app bloquea la sesión al pasar a segundo plano o transcurridos cinco minutos. La espera tras PIN erróneo es local a la ejecución.
 - Los secretos y claves de sesión pasan por memoria administrada. La protección de capturas en Android y la cubierta de multitarea en iOS no garantizan confidencialidad ante un dispositivo comprometido. Evita capturas y teclados de terceros en las pantallas de respaldo. No se ha validado hardware seguro ni biometría.
 - No se interpretan documentos SVG, HTML o CSS externos. La app solo renderiza trazados locales. Revisa los avisos de dependencias antes de ampliar esta superficie o publicar una versión.
