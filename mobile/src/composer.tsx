@@ -27,6 +27,8 @@ export function Composer({
   return (
     <View style={{ ...row, alignItems: 'flex-end', gap: 10 }}>
       <ActivityInput
+        insetX={16}
+        insetY={13}
         multiline
         onFocus={() => focus?.(true)}
         onBlur={() => focus?.(false)}
@@ -40,8 +42,6 @@ export function Composer({
         spellCheck={false}
         autoComplete="off"
         importantForAutofill="noExcludeDescendants"
-        placeholderTextColor={c.muted}
-        selectionColor={c.accent}
         style={{
           flex: 1,
           fontSize: 16,
@@ -51,8 +51,6 @@ export function Composer({
           borderRadius: 23,
           minHeight: 48,
           maxHeight: 112,
-          paddingHorizontal: 16,
-          paddingVertical: 13,
         }}
       />
       <Touch

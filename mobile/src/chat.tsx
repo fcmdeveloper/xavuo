@@ -491,9 +491,9 @@ export function Chat({
             {hint('linkHelp')}
             <Button label={t('scan')} disabled={busy} onPress={() => inspect(true)} icon="qr" />
             <View style={panel}>
-              {hint('manual')}
+              <T w={1}>{t('manual')}</T>
               <Input
-                placeholder={t('manual')}
+                placeholder={t('pasteContactCode')}
                 accessibilityLabel={t('manual')}
                 value={code}
                 maxLength={151}

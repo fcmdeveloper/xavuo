@@ -62,12 +62,13 @@ export function WatchPanel({ p, t, busy, save }: Props & { save: (list: WatchAdd
           <T size={14} color={c.muted}>
             {t('watchHelp')}
           </T>
+          <T w={1}>{t('address')}</T>
           <Input
             value={input}
             onChangeText={write}
             editable={!busy}
             maxLength={40}
-            placeholder={t('address')}
+            placeholder={t('pasteWallet')}
             accessibilityLabel={t('address')}
           />
           <Button

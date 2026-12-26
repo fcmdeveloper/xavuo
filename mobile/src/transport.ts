@@ -4,6 +4,7 @@ import {
   directMemo,
   directPayload,
   paymentProof,
+  periods,
   type InvoiceIntent,
   bill,
   recordPayments,
@@ -296,12 +297,10 @@ export async function prepare(
     (!canAcknowledge(p, text.message, peer.card.account) || p.groupQueue?.length)
   )
     throw Error('Invalid receipt')
-  if (
-    typeof text !== 'string' &&
-    text.kind === 'invoice' &&
-    (p.mainnet || peer.card.mainnet || selected() !== 'Testnet')
-  )
-    throw Error('Testnet only')
+  if (typeof text !== 'string' && text.kind === 'invoice') {
+    if (p.mainnet || peer.card.mainnet || selected() !== 'Testnet') throw Error('Testnet only')
+    if (!(periods as readonly number[]).includes(text.ttl)) throw Error('Invalid duration')
+  }
   if (typeof text !== 'string' && text.kind === 'profile') {
     const last = conversations(p).find((x) => x.address === peer.card.account)?.published
     if (samePersona(text.value, last)) throw Error('Profile already validated')

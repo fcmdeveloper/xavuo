@@ -6,7 +6,7 @@ import { decode } from 'ripple-binary-codec'
 import { generate, identify } from '../src/core.ts'
 import { mine, pair, parseCode, publicCode } from '../src/envelope.ts'
 import { privateMode, selected } from '../src/realms.ts'
-import { bill, invoiceState, rippleNow } from '../src/invoices.ts'
+import { bill, invoiceState, periods, rippleNow } from '../src/invoices.ts'
 import {
   fund,
   funded,
@@ -124,10 +124,10 @@ async function trial() {
     reviewPayment(payer, { kind: 'invoice', ref: usd }, active),
     (e) => e.reason === 'payLine'
   )
-  const last = await request('XRP', '0.000002', 60, 4)
+  const last = await request('XRP', '0.000002', periods[0], 4)
   stage = 'expiry'
   const x = bill(payer, last)
-  await pause(Math.min(65000, Math.max(0, (x.date + 62 - rippleNow()) * 1000)))
+  await pause(Math.min(x.event.ttl + 5, Math.max(0, x.date + x.event.ttl + 2 - rippleNow())) * 1000)
   assert.equal(invoiceState(payer, x), 'billExpired')
   await assert.rejects(
     reviewPayment(payer, { kind: 'invoice', ref: last }, active),

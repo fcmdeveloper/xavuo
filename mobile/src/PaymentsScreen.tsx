@@ -160,7 +160,13 @@ export function PaymentsScreen({ p, t, busy, bio, verify, run, top }: Props) {
   const recipient = (
     <>
       <T w={2}>{t(page === 'accept' ? 'payFrom' : 'payTo')}</T>
-      <Input value={address} editable={!busy} placeholder={t('address')} onChangeText={change} />
+      <Input
+        value={address}
+        editable={!busy}
+        accessibilityLabel={t('address')}
+        placeholder={t('pasteWallet')}
+        onChangeText={change}
+      />
       <Button
         alt
         disabled={busy}

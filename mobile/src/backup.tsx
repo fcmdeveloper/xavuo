@@ -151,7 +151,15 @@ export function BackupFields({
         {t(bad ? 'unknownWord' : 'wordGuide')}
       </T>
       <View
-        style={{ ...row, backgroundColor: c.surface, borderRadius: 16, paddingHorizontal: 10, minHeight: 56 }}
+        style={{
+          ...row,
+          backgroundColor: c.background,
+          borderColor: bad ? toneColor(c, 'warning') : c.accent,
+          borderWidth: 2,
+          borderRadius: 12,
+          paddingHorizontal: 10,
+          minHeight: 56,
+        }}
       >
         <T size={14} color={c.muted}>
           {t('wordNumber')} {number}

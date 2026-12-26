@@ -344,7 +344,6 @@ export function TrustScreen({
             </Touch>
           </View>
           <Input
-            outlined
             accessibilityLabel={t('lineLimit')}
             value={limit}
             keyboardType="decimal-pad"

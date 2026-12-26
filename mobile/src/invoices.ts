@@ -7,7 +7,7 @@ import { amount, scaled, PaymentError } from './payments.ts'
 import { history } from './history.ts'
 import type { Request } from './transport.ts'
 
-export const periods = [60, 3600, 86400, 604800] as const
+export const periods = [300, 3600, 86400, 604800] as const
 export type Invoice = { kind: 'invoice'; unit: 'XRP' | 'RLUSD'; value: string; ttl: number; note: string }
 export type DirectPayment = Pick<Invoice, 'unit' | 'value' | 'note'> & { kind: 'payment' }
 export type DirectIntent = DirectPayment & { to: string; pin: string }
@@ -44,7 +44,8 @@ export function isDirect(x: Letter): x is DirectLetter {
 }
 export function invoicePayload(v: Invoice) {
   validateTerms(v)
-  if (!(periods as readonly number[]).includes(v.ttl)) throw Error('Invalid duration')
+  // Keep the exact signed terms of one-minute requests in existing histories.
+  if (v.ttl !== 60 && !(periods as readonly number[]).includes(v.ttl)) throw Error('Invalid duration')
   return JSON.stringify(['invoice', v.unit, v.value, v.ttl, v.note])
 }
 export function isBill(x: Letter): x is Bill {

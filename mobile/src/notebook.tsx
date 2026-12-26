@@ -377,11 +377,11 @@ export function NoteEditor({
         />
       )}
       <ActivityInput
+        insetX={13}
+        insetY={10}
         value={content.title}
         accessibilityLabel={t('title')}
         placeholder={t('title')}
-        placeholderTextColor={c.muted}
-        selectionColor={c.accent}
         autoCorrect={false}
         spellCheck={false}
         autoComplete="off"
@@ -389,15 +389,15 @@ export function NoteEditor({
         editable={!busy}
         maxLength={80}
         onChangeText={(title) => edit({ title })}
-        style={{ fontFamily: font[2], fontSize: 26, color: c.text, padding: 0, minHeight: 48 }}
+        style={{ fontFamily: font[2], fontSize: 26, color: c.text, minHeight: 56 }}
       />
       <ActivityInput
+        insetX={13}
+        insetY={10}
         multiline
         value={content.body}
         accessibilityLabel={t('body')}
         placeholder={t('body')}
-        placeholderTextColor={c.muted}
-        selectionColor={c.accent}
         autoCorrect={false}
         spellCheck={false}
         autoComplete="off"
@@ -410,7 +410,6 @@ export function NoteEditor({
           fontSize: 17,
           lineHeight: 26,
           color: c.text,
-          padding: 0,
           minHeight: 180,
           maxHeight: 320,
           textAlignVertical: 'top',

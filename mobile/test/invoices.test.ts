@@ -5,7 +5,7 @@ import { decode, encode, encodeForSigning } from 'ripple-binary-codec'
 import { generateSeed, deriveKeypair, sign } from 'ripple-keypairs'
 import { generate, identify } from '../src/core.ts'
 import { mine, pair, parseCode, publicCode } from '../src/envelope.ts'
-import { bill, invoiceState, invoicePayload, proofFor, rippleNow } from '../src/invoices.ts'
+import { bill, invoiceState, invoicePayload, periods, proofFor, rippleNow } from '../src/invoices.ts'
 import { selectRuntime } from '../src/realms.ts'
 import { accept, merge, hash, paymentPlan, prepare, submitPayment, checkPayment } from '../src/transport.ts'
 import { messageActivity } from '../src/activity.ts'
@@ -356,3 +356,28 @@ for (const unit of ['XRP', 'RLUSD'] as const)
     )
     assert.equal(writes.length, 1)
   })
+
+test('new requests start at five minutes and legacy requests keep their original expiry', async () => {
+  assert.deepEqual(periods, [300, 3600, 86400, 604800])
+  const { p, x, event } = await fixture()
+  const legacy = { ...x, event: { ...event, ttl: 60 } }
+  assert.equal(bill({ ...p, letters: [legacy] }, legacy.hash).event.ttl, 60)
+  assert.equal(invoiceState(p, legacy, x.date + 60), 'billExpired')
+  for (const ttl of [60, 299]) {
+    await assert.rejects(prepare(from, card(to), { ...event, ttl }, entropy, 9, 298, '10'), /Invalid duration/)
+  }
+  const pending = await prepare(from, card(to), { ...event, ttl: 300 }, entropy, 9, 298, '10')
+  const row = {
+    hash: pending.hash,
+    validated: true,
+    ledger_index: 299,
+    tx_json: { ...decode(pending.blob), date: now },
+    meta: { TransactionResult: 'tesSUCCESS', delivered_amount: '1' },
+  }
+  for (const who of [from, to]) {
+    const next = merge(who, [row], 300)
+    const request = bill(next, pending.hash)
+    assert.equal(invoiceState(next, request, now + 299), 'billDue')
+    assert.equal(invoiceState(next, request, now + 300), 'billExpired')
+  }
+})

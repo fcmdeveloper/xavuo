@@ -32,7 +32,7 @@ import {
 } from './transport'
 
 const date = (n: number) => new Date((n + 946684800) * 1000).toLocaleString()
-const durations = ['billMinute', 'billHour', 'billDay', 'billWeek'] as const
+const durations = ['billFiveMinutes', 'billHour', 'billDay', 'billWeek'] as const
 type Props = {
   p: Profile
   peer: Peer
@@ -378,7 +378,6 @@ export function InvoiceScreen({ p, peer, x, payment, busy, bio, verify, t, exit,
                 {t('payValue')} · {unit}
               </T>
               <Input
-                outlined
                 editable={!busy}
                 keyboardType="decimal-pad"
                 accessibilityLabel={t('payValue') + ' · ' + unit}
@@ -391,7 +390,6 @@ export function InvoiceScreen({ p, peer, x, payment, busy, bio, verify, t, exit,
             <View style={{ gap: 6 }}>
               <T w={1}>{t('billNote')}</T>
               <Input
-                outlined
                 editable={!busy}
                 accessibilityLabel={t('billNote')}
                 value={note}

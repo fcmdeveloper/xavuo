@@ -122,21 +122,50 @@ export function Button({
   )
 }
 export const UserActivity = React.createContext<() => void>(() => {})
-export function ActivityInput(props: TextInputProps) {
+// Keep the total inset constant when the focus border grows.
+export function ActivityInput({
+  insetX = 17,
+  insetY = 17,
+  ...props
+}: TextInputProps & { insetX?: number; insetY?: number }) {
   const touch = useContext(UserActivity)
+  const c = useContext(Colors)
+  const [focused, setFocused] = useState(false)
+  const width = focused ? 2 : 1
   return (
     <TextInput
       {...props}
+      accessibilityLabel={props.accessibilityLabel ?? props.placeholder}
+      underlineColorAndroid="transparent"
+      placeholderTextColor={c.muted}
+      selectionColor={c.accent}
+      onFocus={(event) => {
+        setFocused(true)
+        props.onFocus?.(event)
+      }}
+      onBlur={(event) => {
+        setFocused(false)
+        props.onBlur?.(event)
+      }}
       onChangeText={(value) => {
         touch()
         props.onChangeText?.(value)
       }}
+      style={[
+        { backgroundColor: c.background, borderRadius: 12 },
+        props.style,
+        {
+          borderWidth: width,
+          borderColor: focused ? c.accent : c.muted,
+          paddingHorizontal: insetX - width,
+          paddingVertical: insetY - width,
+        },
+      ]}
     />
   )
 }
-export function Input({ outlined = false, ...props }: TextInputProps & { outlined?: boolean }) {
-  const c = useContext(Colors),
-    [focus, set] = useState(false)
+export function Input(props: TextInputProps) {
+  const c = useContext(Colors)
   return (
     <ActivityInput
       {...props}
@@ -145,19 +174,10 @@ export function Input({ outlined = false, ...props }: TextInputProps & { outline
       spellCheck={false}
       autoComplete="off"
       importantForAutofill="noExcludeDescendants"
-      onFocus={() => set(true)}
-      onBlur={() => set(false)}
-      placeholderTextColor={c.muted}
-      selectionColor={c.accent}
       style={{
         fontFamily: font[0],
         color: c.text,
         fontSize: 16,
-        borderWidth: outlined && focus ? 2 : 1,
-        borderColor: focus ? c.accent : outlined ? c.muted : c.surface,
-        padding: outlined && focus ? 15 : 16,
-        backgroundColor: outlined ? c.background : c.surface,
-        borderRadius: 12,
         minHeight: props.multiline ? 120 : 56,
         textAlignVertical: props.multiline ? 'top' : 'center',
       }}

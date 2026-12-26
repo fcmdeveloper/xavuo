@@ -13,7 +13,7 @@ Un pago directo usa un solo Payment con el importe elegido más la comisión de 
 ### Solicitar un pago
 
 1. Abre un chat directo con un contacto verificado. Toca el icono de recibo junto a **⋮** o entra en **⋮ → Pagos en el chat → Solicitar pago**.
-2. Elige XRP o RLUSD, introduce un importe positivo con hasta seis decimales y añade un concepto opcional de hasta 80 caracteres. La vigencia empieza al validarse la solicitud y puede ser de un minuto, una hora, 24 horas o siete días. Revisa la cuenta y el coste antes de confirmar.
+2. Elige XRP o RLUSD, introduce un importe positivo con hasta seis decimales y añade un concepto opcional de hasta 80 caracteres. La vigencia empieza al validarse la solicitud y puede ser de cinco minutos, una hora, 24 horas o siete días. Las solicitudes anteriores de un minuto conservan su plazo original. Revisa la cuenta y el coste antes de confirmar.
 3. Quien recibe la solicitud puede tocar la tarjeta y elegir **Revisar pago**. Revisa el activo, el importe, las direcciones y la comisión. Pagar requiere PIN o biometría incluso con el envío inmediato de mensajes activado. Para RLUSD ambas cuentas necesitan una línea de confianza con el [emisor de Testnet publicado por Ripple](https://docs.ripple.com/products/stablecoin/developer-resources/rlusd-on-the-xrpl). Se comprueba el saldo del pagador y la capacidad de recepción.
 4. Abre la misma tarjeta para ver el estado y el comprobante. Si la conexión se interrumpe, usa **Actualizar estado del pago**. La comprobación consulta el historial sin volver a enviar fondos.
 
@@ -37,7 +37,7 @@ En Testnet, **Cerrar línea** permite revisar una línea ordinaria sin saldo y p
 
 ### Validación en Testnet
 
-Se confirmó una solicitud pagada en XRP con comprobante en iPhone y Android. Las pruebas locales cubren además pagos directos en ambos activos con respuestas de red simuladas, recuperación tras pérdida de respuesta, alteraciones de importe y cierre de líneas de saldo cero. También comprueban que si la red ya refleja un depósito al terminar la autenticación, se cancela el cierre antes de firmar. El estado del ledger aún puede cambiar entre la última consulta y la validación.
+En iPhone y Android se confirmaron una solicitud pagada en XRP, un pago directo en XRP con el mismo hash en ambos comprobantes y el vencimiento de una solicitud sin opción de pago. La prueba física del vencimiento utilizó la versión anterior de un minuto. Las pruebas locales cubren además pagos directos en ambos activos con respuestas de red simuladas, recuperación tras pérdida de respuesta, alteraciones de importe y cierre de líneas de saldo cero. También comprueban que si la red ya refleja un depósito al terminar la autenticación, se cancela el cierre antes de firmar. El estado del ledger aún puede cambiar entre la última consulta y la validación.
 
 Con dos cuentas efímeras se validaron cuatro operaciones con 40 drops de comisión total. La solicitud de XRP se registró en el ledger 819736 y el pago de 2 drops en el 819741. Ambos participantes obtuvieron el mismo comprobante. El cliente bloqueó el segundo intento, el pago de la solicitud de RLUSD del 819745 sin línea de confianza y el de la solicitud del 819749 tras vencer. La liquidación de RLUSD se verificó con transacciones firmadas y respuestas simuladas en pruebas locales. Falta validarla con saldo del emisor en Testnet.
 
@@ -435,7 +435,7 @@ La edición enlaza el hash de la versión anterior dentro del contenido cifrado.
 ### Primera solicitud entre dos identidades distintas
 
 1. Activa las cuentas de prueba según las instrucciones siguientes. En el segundo teléfono, abre **Mensajes → Solicitudes → Recibir solicitudes** si todavía no hay contactos verificados. Con contactos, la recepción se activa por defecto. Puedes pausarla sin interrumpir los chats existentes. Al reanudar, se vuelve a consultar el historial.
-2. En el primer teléfono, toca **+**, escanea el QR del segundo y compara la huella completa. Al confirmar la coincidencia se abre una conversación vacía. Pulsa **Enviar solicitud** y confirma el coste. Muestra después tu QR desde los detalles del chat.
+2. En el primer teléfono, toca **+**, escanea el QR de contacto del segundo o pega su código público de XAVUO y compara la huella completa. La dirección XRPL sola carece de las claves públicas del chat. Al confirmar la coincidencia se abre una conversación vacía. Pulsa **Enviar solicitud** y confirma el coste. Muestra después tu QR desde **Mi identidad → Mi QR público**.
 3. En el segundo teléfono, abre **Solicitudes**. El primer envío compatible de una cuenta desconocida, incluso un texto, queda apartado. Solo se muestra la dirección. Usa **Verificar QR**, compara la huella completa del primer teléfono y acepta. La app autentica el contenido con la tarjeta y recupera el historial disponible. La aceptación es local y no genera un pago ni un acuse.
 4. **Rechazar** descarta la solicitud hasta esa secuencia. **Bloquear** filtra también las futuras de esa dirección mientras siga bloqueada. Son decisiones locales y no borran transacciones. Hay espacio para 32 remitentes pendientes y una entrada por dirección. Si se llena, libera espacio y vuelve a consultar el historial. Al verificar una cuenta se pueden recuperar también sus mensajes anteriores.
 
