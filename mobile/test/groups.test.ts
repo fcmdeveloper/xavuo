@@ -641,7 +641,7 @@ test('signed MLS admission, ledger envelopes, removal and read-only history reco
   await assert.rejects(sealPost(removal.a, s, 'General', 'No', 'c'.repeat(32), operate))
   const rotated = await enroll(removal.a, s, '', operate, rng, true)
   const commit = room(rotated, s).out!
-  const survivor = await enroll(notified.b, s, commit, operate, rng, true)
+  const survivor = await receiveCode(notified.b, s, joinFrames(frames(commit).join('\n')), operate, rng)
   await assert.rejects(enroll(removal.b, s, commit, operate, rng, true))
   await assert.rejects(enroll(survivor, s, commit, operate, rng, true))
   const second = await sealPost(rotated, s, 'General', 'Lake 2', 'd'.repeat(32), operate)
@@ -666,4 +666,68 @@ test('signed MLS admission, ledger envelopes, removal and read-only history reco
   assert.throws(() => restoreHistory(c, s, backup))
   assert.throws(() => restoreHistory(b, { ...s, id: 'b'.repeat(32) }, backup))
   assert.throws(() => restoreHistory(b, s, backup.slice(0, -12)))
+})
+
+import { frames, joinFrames } from '../src/mlsQR.ts'
+import { receiveCode, enrollmentStatus } from '../src/epochs.ts'
+import qrcode from 'qrcode-generator'
+test('an existing offer and the owner reply can be scanned without manual assembly', async () => {
+  const path = '../../experiments/groups/epochs.mjs'
+  const { operate } = await import(path)
+  const { a, b, s } = await joined()
+  const proposer = await propose(b, s, operate)
+  const qr = (p: Profile) => {
+    assert.equal(enrollmentStatus(p, s)?.shareable, true)
+    const code = room(p, s).out!
+    const parts = frames(code)
+    assert.ok(parts.length > 1)
+    for (const part of parts) {
+      assert.ok(part.length <= 430)
+      const symbol = qrcode(0, 'M')
+      symbol.addData(part, 'Byte')
+      symbol.make()
+      assert.ok(symbol.getModuleCount() < 100)
+    }
+    assert.throws(() => joinFrames(parts.slice(1).join('\n')))
+    assert.throws(() => joinFrames([...parts, parts[0]].join('\n')))
+    assert.throws(() => joinFrames([...parts].reverse().join('\n')))
+    assert.throws(() => joinFrames(parts.join('\n').replace('XVM1', 'XVM2')))
+    return joinFrames(parts.join('\n'))
+  }
+  const offer = qr(proposer)
+  assert.equal(offer, room(proposer, s).out)
+  await assert.rejects(receiveCode(a, { ...s, id: 'f'.repeat(32) }, offer, operate, rng))
+  const owner = await receiveCode(a, s, offer, operate, rng)
+  const reply = qr(owner)
+  const member = await receiveCode(proposer, s, reply, operate, rng)
+  assert.equal(room(member, s).live!.group, room(owner, s).live!.group)
+  assert.equal(room(member, s).pending, undefined)
+  await assert.rejects(receiveCode(member, s, reply, operate, rng))
+  await assert.rejects(receiveCode(owner, s, offer, operate, rng))
+  assert.throws(() => frames('XVH1.backup!'))
+  assert.throws(() => joinFrames('XVM1:invalid'))
+})
+test('the owner combines verified member codes across restarts and ignores duplicate scans', async () => {
+  const path = '../../experiments/groups/epochs.mjs'
+  const { operate } = await import(path)
+  const { a, b, c, s } = await three()
+  const one = await propose(b, s, operate),
+    two = await propose(c, s, operate)
+  const code = room(one, s).out!
+  const part = await receiveCode(a, s, code, operate, rng)
+  const again = await receiveCode(JSON.parse(JSON.stringify(part)), s, code, operate, rng)
+  assert.deepEqual(enrollmentStatus(again, s)?.received, [b.account])
+  assert.equal(room(again, s).live, undefined)
+  const other = room(two, s).out!
+  const bad = other.slice(0, -8) + 'AAAAAA=='
+  await assert.rejects(receiveCode(again, s, bad, operate, rng))
+  await assert.rejects(receiveCode({ ...again, blocked: [c.account] }, s, other, operate, rng))
+  const owner = await receiveCode(again, s, other, operate, rng)
+  assert.equal(room(owner, s).offers, undefined)
+  assert.equal(room(owner, s).live?.people.length, 3)
+  const reply = joinFrames(frames(room(owner, s).out!).join('\n'))
+  for (const p of [one, two]) {
+    const member = await receiveCode(p, s, reply, operate, rng)
+    assert.equal(room(member, s).live?.group, room(owner, s).live?.group)
+  }
 })

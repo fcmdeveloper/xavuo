@@ -109,7 +109,9 @@ class XavuoDevice(private val app: ReactApplicationContext) : ReactContextBaseJa
     }
   }
 
-  @ReactMethod fun scan(p: Promise) {
+  @ReactMethod fun scan(p: Promise) = startScanner(false, p)
+  @ReactMethod fun scanMLS(p: Promise) = startScanner(true, p)
+  private fun startScanner(group: Boolean, p: Promise) {
     app.runOnUiQueueThread {
       val host = app.currentActivity
       if (host == null || scanner != null) {
@@ -121,7 +123,19 @@ class XavuoDevice(private val app: ReactApplicationContext) : ReactContextBaseJa
         val view = BarcodeView(host)
         view.decoderFactory = DefaultDecoderFactory(listOf(BarcodeFormat.QR_CODE))
         dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        dialog.setContentView(view)
+        val progress = android.widget.TextView(host)
+        if (group) {
+          val layout = android.widget.FrameLayout(host)
+          layout.addView(view)
+          progress.text = "XAVUO  ·  MLS"
+          progress.textSize = 17f
+          progress.setTextColor(android.graphics.Color.WHITE)
+          progress.setBackgroundColor(0xCC101820.toInt())
+          progress.gravity = android.view.Gravity.CENTER
+          progress.setPadding(16, 24, 16, 24)
+          layout.addView(progress, android.widget.FrameLayout.LayoutParams(-1, -2, android.view.Gravity.BOTTOM))
+          dialog.setContentView(layout)
+        } else dialog.setContentView(view)
         var result: String? = null
         dialog.setOnDismissListener {
           view.pause()
@@ -132,7 +146,28 @@ class XavuoDevice(private val app: ReactApplicationContext) : ReactContextBaseJa
         scanner = dialog
         val size = (host.resources.displayMetrics.widthPixels * .90).toInt()
         dialog.window?.setLayout(size, size)
-        view.decodeSingle { code ->
+        if (group) {
+          var transfer: String? = null
+          val frames = mutableMapOf<Int,String>()
+          view.decodeContinuous { code ->
+            if (scanner !== dialog || code.text.length > 430) return@decodeContinuous
+            val parts = code.text.split(':')
+            if (parts.size != 5 || parts[0] != "XVM1" || parts[1].length != 24 ||
+                parts[4].length !in 1..384) return@decodeContinuous
+            val count = parts[2].toIntOrNull() ?: return@decodeContinuous
+            val index = parts[3].toIntOrNull() ?: return@decodeContinuous
+            val id = parts[1] + ":" + count
+            if (count !in 1..96 || index !in 0 until count || frames.containsKey(index) ||
+                (transfer != null && transfer != id)) return@decodeContinuous
+            transfer = id
+            frames[index] = code.text
+            progress.text = "MLS  ·  " + frames.size + " / " + count
+            if (frames.size == count) {
+              result = (0 until count).joinToString("\n") { frames.getValue(it) }
+              dialog.dismiss()
+            }
+          }
+        } else view.decodeSingle { code ->
           result = code.text.take(151)
           dialog.dismiss()
         }

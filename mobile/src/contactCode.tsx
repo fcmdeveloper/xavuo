@@ -9,7 +9,7 @@ import { T, row, Button } from './ui'
 import type { Profile } from './core'
 import type { Tr } from './workspace'
 
-function QR({ code }: { code: string }) {
+export function QR({ code, width = 240 }: { code: string; width?: number }) {
   const { path, size } = useMemo(() => {
     const qr = qrcode(0, 'M')
     qr.addData(code, 'Byte')
@@ -22,7 +22,7 @@ function QR({ code }: { code: string }) {
   }, [code])
   return (
     <View style={{ backgroundColor: '#fff', alignSelf: 'center', borderRadius: 12, overflow: 'hidden' }}>
-      <Svg width={240} height={240} viewBox={'-4 -4 ' + size + ' ' + size}>
+      <Svg width={width} height={width} viewBox={'-4 -4 ' + size + ' ' + size}>
         <Path d={path} fill="#101820" />
       </Svg>
     </View>

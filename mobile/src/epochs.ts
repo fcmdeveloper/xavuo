@@ -30,6 +30,7 @@ export type Room = {
   pending?: Package
   out?: string
   used?: string[]
+  offers?: Record<string, string>
   history?: Record<string, Archive>
 }
 export type Worker = (request: Record<string, unknown>) => Promise<any>
@@ -108,6 +109,95 @@ export async function propose(p: Profile, s: Space, worker: Worker) {
     out: sign(p, s, 'package', [revisions[people.indexOf(p.account)], pub]),
   })
 }
+function offer(p: Profile, s: Space, line: string, people: string[], revisions: string[]) {
+  check(line.length <= 2048)
+  const {
+    account,
+    data: [revision, pub],
+  } = verify(p, s, line, 'package')
+  check(
+    people.indexOf(account) > 0 &&
+      revision === revisions[people.indexOf(account)] &&
+      typeof pub === 'string' &&
+      !room(p, s).used?.includes(hash(pub))
+  )
+  return { account, pub }
+}
+// Keep partial collections in the encrypted profile, never in a shared clipboard.
+export async function receiveCode(p: Profile, s: Space, input: string, worker: Worker, entropy: Entropy) {
+  const code = input.trim()
+  check(code.length <= 36864)
+  const r = room(p, s)
+  if (p.account !== s.owner) {
+    // Read the type only to route it. enroll still verifies the signature, sender, roster and epoch.
+    const type = JSON.parse(utf8.encode(base64.decode(code.split('.')[0])))[2]
+    check(type === 'welcome' || type === 'commit')
+    return enroll(p, s, code, worker, entropy, type === 'commit')
+  }
+  const { people, revisions } = membership(p, s)
+  const offers: Record<string, string> = {}
+  for (const old of Object.values(r.offers ?? {})) {
+    try {
+      offers[offer(p, s, old, people, revisions).account] = old
+    } catch {
+      /* stale grant */
+    }
+  }
+  const lines = code.split(/\s+/)
+  check(lines.length <= people.length - 1)
+  for (const line of lines) {
+    const { account } = offer(p, s, line, people, revisions)
+    offers[account] = line
+  }
+  if (Object.keys(offers).length < people.length - 1) return update(p, s, { ...r, offers })
+  return enroll(
+    p,
+    s,
+    people
+      .slice(1)
+      .map((a) => offers[a])
+      .join('\n'),
+    worker,
+    entropy
+  )
+}
+export function enrollmentStatus(p: Profile, s: Space) {
+  const r = room(p, s)
+  try {
+    const { people, revisions } = membership(p, s)
+    const current = r.live
+    const rotate =
+      !!current &&
+      current.people.length === people.length + 1 &&
+      people.every((a) => current.people.includes(a))
+    const received = Object.values(r.offers ?? {}).flatMap((code) => {
+      try {
+        return [offer(p, s, code, people, revisions).account]
+      } catch {
+        return []
+      }
+    })
+    let shareable = false
+    if (r.out) {
+      if (p.account === s.owner && current) {
+        matches(p, s, current)
+        shareable = true
+      } else if (p.account !== s.owner && r.pending) {
+        const [d, k, t, a, [revision, pub]] = JSON.parse(utf8.encode(base64.decode(r.out.split('.')[0])))
+        shareable =
+          d === domain &&
+          k === key(s) &&
+          t === 'package' &&
+          a === p.account &&
+          revision === revisions[people.indexOf(a)] &&
+          pub === r.pending.pub
+      }
+    }
+    return { received, total: people.length - 1, rotate, shareable }
+  } catch {
+    return undefined
+  }
+}
 // The owner authenticates each participant's package against the verified card and grant.
 // Only a signed Welcome or Commit and public packages leave the issuing device.
 export async function enroll(
@@ -146,16 +236,7 @@ export async function enroll(
     check(lines.length === people.length - 1)
     const byAccount = new Map<string, string>()
     for (const line of lines) {
-      const {
-        account,
-        data: [revision, pub],
-      } = verify(p, s, line, 'package')
-      check(
-        people.indexOf(account) > 0 &&
-          revision === revisions[people.indexOf(account)] &&
-          typeof pub === 'string' &&
-          !r.used?.includes(hash(pub))
-      )
+      const { account, pub } = offer(p, s, line, people, revisions)
       byAccount.set(account, pub)
     }
     const own: Package = await worker({ op: 'package', me })

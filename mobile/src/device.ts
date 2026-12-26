@@ -6,6 +6,7 @@ import { base64, utf8 } from '@scure/base'
 import { encodeProfile, decodeProfile, type Profile, type Session } from './core'
 
 const native = NativeModules.XavuoDevice as {
+  scanMLS(): Promise<string | null>
   mls(input: string): Promise<string | false>
   copyAddress(address: string): Promise<boolean>
   requestBadge(): Promise<boolean>
@@ -283,4 +284,12 @@ export const runMLS: import('./epochs').Worker = async (q) => {
   const value = await native.mls(base64.encode(utf8.decode(JSON.stringify(q))))
   if (typeof value !== 'string') throw Error('MLS unavailable')
   return JSON.parse(utf8.encode(base64.decode(value)))
+}
+
+export async function scanMLS() {
+  if (Platform.OS === 'android') {
+    const status = await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.CAMERA)
+    if (status !== PermissionsAndroid.RESULTS.GRANTED) throw Error('Camera')
+  }
+  return native.scanMLS()
 }

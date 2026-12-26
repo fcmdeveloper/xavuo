@@ -57,6 +57,12 @@ final class XavuoDevice: NSObject {
     }
   }
   @objc func scan(_ resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
+    startScanner(false, resolve, reject)
+  }
+  @objc func scanMLS(_ resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
+    startScanner(true, resolve, reject)
+  }
+  private func startScanner(_ group: Bool, _ resolve: @escaping RCTPromiseResolveBlock, _ reject: @escaping RCTPromiseRejectBlock) {
     AVCaptureDevice.requestAccess(for: .video) { granted in
       DispatchQueue.main.async {
         guard granted, UIApplication.shared.applicationState == .active,
@@ -65,6 +71,7 @@ final class XavuoDevice: NSObject {
           return
         }
         let vc = ContactScanner()
+        vc.group = group
         vc.modalPresentationStyle = .fullScreen
         vc.result = { value in resolve(value) }
         host.present(vc, animated: true)
@@ -363,6 +370,10 @@ final class XavuoDevice: NSObject {
 
 private final class ContactScanner: UIViewController, AVCaptureMetadataOutputObjectsDelegate {
   var result: ((String?) -> Void)?
+  var group = false
+  private var transfer: String?
+  private var frames: [Int: String] = [:]
+  private let progress = UILabel()
   private let camera = AVCaptureSession()
   private let queue = DispatchQueue(label: "com.xavuo.testnet.scan")
   private lazy var preview = AVCaptureVideoPreviewLayer(session: camera)
@@ -375,11 +386,22 @@ private final class ContactScanner: UIViewController, AVCaptureMetadataOutputObj
     view.layer.addSublayer(preview)
     closeButton.addTarget(self, action: #selector(cancel), for: .touchUpInside)
     view.addSubview(closeButton)
+    if group {
+      progress.text = "XAVUO  ·  MLS"
+      progress.backgroundColor = UIColor.black.withAlphaComponent(0.8)
+      progress.textColor = .white
+      progress.font = .monospacedDigitSystemFont(ofSize: 17, weight: .semibold)
+      progress.textAlignment = .center
+      progress.layer.cornerRadius = 20
+      progress.clipsToBounds = true
+      view.addSubview(progress)
+    }
     NotificationCenter.default.addObserver(self, selector: #selector(cancel),
       name: UIApplication.didEnterBackgroundNotification, object: nil)
   }
   override func viewDidLayoutSubviews() {
     super.viewDidLayoutSubviews()
+    progress.frame = CGRect(x: view.bounds.midX - 90, y: view.bounds.height - view.safeAreaInsets.bottom - 80, width: 180, height: 44)
     preview.frame = view.bounds
     closeButton.frame = CGRect(x: 18, y: view.safeAreaInsets.top + 10, width: 44, height: 44)
   }
@@ -406,7 +428,20 @@ private final class ContactScanner: UIViewController, AVCaptureMetadataOutputObj
   func metadataOutput(_ output: AVCaptureMetadataOutput, didOutput objects: [AVMetadataObject],
                       from connection: AVCaptureConnection) {
     if let value = (objects.first as? AVMetadataMachineReadableCodeObject)?.stringValue {
-      finish(String(value.prefix(151)))
+      guard group else { finish(String(value.prefix(151))); return }
+      guard result != nil, value.utf8.count <= 430 else { return }
+      let parts = value.split(separator: ":", omittingEmptySubsequences: false)
+      guard parts.count == 5, parts[0] == "XVM1", parts[1].count == 24,
+            let count = Int(parts[2]), (1...96).contains(count),
+            let index = Int(parts[3]), (0..<count).contains(index), (1...384).contains(parts[4].utf8.count) else { return }
+      let identifier = String(parts[1]) + ":" + String(count)
+      guard transfer == nil || transfer == identifier, frames[index] == nil else { return }
+      transfer = identifier
+      frames[index] = value
+      progress.text = "MLS  ·  \(frames.count) / \(count)"
+      if frames.count == count {
+        finish((0..<count).compactMap { frames[$0] }.joined(separator: "\n"))
+      }
     }
   }
 }

@@ -13,7 +13,7 @@
 	<key>NSFaceIDUsageDescription</key>
 	<string>Desbloquea tu perfil local de XAVUO Testnet con Face ID.</string>
 	<key>NSCameraUsageDescription</key>
-	<string>Scan a public XAVUO Testnet contact QR code on this device.</string>
+	<string>Scan XAVUO Testnet contact and group encryption QR codes on this device.</string>
 	<key>CADisableMinimumFrameDurationOnPhone</key>
 	<true/>
 	<key>CFBundleDevelopmentRegion</key>
