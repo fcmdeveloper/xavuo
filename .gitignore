@@ -1,0 +1,33 @@
+# Dependencies and build output
+node_modules/
+dist/
+build/
+coverage/
+*.tsbuildinfo
+
+# Native build output
+android/.gradle/
+android/app/build/
+ios/Pods/
+ios/build/
+target/
+
+# Secrets and local configuration
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.mobileprovision
+secrets/
+
+# Logs, caches, and temporary evidence
+*.log
+.DS_Store
+.cache/
+tmp/
+
+# Editors
+.idea/
+.vscode/

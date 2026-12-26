@@ -1,0 +1,16 @@
+{
+  "name": "xavuo",
+  "private": true,
+  "type": "module",
+  "packageManager": "npm@10.9.9",
+  "engines": { "node": "22.23.4" },
+  "scripts": {
+    "test": "node --experimental-strip-types --test experiments/xrpl-transport/test/*.test.ts",
+    "typecheck": "tsc --noEmit",
+    "probe": "node --experimental-strip-types experiments/xrpl-transport/src/probe.ts",
+    "trial": "node --experimental-strip-types experiments/xrpl-transport/src/trial.ts",
+    "recover": "node --experimental-strip-types experiments/xrpl-transport/src/recover.ts"
+  },
+  "dependencies": { "xrpl": "6.0.0" },
+  "devDependencies": { "@types/node": "22.20.8", "typescript": "7.1.2" }
+}
