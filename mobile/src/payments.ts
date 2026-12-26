@@ -10,6 +10,7 @@ import { readNFTs } from './nfts.ts'
 import { realm } from './realms.ts'
 
 export type PaymentJob = {
+  directTo?: string
   invoice?: string
   hash: string
   first: number
@@ -305,7 +306,7 @@ export async function plan(call: Request, p: Profile, input: Intent, min: number
     minimum: xrp(base),
   }
 }
-export type Review = Awaited<ReturnType<typeof plan>>
+export type Review = Awaited<ReturnType<typeof plan>> & { direct?: import('./invoices.ts').DirectIntent }
 export function sameReview(a: Review, b: Review) {
   return (
     b.ledger >= a.ledger &&

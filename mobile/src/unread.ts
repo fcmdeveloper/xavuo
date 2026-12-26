@@ -8,7 +8,7 @@ export function unreadCounts(p: Profile) {
     if (
       !unseen.delete(letter.hash) ||
       letter.to !== p.account ||
-      (letter.event && letter.event.kind !== 'invoice') ||
+      (letter.event && letter.event.kind !== 'invoice' && letter.event.kind !== 'payment') ||
       p.blocked?.includes(letter.from)
     )
       continue

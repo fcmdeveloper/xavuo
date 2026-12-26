@@ -1,9 +1,19 @@
 export const languages = ['English', 'Español', 'Deutsch']
 export const strings = {
   billTitle: ['Payment request', 'Solicitud de pago', 'Zahlungsanfrage'],
+  chatPayments: ['Chat payments', 'Pagos en el chat', 'Zahlungen im Chat'],
+  directPay: ['Send payment', 'Enviar pago', 'Zahlung senden'],
+  directSent: ['Payment sent', 'Pago enviado', 'Zahlung gesendet'],
+  directReceived: ['Payment received', 'Pago recibido', 'Zahlung erhalten'],
+  directPublic: [
+    'The amount, addresses and fee will be public on Testnet. The note stays encrypted. This payment is independent of any pending requests.',
+    'El importe, las direcciones y la comisión serán públicos en Testnet. El concepto viaja cifrado. Este pago es independiente de las solicitudes pendientes.',
+    'Betrag, Adressen und Gebühr sind im Testnet öffentlich. Die Notiz bleibt verschlüsselt. Offene Anfragen bleiben unbezahlt.',
+  ],
   billNew: ['Request payment', 'Solicitar pago', 'Zahlung anfordern'],
   billSend: ['Send request', 'Enviar solicitud', 'Anfrage senden'],
   billFor: ['Request from', 'Solicitar a', 'Anfordern von'],
+  payNote: ['Note', 'Concepto', 'Notiz'],
   billNote: ['Note (optional)', 'Concepto (opcional)', 'Notiz (optional)'],
   billAmountHint: ['0.00', '0,00', '0,00'],
   billNoteHint: ['e.g. Dinner', 'Por ejemplo, cena', 'Z. B. Abendessen'],
@@ -1354,6 +1364,28 @@ export const strings = {
     'The maximum balance you accept through payments for this token and issuer. With a limit of 1,000 and a balance of 300, you can receive 700 more. This does not buy tokens or allow withdrawals.',
     'Saldo máximo que aceptas mediante pagos de este token y emisor. Con límite de 1.000 y saldo de 300 puedes recibir 700 más. Abrir la línea no compra tokens ni autoriza retiros.',
     'Maximaler Saldo für eingehende Zahlungen dieses Tokens und Emittenten. Bei einem Limit von 1.000 und einem Bestand von 300 kannst du weitere 700 empfangen. Das ist kein Kauf und keine Abhebungserlaubnis.',
+  ],
+  closeLine: ['Close trust line', 'Cerrar línea', 'Vertrauenslinie schließen'],
+  lineClosed: ['Trust line closed', 'Línea cerrada', 'Vertrauenslinie geschlossen'],
+  lineZero: [
+    'Your limit is zero. The line is still on XRPL.',
+    'Tu límite está a cero. La línea sigue en XRPL.',
+    'Dein Limit ist null. Die Linie bleibt auf XRPL.',
+  ],
+  lineChanged: [
+    'Trust line changed. Refresh before continuing.',
+    'La línea cambió. Actualiza antes de continuar.',
+    'Die Linie wurde geändert. Bitte aktualisieren.',
+  ],
+  lineHasFunds: [
+    'The balance must be zero to close this line.',
+    'Para cerrar esta línea el saldo debe ser cero.',
+    'Zum Schließen muss der Saldo null sein.',
+  ],
+  lineCloseHelp: [
+    'Your limit will change to zero in a public TrustSet. No tokens are transferred. The line may remain visible if the other side keeps its settings.',
+    'Tu límite pasará a cero mediante un TrustSet público. No se transfieren tokens. La línea puede seguir visible si la otra parte conserva ajustes propios.',
+    'Dein Limit wird mit einem öffentlichen TrustSet auf null gesetzt. Es werden keine Token übertragen. Die Linie kann durch Einstellungen der Gegenseite sichtbar bleiben.',
   ],
   lineLimit: ['Trust limit', 'Límite de confianza', 'Vertrauenslimit'],
   lineReserve: ['Estimated added reserve', 'Reserva adicional estimada', 'Geschätzte zusätzliche Reserve'],

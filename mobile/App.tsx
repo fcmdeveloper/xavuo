@@ -2262,6 +2262,8 @@ function Client({ restart }: { restart: () => void }) {
           session && (
             <TrustScreen
               p={profile}
+              bio={biometric}
+              verify={verifyAction}
               t={t}
               busy={busy}
               error={error}

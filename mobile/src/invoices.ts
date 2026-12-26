@@ -1,3 +1,4 @@
+import { utf8 } from '@scure/base'
 import type { Letter, Profile } from './core.ts'
 import { encode, encodeForSigning } from 'ripple-binary-codec'
 import { deriveAddress, verify } from 'ripple-keypairs'
@@ -8,6 +9,10 @@ import type { Request } from './transport.ts'
 
 export const periods = [60, 3600, 86400, 604800] as const
 export type Invoice = { kind: 'invoice'; unit: 'XRP' | 'RLUSD'; value: string; ttl: number; note: string }
+export type DirectPayment = Pick<Invoice, 'unit' | 'value' | 'note'> & { kind: 'payment' }
+export type DirectIntent = DirectPayment & { to: string; pin: string }
+export type DirectLetter = Letter & { event: DirectPayment; date: number; fee: string }
+export const directMemo = '58565031' // XVP1
 export type Bill = Letter & { event: Invoice; date: number }
 export type Proof = { hash: string; ledger: number; date: number; fee: string }
 export type InvoiceIntent = { kind: 'invoice'; ref: string }
@@ -15,12 +20,11 @@ type Hash = (blob: string) => string
 const id = (x: unknown): x is string => typeof x === 'string' && /^[A-F0-9]{64}$/.test(x)
 const positive = (v: unknown) => Number.isSafeInteger(v) && Number(v) > 0
 export const rippleNow = () => Math.floor(Date.now() / 1000) - 946684800
-export function invoicePayload(v: Invoice) {
+function validateTerms(v: Invoice | DirectPayment) {
   if (
     !['XRP', 'RLUSD'].includes(v.unit) ||
     typeof v.value !== 'string' ||
     !/^(0|[1-9]\d{0,11})(\.\d{0,5}[1-9])?$/.test(v.value) ||
-    !(periods as readonly number[]).includes(v.ttl) ||
     typeof v.note !== 'string' ||
     v.note.length > 80 ||
     v.note !== v.note.trim() ||
@@ -28,6 +32,19 @@ export function invoicePayload(v: Invoice) {
   )
     throw Error('Invalid invoice')
   amount(v.value, v.unit === 'RLUSD')
+}
+export function directPayload(v: DirectPayment, sequence: number) {
+  validateTerms(v)
+  if (!positive(sequence) || sequence > 0xffffffff) throw Error('Sequence')
+  const text = JSON.stringify(['payment', v.unit, v.value, v.note, sequence])
+  return text + ' '.repeat(640 - utf8.decode(text).length)
+}
+export function isDirect(x: Letter): x is DirectLetter {
+  return x.event?.kind === 'payment' && id(x.hash) && positive(x.ledger) && positive(x.date) && !!x.fee
+}
+export function invoicePayload(v: Invoice) {
+  validateTerms(v)
+  if (!(periods as readonly number[]).includes(v.ttl)) throw Error('Invalid duration')
   return JSON.stringify(['invoice', v.unit, v.value, v.ttl, v.note])
 }
 export function isBill(x: Letter): x is Bill {
@@ -54,7 +71,7 @@ export function invoiceState(p: Profile, x: Bill, now = rippleNow()) {
   if (p.failedInvoice === x.hash) return 'billFailed'
   return 'billDue'
 }
-function exact(value: any, event: Invoice) {
+function exact(value: any, event: Invoice | DirectPayment) {
   if (event.unit === 'XRP') return value === amount(event.value)
   return (
     value?.issuer === rlusd.issuer &&
@@ -66,32 +83,41 @@ function exact(value: any, event: Invoice) {
 // A receipt must match the exact request, the reverse route, the payment
 // signature, and the validated amount actually delivered. Never trust the label.
 export function proofFor(x: Bill, r: any, upper: number, hash: Hash): Proof | undefined {
+  if (r?.tx_json?.InvoiceID !== x.hash || r.ledger_index <= x.ledger || r.tx_json.date < x.date) return
+  return paymentProof(x.event, x.to, x.from, r, upper, hash)
+}
+export function paymentProof(
+  event: Invoice | DirectPayment,
+  from: string,
+  to: string,
+  r: any,
+  upper: number,
+  hash: Hash
+): Proof | undefined {
   try {
     const tx = r?.tx_json,
       m = r?.meta
     if (
       r?.validated !== true ||
       !positive(r.ledger_index) ||
-      r.ledger_index <= x.ledger ||
       r.ledger_index > upper ||
       !id(r.hash) ||
       m?.TransactionResult !== 'tesSUCCESS' ||
       tx?.TransactionType !== 'Payment' ||
-      tx.InvoiceID !== x.hash ||
-      tx.Account !== x.to ||
-      tx.Destination !== x.from ||
+      (event.kind === 'payment' && tx.InvoiceID !== undefined) ||
+      tx.Account !== from ||
+      tx.Destination !== to ||
       !positive(tx.date) ||
-      tx.date < x.date ||
       (tx.Flags !== undefined && tx.Flags !== 0 && tx.Flags !== 0x80000000) ||
       tx.Paths !== undefined ||
       tx.DeliverMin !== undefined ||
       tx.DestinationTag !== undefined ||
       !/^[0-9]{1,17}$/.test(tx.Fee) ||
       typeof tx.Fee !== 'string' ||
-      !exact(m.delivered_amount, x.event) ||
-      !exact(tx.DeliverMax ?? tx.Amount, x.event) ||
-      (tx.Amount !== undefined && !exact(tx.Amount, x.event)) ||
-      (tx.SendMax !== undefined && (x.event.unit === 'XRP' || !exact(tx.SendMax, x.event)))
+      !exact(m.delivered_amount, event) ||
+      !exact(tx.DeliverMax ?? tx.Amount, event) ||
+      (tx.Amount !== undefined && !exact(tx.Amount, event)) ||
+      (tx.SendMax !== undefined && (event.unit === 'XRP' || !exact(tx.SendMax, event)))
     )
       return
     const { DeliverMax, TxnSignature, ...fields } = tx

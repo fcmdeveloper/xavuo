@@ -4,7 +4,16 @@ import { T, Button, Input, row, spread } from './ui'
 import { Icon, Colors, Touch, Rise } from './motion'
 import { DialogContext, toneColor } from './dialog'
 import { Authorization, type Verify } from './Authorization'
-import { type Invoice, type Bill, invoicePayload, invoiceState, periods, rippleNow } from './invoices'
+import {
+  isDirect,
+  type DirectLetter,
+  type Invoice,
+  type Bill,
+  invoicePayload,
+  invoiceState,
+  periods,
+  rippleNow,
+} from './invoices'
 import type { Peer, Profile } from './core'
 import type { Tr } from './workspace'
 import type { Key } from './i18n'
@@ -28,6 +37,7 @@ type Props = {
   p: Profile
   peer: Peer
   x?: Bill
+  payment?: DirectLetter
   busy: boolean
   bio: boolean
   verify: Verify
@@ -46,7 +56,7 @@ export function useInvoiceClock(enabled: boolean) {
   }, [enabled])
   return now
 }
-export function InvoiceScreen({ p, peer, x, busy, bio, verify, t, exit, price, run }: Props) {
+export function InvoiceScreen({ p, peer, x, payment, busy, bio, verify, t, exit, price, run }: Props) {
   const c = useContext(Colors),
     dialog = useContext(DialogContext)
   const [unit, pick] = useState<Invoice['unit']>('XRP'),
@@ -60,18 +70,32 @@ export function InvoiceScreen({ p, peer, x, busy, bio, verify, t, exit, price, r
   const now = useInvoiceClock(!!x)
   const address = peer.card.account,
     ref = x?.hash
+  const [direct, setDirect] = useState(false)
+  const [sent, track] = useState<string>()
+  const job = !x && !payment && p.paymentJob?.directTo === address ? p.paymentJob : undefined
+  const last = sent
+    ? p.letters?.find((l) => l.hash === sent && l.to === address && l.from === p.account)
+    : undefined
+  const paid = payment ?? (last && isDirect(last) ? last : undefined)
   const proof = ref ? p.settled?.[ref] : undefined
-  const waiting = !!ref && p.paymentJob?.invoice === ref
+  const waiting = !!job || (!!ref && p.paymentJob?.invoice === ref)
+  useEffect(() => {
+    if (job) track(job.hash)
+  }, [job?.hash])
   const state = x ? invoiceState(p, x, now) : undefined
   const blocked = p.blocked?.includes(address) || !p.peers?.some((v) => v.pin === peer.pin)
   const payable = x?.to === p.account && !blocked && !proof && !waiting && state !== 'billExpired'
   const scroll = React.useRef<React.ComponentRef<typeof ScrollView>>(null)
   useEffect(() => {
+    if (!error && !info && (review?.direct || paid || job)) {
+      const task = requestAnimationFrame(() => scroll.current?.scrollTo({ y: 0, animated: false }))
+      return () => cancelAnimationFrame(task)
+    }
     if (error || info || review) {
       const task = requestAnimationFrame(() => scroll.current?.scrollToEnd({ animated: false }))
       return () => cancelAnimationFrame(task)
     }
-  }, [error, info, review])
+  }, [error, info, review, paid?.hash, job?.hash])
   const card = { backgroundColor: c.surface, padding: 18, borderRadius: 20, gap: 12 }
   const line = (name: Key, body: string) => (
     <View style={{ gap: 4 }}>
@@ -108,8 +132,19 @@ export function InvoiceScreen({ p, peer, x, busy, bio, verify, t, exit, price, r
     }, 'payNetwork')
   }
   function refresh() {
-    if (!ref) return
+    if (!ref && !job) return
     perform(async (active, save, current) => {
+      if (job) {
+        if (current.paymentJob?.hash !== job.hash) return
+        const result = await checkPayment(current, active, save)
+        if (active() && result === 'pending') tick((n) => n + 1)
+        if (active() && (result === 'failed' || result === 'expired')) {
+          track(undefined)
+          fail(result === 'expired' ? 'payExpired' : 'payFail')
+        }
+        return
+      }
+      if (!ref) return
       if (current.paymentJob?.invoice === ref) {
         const result = await checkPayment(current, active, save)
         if (active() && result === 'pending') tick((n) => n + 1)
@@ -163,6 +198,24 @@ export function InvoiceScreen({ p, peer, x, busy, bio, verify, t, exit, price, r
     } catch {
       return fail('billNoteInvalid')
     }
+    if (direct) {
+      perform(async (active, _, current) => {
+        const q = await reviewPayment(
+          current,
+          {
+            kind: 'payment',
+            to: address,
+            pin: peer.pin,
+            value: event.value,
+            unit: event.unit,
+            note: event.note,
+          },
+          active
+        )
+        if (active()) setReview(q)
+      })
+      return
+    }
     dialog(
       t('billSend'),
       [
@@ -191,7 +244,24 @@ export function InvoiceScreen({ p, peer, x, busy, bio, verify, t, exit, price, r
       'info'
     )
   }
-  const title = proof ? 'billReceipt' : review && payable ? 'billReview' : x ? 'billTitle' : 'billNew'
+  const title =
+    proof || paid
+      ? 'billReceipt'
+      : job
+        ? 'billProcessing'
+        : review && (payable || review.direct)
+          ? 'billReview'
+          : x
+            ? 'billTitle'
+            : 'chatPayments'
+  const transfer = review?.direct
+  function changeMode(next: boolean) {
+    if (next === direct) return
+    setDirect(next)
+    fail(undefined)
+    say(undefined)
+    Keyboard.dismiss()
+  }
   const issued = (x?.event.unit ?? unit) === 'RLUSD'
   if (p.mainnet || peer.card.mainnet) return null
   return (
@@ -209,7 +279,7 @@ export function InvoiceScreen({ p, peer, x, busy, bio, verify, t, exit, price, r
         >
           <Icon name="back" color={c.accent} />
           <T color={c.accent} w={1}>
-            {t(review ? 'billTitle' : 'direct')}
+            {t(review?.direct ? 'chatPayments' : review ? 'billTitle' : 'direct')}
           </T>
         </Touch>
         <T color={c.muted} size={14}>
@@ -219,15 +289,94 @@ export function InvoiceScreen({ p, peer, x, busy, bio, verify, t, exit, price, r
       <T w={2} size={26}>
         {t(title)}
       </T>
-      {!x ? (
+      {paid ? (
+        <Rise style={card}>
+          <View style={row}>
+            <Icon name="doubleCheck" color={c.accent} />
+            <T w={2} color={c.accent}>
+              {t(paid.from === p.account ? 'directSent' : 'directReceived')}
+            </T>
+          </View>
+          <T size={28} w={2}>
+            {paid.event.value} {paid.event.unit}
+          </T>
+          {!!paid.event.note && line('payNote', paid.event.note)}
+          {line('payFrom', paid.from)}
+          {line('payTo', paid.to)}
+          {paid.event.unit === 'RLUSD' && line('payIssuer', rlusd.issuer)}
+          <T color={c.accent} w={1}>
+            {t('billValidated')} · #{paid.ledger}
+          </T>
+          <T>{date(paid.date)}</T>
+          {line('txFee', xrp(BigInt(paid.fee)))}
+          {line('billTx', paid.hash)}
+        </Rise>
+      ) : job ? (
+        <View style={card}>
+          <T>{t('payPending')}</T>
+          {line('payTo', address)}
+          {line('billTx', job.hash)}
+          <Button alt disabled={busy} label={t('billRefresh')} onPress={refresh} icon="recover" />
+        </View>
+      ) : transfer && review ? (
+        <View style={card}>
+          <T w={1}>{t('directPay')}</T>
+          <T size={28} w={2}>
+            {transfer.value} {transfer.unit}
+          </T>
+          {!!transfer.note && line('payNote', transfer.note)}
+          {line('payFrom', review.tx.Account)}
+          {line('payTo', transfer.to)}
+          {transfer.unit === 'RLUSD' && line('payIssuer', rlusd.issuer)}
+          {line('txFee', xrp(BigInt(review.tx.Fee)))}
+          {line('available', review.available)}
+          <T size={14} color={toneColor(c, 'warning')}>
+            {t('directPublic')}
+          </T>
+          <Authorization
+            t={t}
+            label={t('paySign')}
+            busy={busy}
+            bio={bio}
+            disabled={blocked || !!p.paymentJob}
+            run={(code) =>
+              perform(async (active, save, current) => {
+                const next = await submitPayment(
+                  current,
+                  transfer,
+                  review,
+                  active,
+                  () => verify(code),
+                  save,
+                  entropy
+                )
+                if (active()) {
+                  track(next.hash)
+                  setReview(undefined)
+                  edit('')
+                  write('')
+                  tick(0)
+                }
+              })
+            }
+          />
+          <Button alt label={t('cancel')} disabled={busy} onPress={() => setReview(undefined)} />
+        </View>
+      ) : !x ? (
         <>
           <View style={card}>
-            {line('billFor', address)}
+            <View style={{ ...row, gap: 6, flexWrap: 'wrap' }}>
+              {choice(t('billNew'), !direct, () => changeMode(false))}
+              {choice(t('directPay'), direct, () => changeMode(true))}
+            </View>
+            {line(direct ? 'payTo' : 'billFor', address)}
             <View style={row}>
               {(['XRP', 'RLUSD'] as const).map((u) => choice(u, unit === u, () => pick(u)))}
             </View>
             <View style={{ gap: 6 }}>
-              <T w={1}>{t('payValue')} · {unit}</T>
+              <T w={1}>
+                {t('payValue')} · {unit}
+              </T>
               <Input
                 outlined
                 editable={!busy}
@@ -251,10 +400,14 @@ export function InvoiceScreen({ p, peer, x, busy, bio, verify, t, exit, price, r
                 maxLength={80}
               />
             </View>
-            <T w={1}>{t('billDuration')}</T>
-            <View style={{ ...row, flexWrap: 'wrap', gap: 6 }}>
-              {periods.map((v, i) => choice(t(durations[i]), ttl === v, () => expire(v)))}
-            </View>
+            {!direct && (
+              <>
+                <T w={1}>{t('billDuration')}</T>
+                <View style={{ ...row, flexWrap: 'wrap', gap: 6 }}>
+                  {periods.map((v, i) => choice(t(durations[i]), ttl === v, () => expire(v)))}
+                </View>
+              </>
+            )}
           </View>
           {issued && (
             <View style={card}>
@@ -263,12 +416,12 @@ export function InvoiceScreen({ p, peer, x, busy, bio, verify, t, exit, price, r
             </View>
           )}
           <T color={c.muted} size={14}>
-            {price}
+            {direct ? t('directPublic') : price}
           </T>
           <Button
             disabled={busy || blocked || !!p.pending || !!p.paymentJob || !value}
-            icon="lock"
-            label={t('billSend')}
+            icon={direct ? 'shield' : 'lock'}
+            label={t(direct ? 'billReview' : 'billSend')}
             onPress={create}
           />
           {(p.paymentJob || p.pending) && <T>{t('movePending')}</T>}

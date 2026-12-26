@@ -1,3 +1,4 @@
+import { Authorization, type Verify } from './Authorization'
 import { financialKey } from './core.ts'
 import React, { useContext, useEffect, useState, useRef } from 'react'
 import { View, ScrollView, Keyboard, RefreshControl } from 'react-native'
@@ -13,6 +14,9 @@ import {
   quoteLine,
   openLine,
   checkLine,
+  canClose,
+  zeroBalance,
+  type Quote,
   type Line,
 } from './trust'
 import { network, type Save, type Active } from './transport'
@@ -24,12 +28,16 @@ export function TrustScreen({
   p,
   t,
   busy,
+  bio,
+  verify,
   run,
   error,
 }: {
   p: Profile
   t: Tr
   busy: boolean
+  bio: boolean
+  verify: Verify
   error?: Key
   run: (fn: (active: Active, save: Save, p: Profile) => Promise<void>, error: Key) => void
 }) {
@@ -44,8 +52,15 @@ export function TrustScreen({
     [currency, asset] = useState(''),
     [limit, amount] = useState('')
   const [notice, report] = useState<Key>()
+  const [closing, setClosing] = useState<Quote>()
   const pending = p.trustJob
-  const locked = !financialKey(p) || !!p.pending || !!p.groupQueue?.length || !!p.vaultJob
+  const locked =
+    !!p.publicJob ||
+    !!p.paymentJob ||
+    !financialKey(p) ||
+    !!p.pending ||
+    !!p.groupQueue?.length ||
+    !!p.vaultJob
   const blocked = busy || locked || !!pending || reading || !lines || failed
   const checks = useRef(0)
   const mounted = useRef(false)
@@ -97,6 +112,30 @@ export function TrustScreen({
     }, 5500)
     return () => clearTimeout(timer)
   }, [pending?.hash, busy])
+  function reviewClose(line: Line) {
+    if (p.mainnet || blocked || !canClose(line)) return
+    report(undefined)
+    run(async (active, _, current) => {
+      if (current.mainnet || current.account !== p.account) return
+      const quote = await network(
+        active,
+        (call, n) =>
+          quoteLine(
+            call,
+            current.account,
+            {
+              currency: line.currency,
+              issuer: line.account,
+              value: '0',
+            },
+            n,
+            line.limit
+          ),
+        true
+      )
+      if (active() && mounted.current) setClosing(quote)
+    }, 'trustError')
+  }
   function review() {
     Keyboard.dismiss()
     report(undefined)
@@ -151,6 +190,47 @@ export function TrustScreen({
   }
   const card = { padding: 16, borderRadius: 20, gap: 10, backgroundColor: c.surface }
   const known = (l: Line) => l.currency === rlusd.currency && l.account === rlusd.issuer
+  if (closing && !p.mainnet && !pending)
+    return (
+      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 14, padding: 18 }}>
+        <T size={24} w={2}>
+          {t('closeLine')}
+        </T>
+        <View style={card}>
+          <T w={2}>XRPL Testnet · {currencyName(closing.limit.currency)}</T>
+          <T color={c.muted}>{t('txAccount')}</T>
+          <T select>{closing.account}</T>
+          <T color={c.muted}>{t('lineIssuer')}</T>
+          <T select>{closing.limit.issuer}</T>
+          <T w={2}>
+            {t('lineLimit')} · {closing.closing} → 0
+          </T>
+          <T>
+            {t('txFee')} · {closing.fee} drops
+          </T>
+          <T color={toneColor(c, 'warning')}>{t('lineCloseHelp')}</T>
+          {!!error && <T color={toneColor(c, 'danger')}>{t(error)}</T>}
+          <Authorization
+            destructive
+            t={t}
+            label={t('closeLine')}
+            bio={bio}
+            busy={busy}
+            disabled={locked || reading || failed}
+            run={(code) =>
+              run(async (active, save, current) => {
+                await openLine(current, closing, active, save, async () => {
+                  const ok = await verify(code)
+                  return ok && active() && mounted.current
+                })
+                if (active() && mounted.current) setClosing(undefined)
+              }, 'trustError')
+            }
+          />
+          <Button alt label={t('cancel')} disabled={busy} onPress={() => setClosing(undefined)} />
+        </View>
+      </ScrollView>
+    )
   return (
     <ScrollView
       keyboardShouldPersistTaps="handled"
@@ -178,7 +258,13 @@ export function TrustScreen({
         <T color={c.muted}>{t('lineLocked')}</T>
       ) : null}
       {(error || notice) && (
-        <T color={notice === 'valid' && !error ? c.accent : toneColor(c, 'warning')}>{t(error ?? notice!)}</T>
+        <T
+          color={
+            (notice === 'valid' || notice === 'lineClosed') && !error ? c.accent : toneColor(c, 'warning')
+          }
+        >
+          {t(error ?? notice!)}
+        </T>
       )}
       {!p.mainnet && !pending && !mode && (
         <View style={{ gap: 8 }}>
@@ -258,6 +344,7 @@ export function TrustScreen({
             </Touch>
           </View>
           <Input
+            outlined
             accessibilityLabel={t('lineLimit')}
             value={limit}
             keyboardType="decimal-pad"
@@ -294,6 +381,26 @@ export function TrustScreen({
             {t('lineLimit')} · {l.limit}
           </T>
           {(l.freeze || l.freeze_peer) && <T color={toneColor(c, 'danger')}>{t('lineFrozen')}</T>}
+          {!p.mainnet &&
+            !pending &&
+            !mode &&
+            (canClose(l) ? (
+              <Button
+                alt
+                destructive
+                label={t('closeLine')}
+                disabled={blocked}
+                onPress={() => reviewClose(l)}
+              />
+            ) : !zeroBalance(l.balance) ? (
+              <T size={13} color={c.muted}>
+                {t('lineHasFunds')}
+              </T>
+            ) : zeroBalance(l.limit) ? (
+              <T size={13} color={c.muted}>
+                {t('lineZero')}
+              </T>
+            ) : null)}
           {l.no_ripple && (
             <T color={c.muted} size={13}>
               No Ripple

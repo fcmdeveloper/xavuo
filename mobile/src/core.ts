@@ -24,7 +24,7 @@ export type Invitation = Pick<Letter, 'from' | 'hash' | 'sequence' | 'ledger' | 
 }
 export type Keys = { transport: string; sign: string; box: string }
 export type Letter = {
-  event?: SocialEvent
+  event?: SocialEvent | import('./invoices.ts').DirectPayment
   id: string
   from: string
   to: string

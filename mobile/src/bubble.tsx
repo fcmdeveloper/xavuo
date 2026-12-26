@@ -210,12 +210,12 @@ export function Bubble({
                 {item.event.body}
               </T>
             )}
-            {item.event?.kind === 'invoice' && (
+            {(item.event?.kind === 'invoice' || item.event?.kind === 'payment') && (
               <View style={{ gap: 8, paddingVertical: 5, minWidth: 174 }}>
                 <View style={{ ...row, gap: 8 }}>
                   <Icon name="invoice" color={fg} size={20} />
                   <T size={14} w={1} color={fg}>
-                    {t('billTitle')}
+                    {t(item.event.kind === 'invoice' ? 'billTitle' : own ? 'directSent' : 'directReceived')}
                   </T>
                 </View>
                 <T size={23} w={2} color={fg}>

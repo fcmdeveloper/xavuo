@@ -1,3 +1,4 @@
+import { paymentProof } from './invoices.ts'
 import { encode } from 'ripple-binary-codec'
 import type { Letter } from './core.ts'
 import { hash, network, type Request, type Active } from './transport.ts'
@@ -132,7 +133,9 @@ export async function messageActivity(call: Request, account: string, letter: Le
     item.to !== letter.to ||
     item.type !== 'Payment' ||
     item.result !== 'tesSUCCESS' ||
-    r.meta.delivered_amount !== '1' ||
+    (letter.event?.kind === 'payment'
+      ? !paymentProof(letter.event, letter.from, letter.to, r, letter.ledger, hash)
+      : r.meta.delivered_amount !== '1') ||
     (account !== item.from && account !== item.to) ||
     hash(encode({ ...tx, Amount: DeliverMax ?? tx.Amount })) !== letter.hash
   )

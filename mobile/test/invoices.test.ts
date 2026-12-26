@@ -8,6 +8,8 @@ import { mine, pair, parseCode, publicCode } from '../src/envelope.ts'
 import { bill, invoiceState, invoicePayload, proofFor, rippleNow } from '../src/invoices.ts'
 import { selectRuntime } from '../src/realms.ts'
 import { accept, merge, hash, paymentPlan, prepare, submitPayment, checkPayment } from '../src/transport.ts'
+import { messageActivity } from '../src/activity.ts'
+import { unreadCounts } from '../src/unread.ts'
 import { receipt } from '../src/payments.ts'
 import { rlusd } from '../src/trust.ts'
 const entropy = async () => randomBytes(48)
@@ -240,3 +242,117 @@ test('recheck after authentication, persist before submit and reconcile lost res
   assert.equal(current.settled?.[ref].hash, job.hash)
   assert.equal(writes.length, 1)
 })
+
+for (const unit of ['XRP', 'RLUSD'] as const)
+  test(unit + ' direct chat payment, one authenticated transfer with an encrypted note', async (t) => {
+    const { p, call, x, settle } = await fixture(unit)
+    const input = {
+      kind: 'payment' as const,
+      to: a.account,
+      pin: card(a).pin,
+      unit,
+      value: '0.01',
+      note: 'Cena privada',
+    }
+    const q = await paymentPlan(call, p, input, 300)
+    assert.equal(q.tx.InvoiceID, undefined)
+    assert.equal(q.tx.Destination, a.account)
+    assert.deepEqual(q.tx.Amount, unit === 'XRP' ? '10000' : { ...rlusd, value: input.value })
+    for (const bad of [{ mainnet: true }, { blocked: [a.account] }, { peers: [] }])
+      await assert.rejects(paymentPlan(call, { ...p, ...bad }, input, 300))
+    await assert.rejects(paymentPlan(call, p, { ...input, pin: 'wrong' }, 300))
+    await assert.rejects(paymentPlan(call, p, { ...input, unit: 'USD' } as any, 300))
+    await assert.rejects(paymentPlan(call, p, { ...input, note: '\n' }, 300))
+    const original = globalThis.WebSocket
+    let current = p
+    const writes: string[] = []
+    let validated: any
+    selectRuntime(p)
+    t.after(() => {
+      selectRuntime()
+      globalThis.WebSocket = original
+    })
+    globalThis.WebSocket = class {
+      readyState = 1
+      onopen!: () => void
+      onmessage!: (e: any) => void
+      onerror!: () => void
+      constructor() {
+        queueMicrotask(() => this.onopen())
+      }
+      close() {}
+      async send(raw: string) {
+        const r = JSON.parse(raw)
+        if (r.command === 'submit') {
+          writes.push(r.tx_blob)
+          assert.equal(current.paymentJob?.hash, hash(r.tx_blob))
+          this.onerror()
+          return
+        }
+        const result =
+          r.command === 'server_info'
+            ? { info: { network_id: 1, validated_ledger: { seq: 300, age: 1 }, complete_ledgers: '1-300' } }
+            : r.command === 'tx'
+              ? validated
+              : await call(r.command, r)
+        this.onmessage({ data: JSON.stringify({ type: 'response', id: r.id, status: 'success', result }) })
+      }
+    } as any
+    const save = async (next: typeof p) => {
+      current = JSON.parse(JSON.stringify(next))
+    }
+    const active = () => true
+    const yes = async () => true
+    await assert.rejects(
+      submitPayment(p, input, q, active, async () => false, save, entropy),
+      { reason: 'authFail' }
+    )
+    await assert.rejects(submitPayment(p, { ...input, note: 'changed' }, q, active, yes, save, entropy), {
+      reason: 'payChanged',
+    })
+    await assert.rejects(submitPayment(p, input, q, active, yes, save))
+    assert.equal(writes.length, 0)
+    const job = await submitPayment(p, input, q, active, yes, save, entropy)
+    assert.equal(job.directTo, a.account)
+    assert.equal(job.invoice, undefined)
+    assert.equal(writes.length, 1)
+    const { Amount, ...fields } = decode(writes[0])
+    assert.equal(fields.InvoiceID, undefined)
+    assert.ok(!Buffer.from(writes[0], 'hex').includes(input.note))
+    const tx_json = { ...fields, DeliverMax: Amount, date: now }
+    const meta = { TransactionIndex: 0, TransactionResult: 'tesSUCCESS', delivered_amount: Amount }
+    validated = { tx_json, meta, validated: true, hash: job.hash, ledger_index: 300 }
+    const cover = { low: 1, high: 299, origin: true, gap: false }
+    const received = merge({ ...from, coverage: cover }, [validated, validated], 300)
+    assert.equal(unreadCounts(received).get(p.account), 1)
+    assert.equal(received.letters?.length, 1)
+    const letter = received.letters![0]
+    assert.deepEqual(letter.event, { kind: 'payment', unit, value: input.value, note: input.note })
+    assert.equal((await messageActivity(async () => validated, a.account, letter)).hash, job.hash)
+    const bad = { ...validated, meta: { ...meta, delivered_amount: '1' } }
+    await assert.rejects(messageActivity(async () => bad, a.account, letter))
+    for (const change of [
+      { Sequence: 11 },
+      { Flags: 131072 },
+      { InvoiceID: x.hash },
+      { Amount: '1' },
+      ...(unit === 'RLUSD' ? [{ Amount: { ...rlusd, issuer: a.account, value: '0.01' } }] : []),
+    ]) {
+      const replay = settle({ Memos: fields.Memos, InvoiceID: undefined, ...change })
+      assert.equal(accept(from, replay, 300), undefined)
+    }
+    assert.equal(accept(from, bad, 300), undefined)
+    assert.equal(accept({ ...from, mainnet: true }, validated, 300), undefined)
+    assert.equal(accept({ ...from, peers: [] }, validated, 300), undefined)
+    assert.equal(accept({ ...from, blocked: [b.account] }, validated, 300), undefined)
+    const synced = merge(current, [validated], 300)
+    assert.equal(synced.paymentJob, undefined)
+    assert.equal(invoiceState(synced, x), 'billDue')
+    assert.equal(await checkPayment(current, active, save), 'valid')
+    assert.equal(current.paymentJob, undefined)
+    assert.deepEqual(
+      current.letters?.find((l) => l.hash === job.hash),
+      letter
+    )
+    assert.equal(writes.length, 1)
+  })

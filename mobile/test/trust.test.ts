@@ -3,7 +3,16 @@ import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 import { decode } from 'ripple-binary-codec'
 import { identify, generate } from '../src/core.ts'
-import { rlusd, trustLimit, prepareLine, quoteLine, readLines, checkLine } from '../src/trust.ts'
+import {
+  openLine,
+  canClose,
+  rlusd,
+  trustLimit,
+  prepareLine,
+  quoteLine,
+  readLines,
+  checkLine,
+} from '../src/trust.ts'
 
 const user = () => identify(generate(randomBytes(48)))
 test('Testnet trust line is bound to issuer, limit, address, sequence and capped fee with No Ripple', async () => {
@@ -87,4 +96,93 @@ test('trust line review reads one ledger, rejects duplicates, high fee and insuf
     50
   )
   assert.equal(result.length, 2)
+})
+
+test('Testnet closure reviews one specific zero-balance line and verifies the resulting ledger state', async () => {
+  const p = await user()
+  const before = {
+    account: rlusd.issuer,
+    currency: rlusd.currency,
+    limit: '100',
+    balance: '0',
+    no_ripple: true,
+  }
+  const limit = { ...rlusd, value: '0' }
+  let lines: any[] = [before]
+  let flags = 0
+  const read = async (cmd: string, opts: any = {}) => {
+    if (cmd === 'server_state')
+      return { state: { validated_ledger: { seq: 210, reserve_base: 1000000, reserve_inc: 200000 } } }
+    if (cmd === 'account_info')
+      return {
+        validated: true,
+        ledger_index: 210,
+        account_data: { Account: opts.account, Balance: '100', OwnerCount: 1, Sequence: 7, Flags: flags },
+      }
+    if (cmd === 'fee') return { drops: { open_ledger_fee: '10' } }
+    assert.equal(cmd, 'account_lines')
+    assert.equal(opts.peer, rlusd.issuer)
+    return { validated: true, account: p.account, ledger_index: opts.ledger_index, lines }
+  }
+  const quote = () => quoteLine(read, p.account, limit, 210, '100')
+  await assert.rejects(quoteLine(read, p.account, limit, 210))
+  const q = await quote()
+  assert.equal(q.reserve, '0')
+  const { blob, job } = prepareLine(p, q)
+  const tx = decode(blob)
+  assert.deepEqual(tx.LimitAmount, limit)
+  assert.equal(tx.TransactionType, 'TrustSet')
+  assert.equal(tx.Flags, 131072)
+  assert.throws(() => prepareLine({ ...p, mainnet: true }, q))
+  assert.throws(() => prepareLine(p, { ...q, closing: undefined }))
+  await assert.rejects(
+    openLine(
+      p,
+      q,
+      () => true,
+      async () => assert.fail(),
+      async () => false
+    ),
+    /Authorization/
+  )
+  const check = () =>
+    checkLine(
+      async (cmd, opts) =>
+        cmd === 'tx'
+          ? {
+              validated: true,
+              tx_json: tx,
+              meta: { TransactionResult: 'tesSUCCESS' },
+              hash: job.hash,
+              ledger_index: 211,
+            }
+          : read(cmd, opts),
+      { ...p, trustJob: job },
+      212,
+      100
+    )
+  assert.equal(await check(), 'lineChanged')
+  for (const changed of [
+    { balance: '1' },
+    { balance: '-1' },
+    { balance: '1e-90' },
+    { balance: 'N/A' },
+    { freeze: true },
+    { quality_in: 1 },
+  ]) {
+    lines = [{ ...before, ...changed }]
+    assert.ok(!canClose(lines[0]))
+    await assert.rejects(quote())
+  }
+  lines = [{ ...before, limit: '1' }]
+  await assert.rejects(quote())
+  lines = [before]
+  flags = 0x00800000
+  await assert.rejects(quote())
+  flags = 0
+  lines = [{ ...before, limit: '0' }]
+  assert.equal(await check(), 'lineZero')
+  lines = []
+  await assert.rejects(quote())
+  assert.equal(await check(), 'lineClosed')
 })

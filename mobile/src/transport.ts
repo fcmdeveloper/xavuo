@@ -1,4 +1,15 @@
-import { type InvoiceIntent, bill, recordPayments, reconcileInvoice, requireTime } from './invoices.ts'
+import {
+  type DirectIntent,
+  type DirectPayment,
+  directMemo,
+  directPayload,
+  paymentProof,
+  type InvoiceIntent,
+  bill,
+  recordPayments,
+  reconcileInvoice,
+  requireTime,
+} from './invoices.ts'
 import { rlusd } from './trust.ts'
 import { financialKey } from './core.ts'
 import { plan, sameReview, receipt, canPay, PaymentError, type Intent, type Review } from './payments.ts'
@@ -32,7 +43,7 @@ import {
   type Invitation,
   type SocialEvent,
 } from './core.ts'
-import { seal, frameVersion, type Entropy } from './envelope.ts'
+import { seal, open, fingerprint, frameVersion, type Entropy } from './envelope.ts'
 import {
   canAcknowledge,
   readLetter,
@@ -405,9 +416,60 @@ export async function send(
   })
 }
 
+// A direct receipt is the validated payment itself. Its encrypted note cannot
+// be substituted for an ordinary message, a payment request or another sequence.
+function inspectDirect(p: Profile, r: any, upper: number): Letter | undefined {
+  const tx = r.tx_json
+  const from = tx.Account,
+    to = tx.Destination
+  const data = tx.Memos[0].Memo.MemoData
+  const peer = p.peers?.find((v) => v.card.account === (from === p.account ? to : from))
+  if (
+    p.mainnet ||
+    !peer ||
+    peer.card.mainnet ||
+    p.blocked?.includes(from) ||
+    from === to ||
+    (from !== p.account && to !== p.account) ||
+    !uint(tx.Sequence) ||
+    !Array.isArray(tx.Memos) ||
+    tx.Memos.length !== 1 ||
+    typeof data !== 'string' ||
+    data.length > 2038 ||
+    r.validated !== true ||
+    r.meta?.TransactionResult !== 'tesSUCCESS' ||
+    tx.TransactionType !== 'Payment'
+  )
+    return
+  try {
+    const { id, text, structured } = open(p, peer, from, to, hex.decode(data))
+    if (!structured) return
+    const [, unit, value, note] = JSON.parse(text)
+    const event: DirectPayment = { kind: 'payment', unit, value, note }
+    if (directPayload(event, tx.Sequence) !== text) return
+    const proof = paymentProof(event, from, to, r, upper, hash)
+    if (!proof) return
+    return {
+      ...proof,
+      id,
+      from,
+      to,
+      event,
+      text: '',
+      sequence: tx.Sequence,
+      index:
+        Number.isSafeInteger(r.meta.TransactionIndex) && r.meta.TransactionIndex >= 0
+          ? r.meta.TransactionIndex
+          : undefined,
+    }
+  } catch {
+    return
+  }
+}
 function inspect(p: Profile, r: any, upper: number): Letter | Invitation | undefined {
   const tx = r?.tx_json,
     data = tx?.Memos?.[0]?.Memo?.MemoData
+  if (tx?.Memos?.[0]?.Memo?.MemoType === directMemo) return inspectDirect(p, r, upper)
   if (
     r?.validated !== true ||
     !uint(r.ledger_index) ||
@@ -554,7 +616,7 @@ export function merge(p: Profile, rows: any[], upper: number) {
         p.coverage &&
         letter.ledger > p.coverage.high &&
         letter.to === p.account &&
-        (!letter.event || letter.event.kind === 'invoice') &&
+        (!letter.event || letter.event.kind === 'invoice' || letter.event.kind === 'payment') &&
         !p.hiddenPeers?.includes(letter.from)
       )
         unread.add(letter.hash)
@@ -582,6 +644,14 @@ export function merge(p: Profile, rows: any[], upper: number) {
   const recorded = recordPayments(next, rows, upper, hash)
   if (recorded.settled !== next.settled) next.settled = recorded.settled
   const job = next.paymentJob
+  if (
+    job?.directTo &&
+    letters.some(
+      (l) =>
+        l.hash === job.hash && l.event?.kind === 'payment' && l.from === p.account && l.to === job.directTo
+    )
+  )
+    next.paymentJob = undefined
   if (job?.invoice && next.settled?.[job.invoice]?.hash === job.hash) {
     next.paymentJob = undefined
     if (next.failedInvoice === job.invoice) next.failedInvoice = undefined
@@ -755,7 +825,24 @@ export async function publishIdentity(
   })
 }
 
-type PayInput = Intent | InvoiceIntent
+type PayInput = Intent | InvoiceIntent | DirectIntent
+
+function paymentPeer(p: Profile, input: DirectIntent) {
+  const peer = p.peers?.find((v) => v.card.account === input.to)
+  if (
+    p.mainnet ||
+    selected() !== 'Testnet' ||
+    !p.keys ||
+    !peer ||
+    peer.card.mainnet ||
+    p.blocked?.includes(input.to) ||
+    input.to === p.account ||
+    peer.pin !== input.pin ||
+    fingerprint(peer.card) !== input.pin
+  )
+    throw new PaymentError('payInvalid')
+  return peer
+}
 export async function checkInvoice(p: Profile, ref: string, active: Active, save: Save) {
   requireWallet(p)
   bill(p, ref)
@@ -766,6 +853,19 @@ export async function checkInvoice(p: Profile, ref: string, active: Active, save
   if (next.settled !== p.settled) await save(next)
 }
 export async function paymentPlan(call: Request, p: Profile, input: PayInput, seq: number) {
+  if (input.kind === 'payment') {
+    paymentPeer(p, input)
+    const { to, pin, unit, value, note } = input
+    const q = await plan(
+      call,
+      p,
+      { kind: 'pay', to, tag: '', value, ...(unit === 'RLUSD' ? { asset: rlusd } : {}) },
+      seq
+    )
+    if (q.activation) throw new PaymentError('payInvalid')
+    directPayload(input, q.tx.Sequence)
+    return { ...q, direct: { kind: 'payment' as const, to, pin, unit, value, note } }
+  }
   if (input.kind !== 'invoice') return plan(call, p, input, seq)
   const x = bill(p, input.ref)
   if (
@@ -810,7 +910,8 @@ export async function submitPayment(
   review: Review,
   active: Active,
   authenticate: () => Promise<boolean>,
-  save: Save
+  save: Save,
+  entropy?: Entropy
 ) {
   requireWallet(p)
   canPay(p)
@@ -828,6 +929,15 @@ export async function submitPayment(
     requireWallet(p)
     check(active)
     if (!sameReview(expected, fresh) || Date.now() > limit) throw new PaymentError('payChanged')
+    if (intent.kind === 'payment') {
+      if (!entropy) throw new PaymentError('payInvalid')
+      const peer = paymentPeer(p, intent)
+      const { frame } = await seal(p, peer, directPayload(intent, fresh.tx.Sequence), entropy, 'XV04')
+      fresh.tx.Memos = [{ Memo: { MemoType: directMemo, MemoData: hex.encode(frame).toUpperCase() } }]
+      requireWallet(p)
+      check(active)
+      if (Date.now() > limit) throw new PaymentError('payChanged')
+    }
     const transport = base64.decode(financialKey(p)!)
     const last = fresh.ledger + 12
     let blob: string
@@ -847,6 +957,7 @@ export async function submitPayment(
       sequence: fresh.tx.Sequence,
       first: fresh.ledger,
       ...(intent.kind === 'invoice' ? { invoice: intent.ref } : {}),
+      ...(intent.kind === 'payment' ? { directTo: intent.to } : {}),
       last,
       type: String(fresh.tx.TransactionType),
     }
@@ -867,6 +978,10 @@ export async function checkPayment(p: Profile, active: Active, save: Save) {
     active,
     (call, n, range) =>
       receipt(call, p, range.low, n, hash, (row) => {
+        if (p.paymentJob?.directTo) {
+          if (inspectDirect(p, row, n)?.to !== p.paymentJob.directTo) throw new PaymentError('billUnknown')
+          next = merge(p, [row], n)
+        }
         if (p.paymentJob?.invoice) next = recordPayments(p, [row], n, hash)
       }),
     true

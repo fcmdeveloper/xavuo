@@ -8,7 +8,7 @@ import { LatestButton, ChatCanvas } from './chatStyle'
 import { useDelayed } from './useDelayed'
 import { DialogContext, toneColor } from './dialog'
 import { InvoiceScreen, useInvoiceClock } from './InvoiceScreen'
-import { isBill, invoiceState } from './invoices'
+import { isBill, isDirect, invoiceState } from './invoices'
 import type { Verify } from './Authorization'
 import { Composer } from './composer'
 import React, { useContext, useState, useMemo, useRef, useEffect } from 'react'
@@ -612,7 +612,7 @@ export function Chat({
     const source = billRef
       ? p.letters?.find((l) => l.hash === billRef && (l.from === address || l.to === address))
       : undefined
-    if (billRef && (!source || !isBill(source)))
+    if (billRef && (!source || (!isBill(source) && !isDirect(source))))
       return (
         <View style={sheet}>
           {back}
@@ -625,6 +625,7 @@ export function Chat({
         p={p}
         peer={peer}
         x={source && isBill(source) ? source : undefined}
+        payment={source && isDirect(source) ? source : undefined}
         busy={busy}
         bio={bio}
         verify={verify}
@@ -801,7 +802,7 @@ export function Chat({
         {back}
         {label('details')}
         {!p.mainnet && !blocked && (
-          <Button alt label={t('billNew')} icon="invoice" disabled={busy} onPress={() => showBill()} />
+          <Button alt label={t('chatPayments')} icon="invoice" disabled={busy} onPress={() => showBill()} />
         )}
         <Rise style={panel}>
           <View style={row}>
@@ -1074,7 +1075,7 @@ export function Chat({
           </Touch>
         </View>
         {!p.mainnet && !blocked && (
-          <Touch label={t('billNew')} disabled={busy} onPress={() => showBill()}>
+          <Touch label={t('chatPayments')} disabled={busy} onPress={() => showBill()}>
             <Icon name="invoice" color={c.accent} size={24} />
           </Touch>
         )}
@@ -1164,13 +1165,15 @@ export function Chat({
             <Bubble
               {...menu(item)}
               invoice={
-                !p.mainnet && 'ledger' in item && isBill(item)
-                  ? {
-                      label: t(invoiceState(p, item, clock)),
-                      action: t(p.settled?.[item.hash] ? 'billReceipt' : 'billDetails'),
-                      open: () => showBill(item.hash),
-                    }
-                  : undefined
+                !p.mainnet && 'ledger' in item && isDirect(item)
+                  ? { label: t('payValid'), action: t('billReceipt'), open: () => showBill(item.hash) }
+                  : !p.mainnet && 'ledger' in item && isBill(item)
+                    ? {
+                        label: t(invoiceState(p, item, clock)),
+                        action: t(p.settled?.[item.hash] ? 'billReceipt' : 'billDetails'),
+                        open: () => showBill(item.hash),
+                      }
+                    : undefined
               }
               item={item}
               inspect={(entry) => {
