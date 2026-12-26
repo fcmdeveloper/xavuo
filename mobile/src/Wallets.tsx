@@ -286,9 +286,9 @@ export function Wallets({
       {step === 'list' ? (
         <>
           <NetworkSelector network={network} busy={busy} choose={choose} />
-          {p.mainnet && (
+          {p.mainnet && !privateMode && (
             <T color={toneColor(c, 'warning')} size={14}>
-              {t(privateMode ? 'privateWarning' : 'mainReadOnly')}
+              {t('mainReadOnly')}
             </T>
           )}
           {!list.length && <T>{t('emptyWallets')}</T>}
@@ -349,7 +349,7 @@ export function Wallets({
             XRPL {network}
           </T>
           <T>{t('walletRestore')}</T>
-          <BackupFields words={words} change={type} t={t} />
+          <BackupFields busy={busy} words={words} change={type} t={t} />
           <Button label={t('verify')} disabled={busy || !readyWords(words)} onPress={recover} />
           <Button alt label={t('cancel')} disabled={busy} onPress={reset} />
         </>

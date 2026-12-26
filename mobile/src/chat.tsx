@@ -314,7 +314,7 @@ export function Chat({
         {label('enable')}
         {hint('old')}
         {hint('local')}
-        <BackupFields words={words} change={change} t={t} />
+        <BackupFields busy={busy} words={words} change={change} t={t} />
         <Button
           label={t('enable')}
           disabled={busy || !readyWords(words)}
@@ -404,7 +404,7 @@ export function Chat({
         {hint('backupHelp')}
         {!report && !busy && (
           <>
-            <BackupFields words={words} t={t} change={change} />
+            <BackupFields busy={busy} words={words} t={t} change={change} />
             <Button
               label={t('checkBackup')}
               icon="recover"

@@ -25,6 +25,7 @@ const native = NativeModules.XavuoDevice as {
   hasBio(id: string): Promise<boolean>
   clearBio(id: string): Promise<boolean>
   biometric(id: string, value: string, title: string, cancel: string): Promise<string>
+  resetLocal(reason: string): Promise<boolean>
   load(): Promise<string | null>
   save(data: string): Promise<boolean>
   vaultKey(value: string, context: string): Promise<string>
@@ -67,6 +68,7 @@ export class VaultKeyError extends Error {}
 export const preferences = (value = '') => native.preferences(value)
 export const tap = (success = false) => native.tap(success)
 export const entropy = async () => base64.decode(await native.random())
+export const resetLocal = (reason: string) => native.resetLocal(reason)
 export const hasProfile = async () => (await native.load()) != null
 export const persist = async (profile: Profile, session: Session, active = () => true) => {
   const bytes = await entropy()

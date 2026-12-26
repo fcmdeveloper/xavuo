@@ -408,16 +408,23 @@ export function TransferScreen({
             {items.length + 1} / {fresh.length} · {realm(current)}
           </T>
           <T>{current.account}</T>
-          <BackupFields words={words} change={change} t={t} />
-          <Authorization
-            bio={bio}
-            t={t}
-            required={!!p && items.length + 1 === fresh.length}
-            label={t(items.length + 1 === fresh.length ? 'moveAdd' : 'moveNext')}
+          <BackupFields
+            key={realm(current) + current.account}
             busy={busy}
-            disabled={!readyWords(words)}
-            run={(code) => run(() => restore(code))}
+            words={words}
+            change={change}
+            t={t}
           />
+          {readyWords(words) && (
+            <Authorization
+              bio={bio}
+              t={t}
+              required={!!p && items.length + 1 === fresh.length}
+              label={t(items.length + 1 === fresh.length ? 'moveAdd' : 'moveNext')}
+              busy={busy}
+              run={(code) => run(() => restore(code))}
+            />
+          )}
         </>
       )}
       {error && (

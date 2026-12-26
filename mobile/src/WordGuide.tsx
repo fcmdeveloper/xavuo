@@ -1,5 +1,6 @@
 import React, { useContext, useLayoutEffect, useRef, useState } from 'react'
-import { View, Text, useWindowDimensions } from 'react-native'
+import { useWordPrivacy } from './wordPrivacy'
+import { AppState, Platform, Pressable, View, Text, useWindowDimensions } from 'react-native'
 import { Button, T, row, spread } from './ui'
 import { Colors, Icon, Rise, Touch, font } from './motion'
 import { DialogContext, toneColor } from './dialog'
@@ -7,6 +8,67 @@ import { countFor, currentWord, forward, previousWord, startWords } from './word
 import type { Words } from './core'
 import type { Tr } from './workspace'
 import type { Realm } from './realms'
+
+function CoveredWord({ word, t }: { word: string; t: Tr }) {
+  const c = useContext(Colors)
+  const [shown, reveal] = useState(false)
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  function hide() {
+    clearTimeout(timer.current)
+    reveal(false)
+  }
+  function show() {
+    if (AppState.currentState !== 'active') return
+    clearTimeout(timer.current)
+    reveal(true)
+    timer.current = setTimeout(hide, 8000)
+  }
+  useLayoutEffect(() => {
+    const listener = AppState.addEventListener('change', (state) => {
+      if (state !== 'active') hide()
+    })
+    return () => {
+      listener.remove()
+      clearTimeout(timer.current)
+    }
+  }, [])
+  const value = (
+    <Text
+      selectable={false}
+      numberOfLines={1}
+      adjustsFontSizeToFit
+      style={{ color: c.text, fontSize: 36, fontFamily: font[2], textAlign: 'center', width: '100%' }}
+    >
+      {word}
+    </Text>
+  )
+  if (Platform.OS !== 'ios') return value
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={shown ? word : t('holdWord')}
+      onAccessibilityTap={show}
+      onPressIn={show}
+      onPressOut={hide}
+      style={{
+        minHeight: 64,
+        width: '100%',
+        backgroundColor: c.background,
+        borderRadius: 14,
+        alignItems: 'center',
+        justifyContent: 'center',
+      }}
+    >
+      {shown ? (
+        value
+      ) : (
+        <T w={2} size={15} color={c.accent}>
+          {t('holdWord')}
+        </T>
+      )}
+    </Pressable>
+  )
+}
 
 export function RecoveryGuide({ t }: { t: Tr }) {
   const c = useContext(Colors)
@@ -48,6 +110,7 @@ type Props = {
 export function WordGuide({ t, words, quiz, network, busy, backRef, cancel, finish }: Props) {
   const c = useContext(Colors),
     dialog = useContext(DialogContext)
+  const ready = useWordPrivacy(t)
   const [step, move] = useState(startWords)
   const [miss, setMiss] = useState<number>()
   const { width, fontScale } = useWindowDimensions()
@@ -98,6 +161,7 @@ export function WordGuide({ t, words, quiz, network, busy, backRef, cancel, fini
   const counter = number + ' / ' + length
   const position = t('wordNumber') + ' ' + number
   const success = phase === 'done'
+  if (!ready) return <T>{t('stopCapture')}</T>
   if (success || phase === 'between')
     return (
       <Rise style={{ gap: 20 }}>
@@ -194,16 +258,7 @@ export function WordGuide({ t, words, quiz, network, busy, backRef, cancel, fini
           <T size={writing ? 15 : 22} color={writing ? c.muted : c.text} w={2}>
             {position}
           </T>
-          {writing && (
-            <Text
-              selectable={false}
-              numberOfLines={1}
-              adjustsFontSizeToFit
-              style={{ color: c.text, fontSize: 36, fontFamily: font[2], textAlign: 'center', width: '100%' }}
-            >
-              {currentWord(words, step)}
-            </Text>
-          )}
+          {writing && <CoveredWord key={part + index} word={currentWord(words, step)} t={t} />}
         </Rise>
       </View>
       {checking ? (

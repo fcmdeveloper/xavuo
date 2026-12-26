@@ -1,3 +1,4 @@
+import { ResetScreen } from './src/ResetScreen'
 import { PublicPanel, SelfAvatar } from './src/PublicPanel'
 import { cleared } from './src/publicProfile'
 import { TrustScreen } from './src/TrustScreen'
@@ -69,6 +70,7 @@ import {
   demoAlert,
   watchActivity,
   hasProfile,
+  resetLocal,
   entropy,
   unlock,
   persist,
@@ -125,17 +127,20 @@ type Page =
   | 'settings'
   | 'network'
   | 'fault'
+  | 'resetLocal'
 const initial = { mnemonic: '', passphrase: '' }
 const modes = ['dark', 'light', 'system'] as const
 
 export default function App() {
+  const [generation, restart] = useState(0)
   return (
     <SafeAreaProvider>
-      <Client />
+      <Client key={generation} restart={() => restart((n) => n + 1)} />
     </SafeAreaProvider>
   )
 }
-function Client() {
+function Client({ restart }: { restart: () => void }) {
+  const resetting = useRef(false)
   const { dialog, show: showDialog, dismiss } = useDialog()
   const [openAccess, setOpenAccess] = useState(false)
   const accessChange = useRef(Promise.resolve())
@@ -160,6 +165,7 @@ function Client() {
   const t = (key: Key) => {
     if (
       networkName !== 'Mainnet' ||
+      key === 'resetRisk' ||
       key === 'mainGroups' ||
       key === 'testDetails' ||
       key === 'alertDetails' ||
@@ -167,11 +173,10 @@ function Client() {
       key === 'localAlerts'
     )
       return strings[key][language]
-    if (key === 'lab' || key === 'local') return strings.privateWarning[language]
+    if (key === 'local') return strings.walletRestore[language]
     if (key === 'backupHelp') return strings.walletRestore[language]
     if (key === 'warn') return strings.mainDetail[language]
     if (key === 'vaultIntro' || key === 'vaultRead') return strings.mainLocal[language]
-    if (key === 'firstWords') return strings.mainFirst[language]
     return strings[key][language].replace(/Testnet/g, 'Mainnet')
   }
   const spend = useRef<((ok: boolean) => void) | undefined>(undefined)
@@ -532,6 +537,8 @@ function Client() {
     const sub = AppState.addEventListener('change', (state) => {
       setForeground(state === 'active')
       if (state === 'background') {
+        // Android device confirmation temporarily backgrounds the locked screen.
+        if (resetting.current && !key.current) return
         alertTone(0)
         gate.background()
         lock()
@@ -547,14 +554,14 @@ function Client() {
   const activity = useCallback(() => countdown.current?.touch(), [])
   const delay = openAccess ? 0 : profile ? delayFor(profile.idleMinutes) : 5
   useEffect(() => {
-    if (!profile && !words.mnemonic && !pending && page !== 'transfer') return
+    if (!profile && !words.mnemonic && !pending && page !== 'transfer' && page !== 'restore') return
     const timer = inactivity(delay, lockNow)
     countdown.current = timer
     return () => {
       timer.stop()
       countdown.current = undefined
     }
-  }, [profile?.account, !!words.mnemonic, !!pending, delay, page === 'transfer'])
+  }, [profile?.account, !!words.mnemonic, !!pending, delay, page === 'transfer', page === 'restore'])
   const [showDelay, toggleDelay] = useState(false)
   useEffect(() => {
     if (page !== 'settings') toggleDelay(false)
@@ -620,6 +627,10 @@ function Client() {
     }
     if (page === 'vault') {
       if (!locking.current) vaultBack.current()
+      return
+    }
+    if (page === 'resetLocal') {
+      go('locked')
       return
     }
     if (page === 'network') {
@@ -1478,11 +1489,6 @@ function Client() {
               <View style={{ gap: 8 }}>
                 <T w={2}>{t('network')}</T>
                 <NetworkSelector network={initialRealm} choose={setInitialRealm} busy={busy} />
-                {initialRealm === 'Mainnet' && (
-                  <T size={14} color={toneColor(c, 'warning')}>
-                    {t('privateWarning')}
-                  </T>
-                )}
               </View>
             )}
             <Rise delay={580} style={{ gap: 12 }}>
@@ -1490,9 +1496,11 @@ function Client() {
               <Button label={t('restore')} icon="recover" alt onPress={() => go('restore')} />
               {transferLink()}
             </Rise>
-            <Rise delay={720} style={{ paddingVertical: 8 }}>
-              {initialRealm === 'Testnet' && hint('lab')}
-            </Rise>
+            {initialRealm === 'Testnet' && (
+              <Rise delay={720} style={{ paddingVertical: 8 }}>
+                {hint('lab')}
+              </Rise>
+            )}
           </>
         )
       case 'intro':
@@ -1505,7 +1513,6 @@ function Client() {
             </T>
             <RecoveryGuide t={t} />
             <T>{t('backup')}</T>
-            {networkName === 'Mainnet' && info('privateWarning')}
             <Button
               label={t('reveal')}
               disabled={busy}
@@ -1550,7 +1557,7 @@ function Client() {
               XRPL {networkName}
             </T>
             {info(initialRealm === 'Mainnet' ? 'walletRestore' : 'local')}
-            <BackupFields words={words} change={backup} t={t} />
+            <BackupFields busy={busy} words={words} change={backup} t={t} />
             <Button
               label={t('next')}
               icon="go"
@@ -1567,6 +1574,29 @@ function Client() {
             {pending && values(pending)}
             <Button label={t('next')} icon="go" onPress={() => go('pin')} />
           </>
+        )
+      case 'resetLocal':
+        return (
+          <ResetScreen
+            t={t}
+            busy={busy}
+            cancel={back}
+            reset={() => {
+              if (busy || resetting.current || key.current || profile || AppState.currentState !== 'active')
+                return
+              job(async (active) => {
+                resetting.current = true
+                try {
+                  await writes.current
+                  await accessChange.current
+                  if (!active() || key.current || AppState.currentState !== 'active') return
+                  if ((await resetLocal(t('eraseFinal'))) && active()) restart()
+                } finally {
+                  resetting.current = false
+                }
+              }, 'resetFailed')
+            }}
+          />
         )
       case 'locked':
       case 'currentPin':
@@ -1648,6 +1678,21 @@ function Client() {
                 </View>
               ))}
             </View>
+            {page === 'locked' && (
+              <Touch
+                label={t('forgotPin')}
+                disabled={busy}
+                onPress={() => {
+                  input('')
+                  fail(undefined)
+                  go('resetLocal')
+                }}
+              >
+                <T size={15} color={c.accent} w={1}>
+                  {t('forgotPin')}
+                </T>
+              </Touch>
+            )}
           </View>
         )
       case 'success':
@@ -2411,7 +2456,17 @@ function Client() {
                                       backgroundColor: net.seq > 0 ? palette.accent : c.muted,
                                     }}
                                   />
-                                  <T color={c.muted} size={12}>
+                                  <T
+                                    color={
+                                      page === 'locked'
+                                        ? c.muted
+                                        : networkName === 'Mainnet'
+                                          ? palette.accent
+                                          : toneColor(palette, 'warning')
+                                    }
+                                    w={2}
+                                    size={12}
+                                  >
                                     XRPL {page === 'locked' ? '' : networkName}
                                   </T>
                                 </View>

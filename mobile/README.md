@@ -2,6 +2,20 @@
 
 **Cliente experimental sin auditoría.** Testnet es la red inicial. Los laboratorios, el faucet, la gestión de grupos, los respaldos en XRPL y la creación de líneas de confianza siguen en Testnet. La compilación normal permite consultar direcciones públicas de Mainnet. La firma en Mainnet queda desactivada por defecto.
 
+## Recuperar una billetera
+
+Selecciona la red original. Bajo el logo, Testnet aparece en dorado y Mainnet en verde. La pantalla bloqueada oculta la red del perfil. Introduce las 24 palabras de la semilla y después las 12 de la passphrase. El teclado interno evita la autocorrección del sistema. Teclea al menos dos letras y toca la palabra inglesa exacta. Si todavía no aparece, escribe más letras. **Revisar palabras** permite corregir una posición sin descartar las demás. Se comprueba el formato de ambas frases. Compara la dirección resultante con la que guardaste. Otra combinación válida podría abrir una billetera distinta.
+
+Este recorrido también se usa al importar una copia sin claves por archivo o Wi-Fi, al activar perfiles antiguos y al comprobar la recuperación de un chat. Cada billetera importada empieza en la primera palabra. Las copias con claves conservan su propio flujo de autenticación.
+
+En Android la ventana usa [FLAG_SECURE](https://developer.android.com/security/fraud-prevention/activities#flag_secure). En iPhone mantén pulsada la tarjeta para ver cada palabra al anotarla. Durante la creación y recuperación, XAVUO cubre la pantalla cuando iOS [detecta grabación o duplicación](https://developer.apple.com/documentation/swiftui/protecting-sensitive-content-when-screen-sharing). El [aviso de captura](https://developer.apple.com/documentation/uikit/uiapplication/userdidtakescreenshotnotification) llega después de tomarla. Puede haberse guardado contenido visible. Evita fotografiar, grabar o compartir tus palabras.
+
+## Si olvidas el PIN
+
+Prueba la biometría si ya estaba habilitada. Si logras entrar, conserva un respaldo antes de continuar. **¿Olvidaste tu PIN?** permite empezar desde cero. Para borrar hay que escribir la palabra de confirmación, aceptar el aviso y verificar el bloqueo del teléfono. El PIN anterior no se revela ni se recupera.
+
+Esta acción irreversible elimina el almacén local de **todas** las billeteras, sus claves, historiales y notas, la configuración de acceso y los avisos locales. Se conservan las copias exportadas fuera de la app. No se envían operaciones a XRPL. Los fondos, cuentas, ofertas y transacciones previas permanecen en la red. Sin las dos frases de cada billetera o un respaldo que incluya las claves y su contraseña, puedes perder el acceso definitivamente. Las frases solas no reconstruyen los datos locales. El proceso no garantiza borrado forense.
+
 ## Copias y migración
 
 En **Ajustes → Copias y migración** o desde la bienvenida se puede recibir una copia. El origen debe estar desbloqueado y requiere una nueva autenticación. **Incluir claves privadas** está desactivado inicialmente y abarca todas las billeteras de ambas redes. Si lo activas, quien abra la copia puede firmar y gastar. El origen conserva el acceso. Si lo dejas apagado, cada billetera nueva requiere las dos frases originales, cuya identidad se comprueba antes de incorporarla.
@@ -362,7 +376,7 @@ Las pruebas de `mobile/test/social.test.ts` se ejecutan sin publicar transaccion
 
 ## Prueba entre dos teléfonos
 
-1. Usa identidades **diferentes**. En Mensajes → +, un perfil creado en la primera versión pide las dos frases de prueba originales una sola vez. Escribe las 24 palabras en el primer campo y las 12 adicionales en el segundo. En cada campo conserva el orden original y separa las palabras con espacios, sin números ni comas. Pulsa **Activar mensajería**. Se exige una coincidencia exacta de cuenta y huella antes de guardar las claves dentro del perfil cifrado. Si no tienes las frases, conserva la instalación y sus datos.
+1. Usa identidades **diferentes**. En Mensajes → +, un perfil creado en la primera versión pide las dos frases de prueba originales una sola vez. Selecciona en orden las 24 palabras de la semilla y luego las 12 de la passphrase. Pulsa **Activar mensajería**. Se exige una coincidencia exacta de cuenta y huella antes de guardar las claves dentro del perfil cifrado. Si no tienes las frases, conserva la instalación y sus datos.
 2. Si necesitas fondos en una cuenta sin activar, abre **Mi identidad → Activar cuenta Testnet** y confirma la solicitud. La app comprueba el estado de la cuenta y solicita al faucet de XRPL que financie la dirección pública. Espera la validación antes de enviar.
 3. Escanea el QR del otro teléfono. Comprueba su huella completa en persona y confirma. Para el segundo escaneo vuelve a **Mi identidad → Mi QR público** en el teléfono ya vinculado. El QR solo contiene la cuenta y las claves públicas. También puedes introducir ese código manualmente. El lector usa AVFoundation o ZXing en el dispositivo. Repetir la lectura de la misma tarjeta identifica el contacto existente sin duplicarlo.
 4. Elige el contacto, escribe texto sintético y comprueba la dirección antes de confirmar. Cada envío usa un Payment de 1 drop y una comisión máxima de 100 drops, con caducidad tras 12 ledgers. El límite es de 712 bytes UTF-8 para un único Memo. La prueba usa cuentas Testnet activadas en ambos extremos.

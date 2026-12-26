@@ -1,5 +1,66 @@
 export const languages = ['English', 'Español', 'Deutsch']
 export const strings = {
+  unknownWord: [
+    'No matches. Check the letters.',
+    'Sin coincidencias. Revisa las letras.',
+    'Kein Treffer. Prüfe die Buchstaben.',
+  ],
+  reviewWords: ['Review words', 'Revisar palabras', 'Wörter prüfen'],
+  reviewIndex: [
+    'Tap a number to review or replace that word.',
+    'Toca un número para ver o corregir esa palabra.',
+    'Tippe zum Prüfen oder Ändern auf eine Nummer.',
+  ],
+  invalidPhrase: [
+    'Check the words and their order.',
+    'Revisa las palabras y su orden.',
+    'Prüfe Wörter und Reihenfolge.',
+  ],
+  phrasesChecked: [
+    'Both phrases have a valid format',
+    'Ambas frases tienen un formato válido',
+    'Beide Phrasen haben ein gültiges Format',
+  ],
+  enterPass: ['Enter passphrase', 'Introducir passphrase', 'Passphrase eingeben'],
+  holdWord: ['Hold to reveal', 'Mantén pulsado para ver', 'Zum Anzeigen gedrückt halten'],
+  stopCapture: [
+    'Stop recording or sharing your screen to see your words.',
+    'Detén la grabación o deja de compartir pantalla para ver tus palabras.',
+    'Beende die Bildschirmaufnahme oder Bildschirmfreigabe, um die Wörter zu sehen.',
+  ],
+  capturedWord: [
+    'A screenshot may contain a secret word. Do not share it. Delete it from Photos and Recently Deleted.',
+    'La captura puede contener una palabra secreta. No la compartas. Bórrala de Fotos y de Eliminado recientemente.',
+    'Das Bildschirmfoto könnte ein geheimes Wort enthalten. Teile es nicht. Lösche es aus Fotos und Zuletzt gelöscht.',
+  ],
+  forgotPin: ['Forgot your PIN?', '¿Olvidaste tu PIN?', 'PIN vergessen?'],
+  eraseLocal: ['Reset XAVUO', 'Restablecer XAVUO', 'XAVUO zurücksetzen'],
+  resetRisk: [
+    'This permanently removes all Testnet and Mainnet wallets, keys, chats, notes and settings from this phone. XRPL accounts and balances remain on the network. Files you exported are kept.',
+    'Se borrarán de este teléfono todas las billeteras de Testnet y Mainnet, sus claves, chats, notas y ajustes. Las cuentas y los saldos seguirán en XRPL. Las copias exportadas se conservan.',
+    'Alle Wallets in Testnet und Mainnet, Schlüssel, Chats, Notizen und Einstellungen auf diesem Gerät werden gelöscht. Konten und Guthaben bleiben auf XRPL. Exportierte Dateien bleiben erhalten.',
+  ],
+  resetHelp: [
+    'Your PIN cannot be recovered. Try biometrics first if enabled. Before resetting, make sure you have the 24 + 12 words for every wallet or an encrypted backup with keys and its password. Otherwise you may lose access permanently. Words alone cannot restore local data.',
+    'El PIN no se puede recuperar. Si activaste la biometría, inténtalo primero. Antes de borrar, asegúrate de tener las 24 + 12 palabras de cada billetera o una copia con claves y su contraseña. Sin ellas podrías perder el acceso para siempre. Las frases solas no recuperan los datos locales.',
+    'Die PIN kann nicht wiederhergestellt werden. Versuche zuerst Biometrie, falls aktiviert. Du brauchst die 24 + 12 Wörter jeder Wallet oder eine Kopie mit Schlüsseln und Passwort. Sonst droht dauerhafter Zugriffsverlust. Die Wörter allein stellen lokale Daten nicht wieder her.',
+  ],
+  resetType: [
+    'Type RESET and verify with your phone’s screen lock.',
+    'Escribe BORRAR y confirma con el bloqueo del teléfono.',
+    'Gib LÖSCHEN ein und bestätige mit der Gerätesperre.',
+  ],
+  resetCode: ['RESET', 'BORRAR', 'LÖSCHEN'],
+  resetFailed: [
+    'Could not finish. Check your device lock and try again.',
+    'No se pudo completar. Revisa el bloqueo del teléfono e inténtalo de nuevo.',
+    'Nicht abgeschlossen. Prüfe die Gerätesperre und versuche es erneut.',
+  ],
+  eraseFinal: [
+    'Permanently erase local data on this phone?',
+    '¿Borrar definitivamente los datos locales de este teléfono?',
+    'Lokale Daten auf diesem Gerät endgültig löschen?',
+  ],
   walletMenu: ['Wallet options', 'Opciones de la billetera', 'Wallet-Optionen'],
   removeDevice: ['Remove from this device', 'Eliminar del dispositivo', 'Vom Gerät entfernen'],
   removeOneCopy: ['Back up this wallet', 'Respaldar esta billetera', 'Diese Wallet sichern'],
@@ -578,12 +639,10 @@ export const strings = {
     'Postfach voll. Anfragen prüfen und Verlauf neu laden.',
   ],
   wordGuide: [
-    'Type each phrase in order. Separate words with spaces. Leave out numbers and commas.',
-    'Escribe cada frase en orden. Separa las palabras con espacios, sin números ni comas.',
-    'Wörter in der richtigen Reihenfolge mit Leerzeichen eingeben. Zahlen und Kommas weglassen.',
+    'Type at least two letters and tap the exact English word.',
+    'Escribe dos o más letras y toca la palabra exacta en inglés.',
+    'Gib mindestens zwei Buchstaben ein und tippe auf das genaue englische Wort.',
   ],
-  firstWords: ['Your 24 test words', 'Tus 24 palabras de prueba', 'Deine 24 Testwörter'],
-  secondWords: ['Your 12 additional words', 'Tus 12 palabras adicionales', 'Deine 12 zusätzlichen Wörter'],
   live: ['Live sync', 'En vivo', 'Live'],
   catchingUp: ['Catching up…', 'Actualizando…', 'Wird aktualisiert…'],
   reconnecting: ['Reconnecting…', 'Reconectando…', 'Verbindung wird aufgebaut…'],
@@ -1462,7 +1521,6 @@ export const strings = {
     'Ejemplo de chat directo. Las claves privadas se guardan en tu perfil cifrado en el teléfono. Protege el equipo y ambas frases de respaldo. Quien recibe el texto puede copiarlo. Ocultarlo no borra el registro público. Los nodos XRPL ven tu IP. En Mainnet gastas XRP real.',
     'Direktchat-Beispiel. Private Schlüssel bleiben im verschlüsselten Profil. Schütze Gerät und beide Wortfolgen. Empfänger können Texte kopieren. Ausblenden löscht keinen Eintrag. XRPL-Knoten sehen deine IP. Im Mainnet kostet der Versand echte XRP.',
   ],
-  mainFirst: ['Your 24 XAVUO words', 'Tus 24 palabras de XAVUO', 'Deine 24 XAVUO-Wörter'],
   mainLocal: [
     'Notes are local on Mainnet. Keep an encrypted copy.',
     'En Mainnet las notas se guardan en el teléfono. Conserva una copia cifrada.',
@@ -1494,11 +1552,6 @@ export const strings = {
     'Only the two phrases from a XAVUO wallet created on this network. Never enter an exchange or hardware wallet seed.',
     'Solo las dos frases de una billetera XAVUO creada en esta red. No introduzcas la semilla de un exchange ni de una billetera física.',
     'Nur die zwei Wortfolgen einer XAVUO-Wallet in diesem Netzwerk. Keine Seeds von Börsen oder Hardware-Wallets.',
-  ],
-  privateWarning: [
-    'Private, unaudited build. Mainnet uses real XRP. Creating a wallet is free and does not activate it. Transfers can spend the available balance. The account reserve stays on XRPL.',
-    'Versión privada sin auditoría. Mainnet usa XRP real. Crear la billetera es gratis y no la activa. Puedes transferir el saldo disponible. La reserva de la cuenta queda en XRPL.',
-    'Private, ungeprüfte Version. Mainnet nutzt echte XRP. Erstellung ist kostenlos und aktiviert das Konto nicht. Verfügbares Guthaben kann gesendet werden. Die Reserve bleibt auf XRPL.',
   ],
   mainConfirm: ['Confirm real XRP spend', 'Confirmar gasto de XRP real', 'Echte XRP-Ausgabe bestätigen'],
   mainDetail: [

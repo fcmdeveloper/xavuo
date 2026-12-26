@@ -74,8 +74,47 @@ class XavuoDevice(private val app: ReactApplicationContext) : ReactContextBaseJa
 
   // The document provider only receives or returns ciphertext.
   private var document: Pair<String,Promise>? = null
+  private var resetRequest: Pair<String, Promise>? = null
+
+  @Suppress("DEPRECATION")
+  @ReactMethod fun resetLocal(reason: String, p: Promise) {
+    app.runOnUiQueueThread {
+      try {
+        check(resetRequest == null)
+        val lock = checkNotNull(app.getSystemService(android.app.KeyguardManager::class.java))
+        check(lock.isDeviceSecure)
+        val intent = checkNotNull(lock.createConfirmDeviceCredentialIntent("XAVUO", reason))
+        val expected = savedProof()
+        checkNotNull(app.currentActivity).startActivityForResult(intent, 47022)
+        resetRequest = Pair(expected, p)
+      } catch (_: Exception) { p.reject("RESET", "Device lock unavailable") }
+    }
+  }
+
+  private fun clearLocal(expected: String): Boolean {
+    check(savedProof() == expected)
+    TestnetAlerts.configure(app, "", 0, 0, false, "")
+    TestnetAlerts.show(app, 0, "")
+    check(app.getSharedPreferences("preferences", 0).edit().clear().commit())
+    val store = keyStore()
+    val prefixes = listOf("XAVUO.Testnet.Biometry.", "XAVUO.Testnet.DeviceAccess.", "com.xavuo.testnet.cache.v3.")
+    val slots = store.aliases().toList().filter { alias -> prefixes.any { alias.startsWith(it) } }
+    slots.forEach { store.deleteEntry(it) }
+    check(bioStore.edit().clear().commit())
+    file.delete()
+    check(listOf("", ".new", ".bak").none { File(file.baseFile.path + it).exists() })
+    return true
+  }
+
   private val picker = object : BaseActivityEventListener() {
     override fun onActivityResult(activity: android.app.Activity, requestCode: Int, resultCode: Int, data: android.content.Intent?) {
+      if (requestCode == 47022) {
+        val (expected, promise) = resetRequest ?: return
+        resetRequest = null
+        if (resultCode != android.app.Activity.RESULT_OK) promise.resolve(false)
+        else runSafe(promise) { clearLocal(expected) }
+        return
+      }
       if (requestCode != 47021) return
       val (payload, promise) = document ?: return
       document = null

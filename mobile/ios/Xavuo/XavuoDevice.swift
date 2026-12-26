@@ -14,6 +14,16 @@ import UserNotifications
 @objc(XavuoDevice)
 final class XavuoDevice: NSObject {
   @objc static func requiresMainQueueSetup() -> Bool { false }
+  @objc func protectWords(_ notice: String, warning: String, button: String,
+      resolver resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
+    DispatchQueue.main.async {
+      guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0.delegate as? SceneDelegate }).first
+        else { reject("SCREEN", "Scene unavailable", nil); return }
+      scene.protectWords(notice, warning, button)
+      resolve(true)
+    }
+  }
+
   @objc func nftMedia(_ gateway: NSNumber, path: String, resolver resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
     let hosts = ["ipfs.filebase.io", "ipfs.aleph.cloud", "gateway.pinata.cloud"]
     guard hosts.indices.contains(gateway.intValue), path.count <= 512,
@@ -175,6 +185,45 @@ final class XavuoDevice: NSObject {
   @objc func random(_ resolve: RCTPromiseResolveBlock, rejecter reject: RCTPromiseRejectBlock) {
     do { resolve(try bytes(48).base64EncodedString()) }
     catch { reject("RANDOM", "Randomness unavailable", nil) }
+  }
+
+  @objc func resetLocal(_ reason: String, resolver resolve: @escaping RCTPromiseResolveBlock,
+                        rejecter reject: @escaping RCTPromiseRejectBlock) {
+    DispatchQueue.main.async {
+      let auth = LAContext()
+      guard let expected = try? self.savedProof(),
+            auth.canEvaluatePolicy(.deviceOwnerAuthentication, error: nil) else {
+        reject("RESET", "Device lock unavailable", nil); return
+      }
+      auth.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason) { ok, _ in
+        DispatchQueue.main.async {
+          guard ok else { resolve(false); return }
+          do {
+            guard try self.savedProof() == expected else { throw DeviceKey.Failure.invalid }
+            let path = try self.file()
+            TestnetAlerts.shared.stopSync()
+            try TestnetAlerts.shared.configure("", high: 0, unread: 0, sound: false, label: "")
+            let center = UNUserNotificationCenter.current()
+            center.removeAllPendingNotificationRequests()
+            center.removeAllDeliveredNotifications()
+            UIApplication.shared.applicationIconBadgeNumber = 0
+            let defaults = UserDefaults.standard
+            for key in defaults.dictionaryRepresentation().keys where key.hasPrefix(self.service) || key == "preferences" {
+              defaults.removeObject(forKey: key)
+            }
+            // Include retired PIN slots. Never issue an unscoped Keychain delete.
+            for name in [self.service, "com.xavuo.testnet.device-access", "com.xavuo.testnet.cache.v3"] {
+              let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+                kSecAttrService as String: name, kSecAttrSynchronizable as String: false]
+              let status = SecItemDelete(query as CFDictionary)
+              guard status == errSecSuccess || status == errSecItemNotFound else { throw DeviceKey.Failure.invalid }
+            }
+            try FileManager.default.removeItem(at: path)
+            resolve(true)
+          } catch { reject("RESET", "Local reset incomplete", nil) }
+        }
+      }
+    }
   }
 
   @objc func load(_ resolve: RCTPromiseResolveBlock, rejecter reject: RCTPromiseRejectBlock) {
