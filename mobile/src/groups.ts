@@ -414,6 +414,12 @@ function advance(state: State, e: GroupEvent, from: string, to: string, hash: st
   check(prev)
   if (e.action === 'roster') {
     check(owner && prev.status === 'active')
+    // A later page can arrive first when history is fetched newest-first.
+    // Invalidate the older roster immediately. Replay fills the gap in ledger order.
+    if (e.page > 0 && prev.roster?.epoch !== e.epoch) {
+      state.links.set(k, { ...prev, roster: { epoch: e.epoch, pages: e.pages, parts: [] } })
+      return
+    }
     const parts = e.page === 0 ? [] : prev.roster?.parts
     check(
       parts &&

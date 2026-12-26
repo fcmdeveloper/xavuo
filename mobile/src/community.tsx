@@ -974,7 +974,7 @@ export function Community({
         messages={entries}
         space={s}
         routes={routes}
-        empty={empty}
+        empty={self?.roster && self.roster.parts.length !== self.roster.pages ? undefined : empty}
         configure={openSettings}
         text={body}
         compose={compose}

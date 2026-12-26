@@ -466,3 +466,34 @@ test('same-ledger demotion and in-flight post replay by transaction index, regar
   const stale = await transmit(b, updated.b, plan.find((x) => x.to === c.account)!.event, 10)
   assert.equal(directory(stale.b).posts.length, 0)
 })
+
+test('five identities recover two roster pages out of order after an encrypted restart, without partial sends', async () => {
+  const { a, b, s } = await three()
+  let owner = a
+  for (const n of [7, 9]) {
+    const member = pair(await user(), card(a))
+    const invitation = await transmit(pair(owner, card(member)), member, grant(s, 'member'), n)
+    owner = (await transmit(invitation.b, invitation.a, respond(get(invitation.b), 'accept'), n + 1)).b
+  }
+  const queue = rosterPlan(owner, s)
+  assert.equal(queue.length, 8)
+  const pages = queue.filter((d) => d.to === b.account)
+  assert.equal(pages.length, 2)
+  const first = await transmit(owner, b, pages[0].event, 11)
+  assert.throws(() => postPlan(first.b, s, 'General', 'Incomplete', '1'.repeat(32)))
+  assert.equal(rosterPlan(first.a, s).length, 7)
+  const session = { key: randomBytes(32), proof: 'mock' }
+  const restart = async (p: Profile) => decodeProfile(encodeProfile(p, session, await rng()), session)
+  const second = await transmit(await restart(first.a), await restart(first.b), pages[1].event, 12)
+  const late = merge(b, [second.row, second.row], 200)
+  assert.equal(groupPeer(late, listed(get(b))[0].card.account), undefined)
+  assert.throws(() => postPlan(late, s, 'General', 'Missing first page', '3'.repeat(32)))
+  const restored = merge(await restart(late), [first.row, second.row, first.row], 200)
+  assert.deepEqual(directory(restored), directory(second.b))
+  const plan = postPlan(restored, s, 'General', 'All four', '2'.repeat(32))
+  assert.equal(plan.length, 4)
+  assert.equal(new Set(plan.map((d) => d.to)).size, 4)
+  assert.ok(plan.every((x) => x.to !== b.account))
+  assert.equal(restored.peers?.length, 1)
+  assert.equal(rosterPlan(second.a, s).length, 6)
+})

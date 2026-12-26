@@ -24,7 +24,7 @@ type Props = {
   count: number
   messages: Entry[]
   routes: Route[]
-  empty: Key
+  empty?: Key
   configure: () => void
   text: string
   compose: (value: string) => void
@@ -138,7 +138,7 @@ export function GroupThread({
           </View>
         ) : (
           <>
-            {!routes.length && (
+            {!routes.length && empty && (
               <Touch
                 label={t(empty)}
                 onPress={configure}
