@@ -1,5 +1,7 @@
 import { encode, type Payment } from 'xrpl'
 
+export const validityLedgers = 12
+
 export function memos(bytes: Buffer) {
   return [{ Memo: { MemoData: bytes.toString('hex').toUpperCase() } }]
 }
@@ -23,7 +25,7 @@ export function buildPayment(from: string, to: string, sequence: number, ledger:
       data.length < 1 || data.length > 1020) throw new Error('Payment outside trial limits')
   return {
     TransactionType: 'Payment', Account: from, Destination: to, Amount: '1',
-    Sequence: sequence, Fee: fee, LastLedgerSequence: ledger + 12, Memos: memos(data),
+    Sequence: sequence, Fee: fee, LastLedgerSequence: ledger + validityLedgers, Memos: memos(data),
   }
 }
 

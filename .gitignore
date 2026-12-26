@@ -23,6 +23,9 @@ target/
 secrets/
 
 # Logs, caches, and temporary evidence
+.local/
+*.sqlite
+*.sqlite-*
 *.log
 .DS_Store
 .cache/

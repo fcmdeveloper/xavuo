@@ -5,6 +5,9 @@
   "packageManager": "npm@10.9.9",
   "engines": { "node": "22.23.4" },
   "scripts": {
+    "reconnect": "node --experimental-strip-types experiments/xrpl-transport/src/link.ts",
+    "queue": "node --experimental-strip-types experiments/xrpl-transport/src/queue.ts",
+    "costs": "node --experimental-strip-types experiments/xrpl-transport/src/costs.ts",
     "fragment": "node --experimental-strip-types experiments/xrpl-transport/src/fragment.ts",
     "restore": "node --experimental-strip-types experiments/xrpl-transport/src/restore.ts",
     "test": "node --experimental-strip-types --test experiments/xrpl-transport/test/*.test.ts",

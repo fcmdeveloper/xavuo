@@ -65,6 +65,38 @@ npm run restore -- --network testnet HASH_PRIMER_FRAGMENTO LEDGER_FINAL --compar
 
 En Testnet con xrpld 3.5.0 se validó un único `MemoData` de 1.019 bytes y se rechazó uno de 1.020 por tamaño. Se omitieron `MemoType` y `MemoFormat`. El [control de xrpld](https://github.com/XRPLF/rippled/blob/3.5.0/src/libxrpl/protocol/STTx.cpp#L643-L659) mide los bytes internos del arreglo. En este caso hay 5 bytes internos de estructura y otros 2 delimitadores al medir el campo completo dentro de la transacción. El fragmento mayor deja 968 bytes para los datos después de la cabecera experimental. Repetir la medición si cambian los campos o la versión de red. Un resultado de `simulate` por sí solo no acredita admisión.
 
+## Cola persistente y recuperación
+
+Este experimento de laboratorio usa la API experimental `node:sqlite` de Node 22.23.4. Está limitado a datos sintéticos de Testnet. La base en `.local/` queda fuera de Git y carece de cifrado. Antes del envío contiene una transacción firmada que podría reenviarse hasta su vencimiento. No la compartas. Las claves privadas y semillas solo se generan en memoria.
+
+La siguiente prueba necesita autorización para dos cuentas nuevas del faucet y un solo pago de 1 drop con 64 bytes aleatorios y comisión máxima de 100 drops. Guarda el ID de ejecución. Cada ejecución de escritura crea un caso nuevo.
+
+```sh
+npm run queue -- --network testnet --send-and-crash
+```
+
+El proceso hijo registra la transacción y el cursor local, toma el trabajo una sola vez y marca su resultado como incierto antes de llamar a `submit`. Se interrumpe mediante SIGKILL sin guardar la respuesta. Otro proceso vuelve a suscribirse, espera un cierre de ledger y consulta los dos historiales con `account_tx`. Solo actualiza el cursor y el resultado juntos al confirmar el pago. Si falta evidencia o el cierre ocurrió antes del envío, conserva el intento pendiente. Este laboratorio no firma ni envía al reanudar.
+
+Para reanudar por ID y contrastar los tres nodos después del vencimiento, ejecuta desde la misma copia local
+
+```sh
+npm run queue -- --network testnet --resume ID
+npm run queue -- --network testnet --audit ID
+```
+
+La segunda consulta exige que las cuentas desechables solo tengan el pago esperado entre el cursor inicial y el último ledger permitido. La prueba independiente de reconexión desconecta el WebSocket durante nueve segundos, cambia de nodo y comprueba los hashes enlazados de los ledgers perdidos.
+
+```sh
+npm run reconnect -- --network testnet
+npm run costs -- --network testnet
+```
+
+## Estimación de demanda
+
+El modelo local calcula 30 días con 30 mensajes diarios por usuario, 968 bytes útiles por fragmento y hasta ocho fragmentos. Por cada fragmento suma una comisión de 10 drops y una transferencia de 1 drop al destinatario. También muestra un escenario de 100 drops de comisión. Con 1.000 usuarios y mensajes de 256 bytes se proyectan 30.000 pagos diarios, 9 XRP de comisiones al mes y 0,9 XRP transferidos. Para 1.934 bytes se duplican esas cifras.
+
+Los supuestos excluyen reservas, eventos adicionales, cifrado futuro, picos, reintentos cobrados y cambios de tarifa. El cálculo no envía tráfico ni demuestra capacidad sostenible. Consulta la [guía de envío fiable](https://xrpl.org/docs/concepts/transactions/reliable-transaction-submission) y los [costes de transacción de XRPL](https://xrpl.org/docs/concepts/transactions/transaction-cost).
+
 ## Licencia
 
 [Apache-2.0](LICENSE)
