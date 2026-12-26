@@ -1,3 +1,5 @@
+import { type InvoiceIntent, bill, recordPayments, reconcileInvoice, requireTime } from './invoices.ts'
+import { rlusd } from './trust.ts'
 import { financialKey } from './core.ts'
 import { plan, sameReview, receipt, canPay, PaymentError, type Intent, type Review } from './payments.ts'
 import { selected, privateMode, requireWallet, endpoints, verifiedHeight, approveSpend } from './realms.ts'
@@ -283,6 +285,12 @@ export async function prepare(
     (!canAcknowledge(p, text.message, peer.card.account) || p.groupQueue?.length)
   )
     throw Error('Invalid receipt')
+  if (
+    typeof text !== 'string' &&
+    text.kind === 'invoice' &&
+    (p.mainnet || peer.card.mainnet || selected() !== 'Testnet')
+  )
+    throw Error('Testnet only')
   if (typeof text !== 'string' && text.kind === 'profile') {
     const last = conversations(p).find((x) => x.address === peer.card.account)?.published
     if (samePersona(text.value, last)) throw Error('Profile already validated')
@@ -291,7 +299,8 @@ export async function prepare(
     await approveGroup(p, peer.card.account, text, seq, call)
   }
   if (p.mainnet) {
-    if (!call || (typeof text !== 'string' && text.kind === 'space')) throw Error('Direct messages only')
+    if (!call || (typeof text !== 'string' && (text.kind === 'space' || text.kind === 'invoice')))
+      throw Error('Direct messages only')
     if (mode === automaticRead) {
       check(active)
       if (
@@ -545,7 +554,7 @@ export function merge(p: Profile, rows: any[], upper: number) {
         p.coverage &&
         letter.ledger > p.coverage.high &&
         letter.to === p.account &&
-        !letter.event &&
+        (!letter.event || letter.event.kind === 'invoice') &&
         !p.hiddenPeers?.includes(letter.from)
       )
         unread.add(letter.hash)
@@ -569,6 +578,13 @@ export function merge(p: Profile, rows: any[], upper: number) {
         .map((post) => post.hash)
     )
     next.groupUnread = [...candidates].filter((h) => accepted.has(h))
+  }
+  const recorded = recordPayments(next, rows, upper, hash)
+  if (recorded.settled !== next.settled) next.settled = recorded.settled
+  const job = next.paymentJob
+  if (job?.invoice && next.settled?.[job.invoice]?.hash === job.hash) {
+    next.paymentJob = undefined
+    if (next.failedInvoice === job.invoice) next.failedInvoice = undefined
   }
   if (next.groupQueue?.length) {
     if (!next.pending && !directory(next).spaces.some((s) => sameSpace(s, next.groupQueue![0].event))) {
@@ -739,17 +755,58 @@ export async function publishIdentity(
   })
 }
 
-export async function reviewPayment(p: Profile, input: Intent, active: Active) {
+type PayInput = Intent | InvoiceIntent
+export async function checkInvoice(p: Profile, ref: string, active: Active, save: Save) {
+  requireWallet(p)
+  bill(p, ref)
+  if (selected() !== 'Testnet') throw new PaymentError('payInvalid')
+  const next = await network(active, (call, seq) => reconcileInvoice(call, p, ref, seq, hash, accept))
+  check(active)
+  requireWallet(p)
+  if (next.settled !== p.settled) await save(next)
+}
+export async function paymentPlan(call: Request, p: Profile, input: PayInput, seq: number) {
+  if (input.kind !== 'invoice') return plan(call, p, input, seq)
+  const x = bill(p, input.ref)
+  if (
+    selected() !== 'Testnet' ||
+    !p.keys ||
+    x.to !== p.account ||
+    p.blocked?.includes(x.from) ||
+    !p.peers?.some((peer) => peer.card.account === x.from && !peer.card.mainnet)
+  )
+    throw new PaymentError('payInvalid')
+  if (p.settled?.[x.hash]) throw new PaymentError('billPaid')
+  const q = await plan(
+    call,
+    p,
+    {
+      kind: 'pay',
+      to: x.from,
+      tag: '',
+      value: x.event.value,
+      ...(x.event.unit === 'RLUSD' ? { asset: rlusd } : {}),
+    },
+    seq
+  )
+  if (q.activation) throw new PaymentError('payInvalid')
+  const checked = await reconcileInvoice(call, p, x.hash, q.ledger, hash, accept)
+  if (checked.settled?.[x.hash]) throw new PaymentError('billPaid')
+  await requireTime(call, x, q.ledger)
+  q.tx.InvoiceID = x.hash
+  return q
+}
+export async function reviewPayment(p: Profile, input: PayInput, active: Active) {
   requireWallet(p)
   if (p.mainnet && !privateMode) throw Error('Disabled')
-  return network(active, (call, seq) => plan(call, p, input, seq))
+  return network(active, (call, seq) => paymentPlan(call, p, input, seq))
 }
 
 // A successful prompt authorizes exactly this immutable preview for this active wallet.
 // The second query can only reproduce it or abort. No generic signing / submit API.
 export async function submitPayment(
   p: Profile,
-  input: Intent,
+  input: PayInput,
   review: Review,
   active: Active,
   authenticate: () => Promise<boolean>,
@@ -761,13 +818,13 @@ export async function submitPayment(
   if ((p.mainnet && !privateMode) || review.tx.Account !== p.account || review.network !== selected())
     throw Error('Disabled')
   const expected: Review = JSON.parse(JSON.stringify(review))
-  const intent: Intent = JSON.parse(JSON.stringify(input))
+  const intent: PayInput = JSON.parse(JSON.stringify(input))
   if (!(await authenticate())) throw new PaymentError('authFail')
   const limit = Date.now() + 30000
   requireWallet(p)
   check(active)
   return network(active, async (call, seq) => {
-    const fresh = await plan(call, p, intent, seq)
+    const fresh = await paymentPlan(call, p, intent, seq)
     requireWallet(p)
     check(active)
     if (!sameReview(expected, fresh) || Date.now() > limit) throw new PaymentError('payChanged')
@@ -789,6 +846,7 @@ export async function submitPayment(
       hash: hash(blob),
       sequence: fresh.tx.Sequence,
       first: fresh.ledger,
+      ...(intent.kind === 'invoice' ? { invoice: intent.ref } : {}),
       last,
       type: String(fresh.tx.TransactionType),
     }
@@ -804,9 +862,24 @@ export async function submitPayment(
 }
 export async function checkPayment(p: Profile, active: Active, save: Save) {
   requireWallet(p)
-  const result = await network(active, (call, n, range) => receipt(call, p, range.low, n, hash), true)
+  let next = p
+  const result = await network(
+    active,
+    (call, n, range) =>
+      receipt(call, p, range.low, n, hash, (row) => {
+        if (p.paymentJob?.invoice) next = recordPayments(p, [row], n, hash)
+      }),
+    true
+  )
   check(active)
   requireWallet(p)
-  if (result !== 'pending') await save({ ...p, paymentJob: undefined })
+  if (result !== 'pending') {
+    const ref = p.paymentJob?.invoice
+    await save({
+      ...next,
+      paymentJob: undefined,
+      ...(ref ? { failedInvoice: result === 'valid' ? undefined : ref } : {}),
+    })
+  }
   return result
 }

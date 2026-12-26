@@ -23,10 +23,12 @@ export function validPersona(v: Persona) {
     (v.nft === undefined || validNFT(v.nft))
   )
 }
+import { invoicePayload } from './invoices.ts'
 // Only these fields can leave the vault. All variants occupy the same space.
 export function encodeEvent(event: SocialEvent) {
   let raw: string
-  if (event.kind === 'space') raw = spacePayload(event)
+  if (event.kind === 'invoice') raw = invoicePayload(event)
+  else if (event.kind === 'space') raw = spacePayload(event)
   else if (event.kind === 'read' && typeof event.message === 'string' && /^[0-9A-F]{64}$/.test(event.message))
     raw = JSON.stringify(['read', event.message])
   else if (event.kind === 'request') raw = JSON.stringify(['request'])
@@ -51,15 +53,18 @@ export function readLetter(p: Profile, peer: Peer, from: string, to: string, fra
   const values = JSON.parse(text)
   const [kind, name, bio, avatar, nft] = values
   const event: SocialEvent =
-    kind === 'space'
-      ? parseSpace(values)
-      : kind === 'request'
-        ? { kind }
-        : kind === 'read'
-          ? { kind, message: name }
-          : kind === 'edit'
-            ? { kind, previous: name, text: bio }
-            : { kind, value: { name, bio, avatar, ...(nft === undefined ? {} : { nft }) } }
+    kind === 'invoice'
+      ? { kind, unit: name, value: bio, ttl: avatar, note: nft }
+      : kind === 'space'
+        ? parseSpace(values)
+        : kind === 'request'
+          ? { kind }
+          : kind === 'read'
+            ? { kind, message: name }
+            : kind === 'edit'
+              ? { kind, previous: name, text: bio }
+              : { kind, value: { name, bio, avatar, ...(nft === undefined ? {} : { nft }) } }
+  if (event.kind === 'invoice' && (p.mainnet || peer.card.mainnet)) throw Error('Testnet only')
   if (encodeEvent(event) !== text) throw Error('Event encoding')
   return { id, text: '', event }
 }

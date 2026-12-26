@@ -38,6 +38,7 @@ const paths = {
   archive: 'M3 4H21V9H3ZM5 9V19Q5 21 7 21H17Q19 21 19 19V9M10 13H14',
   search: 'M18 10a8 8 0 1 1-16 0 8 8 0 1 1 16 0ZM16 16l6 6',
   arrowUp: 'M12 20V4M5 11l7-7 7 7',
+  invoice: 'M5 3h14v18l-3.5-2-3.5 2-3.5-2L5 21ZM15 8h-4a1.5 1.5 0 0 0 0 3h2a1.5 1.5 0 0 1 0 3H9m3-8v2m0 6v2',
   time: 'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 7v5l3 2',
   info: 'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M12 11v6M12 7v.3',
   warning: 'M10 4Q12 .8 14 4L22 18Q23 21 20 21H4Q1 21 2 18ZM12 9v5M12 17v.3',
@@ -211,8 +212,20 @@ export function Emblem({
       }),
       ...(!success
         ? [
-            Animated.spring(word, { toValue: 1, delay: 410, speed: 15, bounciness: 6, useNativeDriver: true }),
-            Animated.spring(dot, { toValue: 1, delay: 740, speed: 17, bounciness: 14, useNativeDriver: true }),
+            Animated.spring(word, {
+              toValue: 1,
+              delay: 410,
+              speed: 15,
+              bounciness: 6,
+              useNativeDriver: true,
+            }),
+            Animated.spring(dot, {
+              toValue: 1,
+              delay: 740,
+              speed: 17,
+              bounciness: 14,
+              useNativeDriver: true,
+            }),
           ]
         : []),
       Animated.timing(spin, {
@@ -224,9 +237,12 @@ export function Emblem({
       }),
     ])
     a.start()
-    const tick = setTimeout(() => {
-      if (haptics && (count || success)) tap(true)
-    }, quick ? 240 : 650)
+    const tick = setTimeout(
+      () => {
+        if (haptics && (count || success)) tap(true)
+      },
+      quick ? 240 : 650
+    )
     return () => {
       clearTimeout(tick)
       a.stop()

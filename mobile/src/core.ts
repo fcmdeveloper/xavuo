@@ -13,6 +13,7 @@ export type Card = { mainnet?: true; account: string; signing: string; encryptio
 export type Peer = { card: Card; pin: string }
 export type Persona = { nft?: string; name: string; bio: string; avatar: number }
 export type SocialEvent =
+  | import('./invoices.ts').Invoice
   | import('./groups.ts').GroupEvent
   | { kind: 'request' }
   | { kind: 'read'; message: string }
@@ -67,6 +68,8 @@ export type Profile = {
   rooms?: Record<string, import('./epochs.ts').Room>
   spaces?: import('./groups.ts').Space[]
   vaults?: import('./vault.ts').Vault[]
+  settled?: Record<string, import('./invoices.ts').Proof>
+  failedInvoice?: string
   paymentJob?: import('./payments.ts').PaymentJob
   publicJob?: { hash: string; last: number; sequence: number }
   trustJob?: import('./trust.ts').TrustJob

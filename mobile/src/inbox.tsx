@@ -21,6 +21,7 @@ export type Actions = {
 }
 function preview(last: Letter | undefined, t: Tr) {
   if (!last) return t('startChat')
+  if (last.event?.kind === 'invoice') return t('billTitle') + ' · ' + last.event.value + ' ' + last.event.unit
   if (last.event) return t(last.event.kind === 'request' ? 'requestEvent' : 'profileEvent')
   return last.text.replace(/\s+/g, ' ')
 }

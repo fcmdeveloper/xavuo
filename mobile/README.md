@@ -2,6 +2,29 @@
 
 **Cliente experimental sin auditoría.** Testnet es la red inicial. Los laboratorios, el faucet, la gestión de grupos, los respaldos en XRPL y la creación de líneas de confianza siguen en Testnet. La compilación normal permite consultar direcciones públicas de Mainnet. La firma en Mainnet queda desactivada por defecto.
 
+## Solicitudes de pago en el chat · Testnet
+
+1. Abre un chat directo con un contacto verificado. Toca el icono de recibo junto a **⋮** o entra en **⋮ → Solicitar pago**.
+2. Elige XRP o RLUSD, introduce un importe positivo con hasta seis decimales y añade un concepto opcional de hasta 80 caracteres. La vigencia empieza al validarse la solicitud y puede ser de un minuto, una hora, 24 horas o siete días. Revisa la cuenta y el coste antes de confirmar.
+3. Quien recibe la solicitud puede tocar la tarjeta y elegir **Revisar pago**. Revisa el activo, el importe, las direcciones y la comisión. Pagar requiere PIN o biometría incluso con el envío inmediato de mensajes activado. Para RLUSD ambas cuentas necesitan una línea de confianza con el [emisor de Testnet publicado por Ripple](https://docs.ripple.com/products/stablecoin/developer-resources/rlusd-on-the-xrpl). Se comprueba el saldo del pagador y la capacidad de recepción.
+4. Abre la misma tarjeta para ver el estado y el comprobante. Si la conexión se interrumpe, usa **Actualizar estado del pago**. La comprobación consulta el historial sin volver a enviar fondos.
+
+El candado bajo el editor indica que el contenido del chat directo se cifra de extremo a extremo. El teléfono cifra cada mensaje con una clave aleatoria y protege una copia de esa clave para cada participante. Compara la huella de tu contacto por un canal de confianza. Quien disponga de las claves de mensajería podrá recuperar el contenido histórico.
+
+La solicitud viaja como un mensaje cifrado y firmado de tipo XV04. Su envío cuesta 1 drop de transporte más la comisión. La liquidación es otro [Payment](https://xrpl.org/docs/references/protocol/transactions/types/payment) por el importe exacto. Cada operación admite hasta 100 drops de comisión. Las cuentas, las fechas, los importes transferidos y las comisiones son públicos. Al pagar, el campo público `InvoiceID` enlaza el pago con el hash de la solicitud. El concepto sigue cifrado.
+
+### Verificación y límites
+
+El cliente reconstruye la solicitud original y revisa el historial al preparar el pago y después de autenticar. Si faltan datos, la solicitud ya venció o consta como pagada, detiene la firma. Guarda el hash pendiente antes de enviar. El comprobante exige una transacción validada correcta, firma y hash válidos, referencia exacta, direcciones en sentido inverso y cantidad entregada exacta en el activo solicitado. Rechaza [pagos parciales](https://xrpl.org/docs/concepts/payment-types/partial-payments) y otros emisores. Muestra el hash, ledger, fecha y comisión.
+
+La vigencia y la prevención de duplicados se aplican en el cliente. Un pago firmado a tiempo puede validarse fuera de plazo y queda identificado como tal. Evita confirmar simultáneamente desde varios dispositivos con la misma billetera. Si el resultado sigue pendiente, verifica el historial antes de iniciar otra transferencia.
+
+### Validación en Testnet
+
+Con dos cuentas efímeras se validaron cuatro operaciones con 40 drops de comisión total. La solicitud de XRP se registró en el ledger 819736 y el pago de 2 drops en el 819741. Ambos participantes obtuvieron el mismo comprobante. El cliente bloqueó el segundo intento, el pago de la solicitud de RLUSD del 819745 sin línea de confianza y el de la solicitud del 819749 tras vencer. La liquidación de RLUSD se verificó con transacciones firmadas y respuestas simuladas en pruebas locales. Falta validarla con saldo del emisor en Testnet.
+
+Las pruebas de `mobile/test/invoices.test.ts` son locales. El laboratorio `mobile/lab/invoices-testnet.mjs` requiere autorización independiente y la opción explícita `--testnet-2-accounts-4-operations`. Utiliza el faucet y publica transacciones.
+
 ## Recuperar una billetera
 
 Selecciona la red original. Bajo el logo, Testnet aparece en dorado y Mainnet en verde. La pantalla bloqueada oculta la red del perfil.

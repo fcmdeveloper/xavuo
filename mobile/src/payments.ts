@@ -1,3 +1,4 @@
+import { bill, proofFor } from './invoices.ts'
 import { financialKey } from './core.ts'
 import { isValidClassicAddress } from 'ripple-address-codec'
 import { encode } from 'ripple-binary-codec'
@@ -8,13 +9,23 @@ import { readLines, type Line, currencyName } from './trust.ts'
 import { readNFTs } from './nfts.ts'
 import { realm } from './realms.ts'
 
-export type PaymentJob = { hash: string; first: number; last: number; sequence: number; type: string }
+export type PaymentJob = {
+  invoice?: string
+  hash: string
+  first: number
+  last: number
+  sequence: number
+  type: string
+}
 export type Intent =
   | { kind: 'pay'; to: string; tag: string; value: string; asset?: { currency: string; issuer: string } }
   | { kind: 'gift'; to: string; token: string }
   | { kind: 'accept' | 'cancel'; owner: string; offer: string }
 export type Gift = { owner: string; to: string; id: string; token: string }
 export type Reason =
+  | 'billUnknown'
+  | 'billExpired'
+  | 'billPaid'
   | 'payInvalid'
   | 'payTag'
   | 'payRestricted'
@@ -52,7 +63,7 @@ function validCode(s: string) {
   )
 }
 // Compare decimal ledger balances exactly, including scientific notation. Never round a user amount.
-function scaled(s: string) {
+export function scaled(s: string) {
   const m = /^(-?)([0-9]{1,100})(?:\.([0-9]{1,110}))?(?:[eE]([+-]?\d{1,3}))?$/.exec(s)
   need(m)
   const n = 112 + Number(m[4] ?? 0) - (m[3]?.length ?? 0)
@@ -307,7 +318,8 @@ export async function receipt(
   p: Profile,
   low: number,
   high: number,
-  hash: (blob: string) => string
+  hash: (blob: string) => string,
+  onRow?: (r: any) => void
 ) {
   const job = p.paymentJob
   need(job && validId(job.hash))
@@ -333,7 +345,11 @@ export async function receipt(
       tx.LastLedgerSequence === job.last &&
       hash(encode(tx)) === job.hash
   )
-  if (r.meta?.TransactionResult === 'tesSUCCESS') return 'valid' as const
+  if (r.meta?.TransactionResult === 'tesSUCCESS') {
+    if (job.invoice && !proofFor(bill(p, job.invoice), r, high, hash)) throw new PaymentError('billUnknown')
+    onRow?.(r)
+    return 'valid' as const
+  }
   if (/^tec[A-Z0-9_]+$/.test(r.meta?.TransactionResult)) return 'failed' as const
   return 'pending' as const
 }

@@ -860,6 +860,8 @@ function Client({ restart }: { restart: () => void }) {
         const growth = (next.letters?.length ?? 0) - (snapshot.letters?.length ?? 0)
         const changed =
           growth > 0 ||
+          snapshot.paymentJob !== next.paymentJob ||
+          snapshot.settled !== next.settled ||
           snapshot.requests !== next.requests ||
           snapshot.pending !== next.pending ||
           !snapshot.coverage ||
@@ -2435,6 +2437,8 @@ function Client({ restart }: { restart: () => void }) {
           profile &&
           session && (
             <Chat
+              bio={biometric}
+              verify={verifyAction}
               backRef={chatBack}
               exit={back}
               onHidden={() => go('home')}

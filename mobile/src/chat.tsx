@@ -7,6 +7,9 @@ import { unreadCounts } from './unread'
 import { LatestButton, ChatCanvas } from './chatStyle'
 import { useDelayed } from './useDelayed'
 import { DialogContext, toneColor } from './dialog'
+import { InvoiceScreen, useInvoiceClock } from './InvoiceScreen'
+import { isBill, invoiceState } from './invoices'
+import type { Verify } from './Authorization'
 import { Composer } from './composer'
 import React, { useContext, useState, useMemo, useRef, useEffect } from 'react'
 import {
@@ -54,6 +57,8 @@ import type { InboxState } from './watch'
 
 type Task = (active: Active, save: Save, current: Profile) => Promise<void>
 type Props = {
+  bio: boolean
+  verify: Verify
   backRef: React.RefObject<(() => boolean) | undefined>
   onHidden: () => void
   exit: () => void
@@ -81,6 +86,8 @@ const contactMessages = (p: Profile, account: string) =>
   (p.letters ?? []).filter((x) => x.from === account || x.to === account)
 const sheet = { padding: 20, gap: 16, flexGrow: 1 }
 export function Chat({
+  verify,
+  bio,
   onHidden,
   backRef,
   exit,
@@ -101,7 +108,8 @@ export function Chat({
     reduce = useContext(Reduced)
   const delayed = useDelayed(p.pending?.hash)
   const [words, change] = useState<Words>(blank)
-  const [page, setPage] = useState<'chat' | 'link' | 'details' | 'restore' | 'review'>(
+  const [billRef, setBillRef] = useState<string>()
+  const [page, setPage] = useState<'invoice' | 'chat' | 'link' | 'details' | 'restore' | 'review'>(
     destination.editAlias
       ? 'details'
       : destination.reviewProfile
@@ -182,6 +190,7 @@ export function Chat({
     history,
     search !== undefined
   )
+  const clock = useInvoiceClock(page === 'chat' && items.some((l) => l.event?.kind === 'invoice'))
   const count = useMemo(() => (away && address ? (unreadCounts(p).get(address) ?? 0) : 0), [p, address, away])
   const [replacement, revise] = useState('')
   useEffect(() => {
@@ -263,6 +272,7 @@ export function Chat({
       return
     }
     setPage('chat')
+    setBillRef(undefined)
     inspectRevision(undefined)
     revise('')
     change(blank)
@@ -590,6 +600,40 @@ export function Chat({
     )
   }
   const blocked = contact?.sharing === 'contactBlocked'
+  function showBill(ref?: string) {
+    if (p.mainnet || busy) return
+    Keyboard.dismiss()
+    focus(false)
+    say(undefined)
+    setBillRef(ref)
+    setPage('invoice')
+  }
+  if (page === 'invoice' && !p.mainnet) {
+    const source = billRef
+      ? p.letters?.find((l) => l.hash === billRef && (l.from === address || l.to === address))
+      : undefined
+    if (billRef && (!source || !isBill(source)))
+      return (
+        <View style={sheet}>
+          {back}
+          {hint('billUnknown')}
+        </View>
+      )
+    return (
+      <InvoiceScreen
+        t={t}
+        p={p}
+        peer={peer}
+        x={source && isBill(source) ? source : undefined}
+        busy={busy}
+        bio={bio}
+        verify={verify}
+        exit={previousPage}
+        price={price(1)}
+        run={run}
+      />
+    )
+  }
   const canShare =
     !!p.persona &&
     !busy &&
@@ -756,6 +800,9 @@ export function Chat({
       <ScrollView key="details" keyboardShouldPersistTaps="handled" contentContainerStyle={sheet}>
         {back}
         {label('details')}
+        {!p.mainnet && !blocked && (
+          <Button alt label={t('billNew')} icon="invoice" disabled={busy} onPress={() => showBill()} />
+        )}
         <Rise style={panel}>
           <View style={row}>
             <Avatar
@@ -1026,6 +1073,11 @@ export function Chat({
             </View>
           </Touch>
         </View>
+        {!p.mainnet && !blocked && (
+          <Touch label={t('billNew')} disabled={busy} onPress={() => showBill()}>
+            <Icon name="invoice" color={c.accent} size={24} />
+          </Touch>
+        )}
         <Touch
           label={t('details')}
           disabled={busy}
@@ -1111,6 +1163,15 @@ export function Chat({
           renderItem={({ item, index }) => (
             <Bubble
               {...menu(item)}
+              invoice={
+                !p.mainnet && 'ledger' in item && isBill(item)
+                  ? {
+                      label: t(invoiceState(p, item, clock)),
+                      action: t(p.settled?.[item.hash] ? 'billReceipt' : 'billDetails'),
+                      open: () => showBill(item.hash),
+                    }
+                  : undefined
+              }
               item={item}
               inspect={(entry) => {
                 if (!busy) {
@@ -1208,10 +1269,13 @@ export function Chat({
               canSend={canSend}
               publish={publish}
             />
-            <View style={{ ...row, justifyContent: 'space-between', paddingHorizontal: 6 }}>
-              <T color={c.muted} size={12}>
-                {t('direct')}
-              </T>
+            <View style={{ ...row, flexWrap: 'wrap', justifyContent: 'center', paddingHorizontal: 6 }}>
+              <View style={{ ...row, gap: 5, maxWidth: '100%' }}>
+                <Icon name="lock" size={14} color={c.muted} />
+                <T color={c.muted} size={12} style={{ flexShrink: 1, textAlign: 'center' }}>
+                  {t('directPrivacy')}
+                </T>
+              </View>
               {size >= maxBytes * 0.8 && (
                 <T size={12} w={size > maxBytes ? 2 : 0} color={size > maxBytes ? c.text : c.muted}>
                   {size} / {maxBytes} B

@@ -82,6 +82,7 @@ export function Bubble({
   read,
   concealed,
   menu,
+  invoice,
   caption,
   account,
   t,
@@ -92,6 +93,7 @@ export function Bubble({
   item: Entry | Preparing
   read: boolean
   concealed: boolean
+  invoice?: { label: string; action: string; open: () => void }
   menu?: (inspect?: (item: ThreadEntry) => void) => void
   caption?: string
   account: string
@@ -176,7 +178,9 @@ export function Bubble({
       }}
     >
       <Pressable
-        disabled={!menu}
+        disabled={!menu && !invoice}
+        accessibilityRole={invoice && !concealed ? 'button' : undefined}
+        onPress={invoice && !concealed ? invoice.open : undefined}
         accessibilityHint={menu ? t('messageActions') : undefined}
         accessibilityActions={menu ? [{ name: 'longpress', label: t('messageActions') }] : undefined}
         onAccessibilityAction={(e) => {
@@ -205,6 +209,45 @@ export function Bubble({
               <T select={!menu} color={fg}>
                 {item.event.body}
               </T>
+            )}
+            {item.event?.kind === 'invoice' && (
+              <View style={{ gap: 8, paddingVertical: 5, minWidth: 174 }}>
+                <View style={{ ...row, gap: 8 }}>
+                  <Icon name="invoice" color={fg} size={20} />
+                  <T size={14} w={1} color={fg}>
+                    {t('billTitle')}
+                  </T>
+                </View>
+                <T size={23} w={2} color={fg}>
+                  {item.event.value} {item.event.unit}
+                </T>
+                {!!item.event.note && (
+                  <T color={fg} size={15} limit={2}>
+                    {item.event.note}
+                  </T>
+                )}
+                {invoice && (
+                  <>
+                    <T color={fg} w={1} size={14}>
+                      {invoice.label}
+                    </T>
+                    <View
+                      style={{
+                        ...row,
+                        justifyContent: 'space-between',
+                        paddingTop: 9,
+                        borderTopWidth: 1,
+                        borderColor: fg + '40',
+                      }}
+                    >
+                      <T color={fg} w={2} size={14}>
+                        {invoice.action}
+                      </T>
+                      <Icon name="go" color={fg} size={16} />
+                    </View>
+                  </>
+                )}
+              </View>
             )}
             {item.event?.kind === 'request' && (
               <T color={fg} w={2}>
