@@ -12,7 +12,7 @@ import { UnreadBadge, Button, T, Input, row, spread } from './ui'
 import { Pulse } from './bubble'
 import { setHidden, conversations, dismiss, short, receivesRequests, toggleBlock } from './social'
 
-export type Destination = { pin?: string; expected?: string; reviewProfile?: boolean }
+export type Destination = { editAlias?: boolean; pin?: string; expected?: string; reviewProfile?: boolean }
 export type Actions = {
   chat: (target: Destination) => void
   busy: boolean
@@ -48,7 +48,11 @@ export function Inbox({
   const counts = useMemo(() => unreadCounts(p), [p])
   const [expanded, expand] = useState(false)
   const threads = useContacts(p).filter(
-    (x) => !x.hidden && [x.name, x.address].some((s) => s.toLowerCase().includes(query.trim().toLowerCase()))
+    (x) =>
+      !x.hidden &&
+      [x.name, x.address, x.sharedName ?? '', x.persona?.name ?? ''].some((s) =>
+        s.toLowerCase().includes(query.trim().toLowerCase())
+      )
   )
   const hidden = useMemo(
     () => (contacts && p.hiddenPeers?.length ? conversations(p).filter((x) => x.hidden) : []),
@@ -267,18 +271,37 @@ export function Inbox({
           {!threads.length && (query.length > 0 || !hidden.length) && <T color={c.muted}>{t('noMatches')}</T>}
           <View>
             {threads.map(
-              ({ address, publicToken, peer, name, state, persona, last, sharing, concealed }, i) => {
+              (
+                {
+                  address,
+                  publicToken,
+                  peer,
+                  name,
+                  alias,
+                  sharedName,
+                  state,
+                  persona,
+                  last,
+                  sharing,
+                  concealed,
+                },
+                i
+              ) => {
                 const unread = contacts ? 0 : (counts.get(address) ?? 0)
+                const queued = p.outbox?.filter((x) => x.scope === address)
                 const note =
                   sharing === 'contactBlocked'
                     ? t('contactBlocked')
                     : contacts
-                      ? short(address)
-                      : state
-                        ? t(state)
-                        : concealed
-                          ? t('messageHidden')
-                          : preview(last, t)
+                      ? (alias && sharedName && sharedName !== alias ? sharedName + ' · ' : '') +
+                        short(address)
+                      : queued?.length
+                        ? t(queued[0].paused ? 'queuePaused' : 'inQueue') + ' · ' + queued.length
+                        : state
+                          ? t(state)
+                          : concealed
+                            ? t('messageHidden')
+                            : preview(last, t)
                 return (
                   <Rise key={peer.pin} delay={Math.min(i, 5) * 45}>
                     <View style={{ ...row, gap: 0, width: '100%' }}>
@@ -340,9 +363,32 @@ export function Inbox({
                       </View>
                       {contacts && (
                         <Touch
-                          label={t('hideContact') + ' · ' + name}
-                          disabled={busy || p.pending?.to === address}
-                          onPress={() => hide(address, name)}
+                          label={t('contacts') + ' · ' + name}
+                          disabled={busy}
+                          onPress={() =>
+                            showDialog(
+                              name,
+                              address,
+                              [
+                                {
+                                  text: t('chatAlias'),
+                                  icon: 'contacts',
+                                  onPress: () => chat({ pin: peer.pin, editAlias: true }),
+                                },
+                                ...(p.pending?.to === address
+                                  ? []
+                                  : [
+                                      {
+                                        text: t('hideContact'),
+                                        icon: 'close' as const,
+                                        onPress: () => hide(address, name),
+                                      },
+                                    ]),
+                                { text: t('cancel'), style: 'cancel' },
+                              ],
+                              'info'
+                            )
+                          }
                         >
                           <Icon name="menu" color={c.muted} size={21} />
                         </Touch>

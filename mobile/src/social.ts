@@ -273,6 +273,20 @@ export function searchHistory(letters: ThreadEntry[], query: string) {
   if (!term) return letters
   return letters.filter((letter) => letter.text.toLowerCase().includes(term))
 }
+// Reuse the original encrypted local contact record. Never put this label
+// in Persona, contact cards, or an outgoing profile event.
+export function aliasFor(p: Profile, address: string) {
+  const value = p.contacts.find((x) => x.body === address)?.title
+  return value && clean(value, 80) ? value : undefined
+}
+export function setAlias(p: Profile, address: string, value: string): Profile {
+  const title = value.trim()
+  if (!clean(title, 80) || !p.peers?.some((peer) => peer.card.account === address))
+    throw Error('Invalid alias')
+  const contacts = p.contacts.filter((x) => x.body !== address)
+  if (title) contacts.unshift({ title, body: address })
+  return { ...p, contacts }
+}
 export function conversations(p: Profile, query = '') {
   const last = new Map<string, Letter>(),
     profiles = new Map<string, Persona>(),
@@ -288,7 +302,8 @@ export function conversations(p: Profile, query = '') {
     .map((peer) => {
       const address = peer.card.account,
         persona = profiles.get(address)
-      const name = persona?.name || short(address)
+      const alias = aliasFor(p, address)
+      const name = alias || persona?.name || short(address)
       const published = sent.get(address)
       const state: 'failed' | 'expired' | 'pending' | undefined =
         p.pending?.to === address && p.pending.event?.kind !== 'space'
@@ -300,6 +315,7 @@ export function conversations(p: Profile, query = '') {
         peer,
         address,
         name,
+        alias,
         persona,
         state,
         last: last.get(address),
@@ -309,7 +325,7 @@ export function conversations(p: Profile, query = '') {
         sharing: profileStatus(p, address, published),
       }
     })
-    .filter((x) => [x.address, x.name].some((s) => s?.toLowerCase().includes(q)))
+    .filter((x) => [x.address, x.name, x.persona?.name].some((s) => s?.toLowerCase().includes(q)))
     .sort(
       (a, b) =>
         Number(!!b.state) - Number(!!a.state) ||

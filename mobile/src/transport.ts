@@ -290,6 +290,7 @@ export async function prepare(
       {
         account: p.account,
         destination: peer.card.account,
+        text: typeof text === 'string' ? text : undefined,
         fee,
         kind: typeof text === 'string' ? 'text' : text.kind,
       },
@@ -324,7 +325,7 @@ export async function prepare(
     transport.fill(0)
   }
 }
-export type Save = (profile: Profile) => Promise<void>
+export type Save = (profile: Profile, claim?: string) => Promise<void>
 export async function send(
   p: Profile,
   peer: Peer,

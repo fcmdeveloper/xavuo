@@ -22,6 +22,7 @@ import type { Profile, Peer, Words, SocialEvent } from './core'
 import { Avatar } from './avatar'
 import type { Destination } from './inbox'
 import {
+  setAlias,
   avatars as avatarNames,
   link,
   short,
@@ -44,8 +45,9 @@ import type { Key } from './i18n'
 
 import { BackupFields, readyWords } from './backup'
 import { useTimeline } from './useTimeline'
-import { previewSlot, previewText, type Preview } from './sendPreview'
-import { PreparingBubble, Bubble, Pulse, type Entry } from './bubble'
+import { useOutbox, OutboxLane } from './OutboxLane'
+import { directText, recipient } from './outbox'
+import { Bubble, Pulse, type Entry } from './bubble'
 import { reconstruct, Mismatch } from './recovery'
 import type { InboxState } from './watch'
 
@@ -97,7 +99,13 @@ export function Chat({
   const delayed = useDelayed(p.pending?.hash)
   const [words, change] = useState<Words>(blank)
   const [page, setPage] = useState<'chat' | 'link' | 'details' | 'restore' | 'review'>(
-    destination.reviewProfile ? 'review' : destination.pin ? 'chat' : 'link'
+    destination.editAlias
+      ? 'details'
+      : destination.reviewProfile
+        ? 'review'
+        : destination.pin
+          ? 'chat'
+          : 'link'
   )
   const [code, write] = useState(''),
     [text, compose] = useState(''),
@@ -107,13 +115,30 @@ export function Chat({
   const [progress, setProgress] = useState<number>(),
     [report, setReport] = useState<{ found: number; missing: number; reached: boolean }>()
   const [sending, dispatch] = useState(false)
-  const [preview, setPreview] = useState<Preview>()
-  const [stage] = useState(() => previewSlot(setPreview))
+  const box = useOutbox(p)
+  const pressed = useRef(false)
+  useEffect(() => {
+    pressed.current = false
+  }, [text])
   const peers = p.peers ?? [],
     peer = peers.find((x) => x.pin === selected) ?? peers[0]
   const address = peer?.card.account
   const [expected, expect] = useState(destination.expected)
   const contact = useContacts(p, address ?? '').find((x) => x.address === address)
+  const [alias, rename] = useState<string | undefined>(() =>
+    destination.editAlias ? (contact?.alias ?? '') : undefined
+  )
+  function closeAlias() {
+    rename(undefined)
+    if (destination.editAlias) onHidden()
+  }
+  function saveAlias(value: string) {
+    Keyboard.dismiss()
+    void run(async (active, save, current) => {
+      await save(setAlias(current, address, value))
+      if (active()) closeAlias()
+    }, 'invalid')
+  }
   const [search, find] = useState<string>()
   const [typing, focus] = useState(false)
   const [revision, inspectRevision] = useState<ThreadEntry>()
@@ -189,6 +214,10 @@ export function Chat({
     </View>
   )
   function previousPage() {
+    if (alias !== undefined) {
+      closeAlias()
+      return
+    }
     setPage('chat')
     inspectRevision(undefined)
     revise('')
@@ -229,7 +258,7 @@ export function Chat({
       </T>
     </Touch>
   )
-  function confirm(action: Key, detail: Key, task: Task, destination: string, finish?: () => void) {
+  function confirm(action: Key, detail: Key, task: Task, destination: string) {
     Keyboard.dismiss()
     const notice = action === 'shareProfile' || action === 'invite' ? t('warn') + '\n\n' : ''
     showDialog(
@@ -241,12 +270,11 @@ export function Chat({
           text: t(action),
           onPress: () => {
             say(undefined)
-            void run(task, 'netError').finally(finish)
+            void run(task, 'netError')
           },
         },
       ],
-      'warning',
-      finish
+      'warning'
     )
   }
   function inspect(useCamera: boolean) {
@@ -643,7 +671,7 @@ export function Chat({
   const readOlder = coverage && !coverage.origin && !coverage.gap
   if (page === 'details')
     return (
-      <ScrollView key="details" contentContainerStyle={sheet}>
+      <ScrollView key="details" keyboardShouldPersistTaps="handled" contentContainerStyle={sheet}>
         {back}
         {label('details')}
         <Rise style={panel}>
@@ -661,7 +689,52 @@ export function Chat({
               </T>
             </View>
           </View>
+          {contact?.alias && contact.sharedName && contact.sharedName !== contact.alias && (
+            <T color={c.muted}>{contact.sharedName}</T>
+          )}
           {!!contact?.about && <T>{contact.about}</T>}
+          {alias === undefined ? (
+            <Touch
+              label={t('chatAlias')}
+              onPress={() => rename(contact?.alias ?? '')}
+              disabled={busy}
+              style={spread}
+            >
+              <T color={c.accent} w={1}>
+                {t('chatAlias')}
+              </T>
+              <Icon name="go" color={c.accent} size={18} />
+            </Touch>
+          ) : (
+            <View style={{ gap: 8 }}>
+              <T w={2}>{t('chatAlias')}</T>
+              <Input
+                accessibilityLabel={t('chatAlias')}
+                placeholder={contact?.sharedName || short(address)}
+                value={alias}
+                onChangeText={rename}
+                maxLength={80}
+                editable={!busy}
+                autoFocus
+              />
+              {hint('aliasLocal')}
+              <Button
+                label={t('save')}
+                disabled={busy || !alias.trim() || alias.trim() === contact?.alias}
+                onPress={() => saveAlias(alias)}
+              />
+              <View style={spread}>
+                <Touch label={t('cancel')} disabled={busy} onPress={closeAlias}>
+                  <T color={c.muted}>{t('cancel')}</T>
+                </Touch>
+                {!!contact?.alias && (
+                  <Touch label={t('aliasRemove')} disabled={busy} onPress={() => saveAlias('')}>
+                    <T color={toneColor(c, 'danger')}>{t('aliasRemove')}</T>
+                  </Touch>
+                )}
+              </View>
+            </View>
+          )}
           {hint('address')}
           <T size={14} select>
             {address}
@@ -797,43 +870,32 @@ export function Chat({
     end(!reduce)
   }
   const pending = p.pending
-  const preparing = previewText(preview, address, !!pending)
+  const preparing = box.rows.some((x) => x.scope === address)
   const trouble = p.trouble?.to === address ? p.trouble : undefined
   const live = inbox === 'live' || inbox === 'catchingUp'
-  const canSend =
-    !preview &&
-    !p.paymentJob &&
-    !p.publicJob &&
-    !p.vaultJob &&
-    !p.trustJob &&
-    !blocked &&
-    !busy &&
-    !pending &&
-    !!text.trim() &&
-    size <= maxBytes
+  const canSend = box.available && !blocked && !!text.trim() && size <= maxBytes
   function publish() {
-    if (!canSend) return
-    const finish = stage(address, text)
-    if (!finish) return
-    goLatest()
-    const deliver: Task = async (active, save, current) => {
-      dispatch(true)
-      try {
-        await send(current, peer, text, entropy, active, async (next) => {
-          await save(next)
-          if (active()) {
-            compose('')
-            goLatest()
-          }
-        })
-      } finally {
-        if (active()) dispatch(false)
-      }
-    }
-    if (p.quickSend || p.mainnet) {
+    if (!canSend || pressed.current) return
+    pressed.current = true
+    const enqueue = () => {
       say(undefined)
-      void run(deliver, 'netError').finally(finish)
-    } else confirm('publish', 'warn', deliver, address, finish)
+      box.push(directText(p, peer, text))
+      compose('')
+      goLatest()
+    }
+    if (p.quickSend || p.mainnet) return enqueue()
+    showDialog(
+      t('publish'),
+      [text, address, price(1), t('warn')].join('\n\n'),
+      [
+        { text: t('cancel'), style: 'cancel' },
+        { text: t('publish'), onPress: enqueue },
+      ],
+      'warning',
+      () => {
+        pressed.current = false
+      }
+    )
   }
   return (
     <View style={{ flex: 1 }}>
@@ -940,7 +1002,27 @@ export function Chat({
           data={items}
           style={{ flex: 1, opacity: opened ? 1 : 0 }}
           keyExtractor={keyOf}
-          ListFooterComponent={preparing ? <PreparingBubble text={preparing} t={t} /> : undefined}
+          ListFooterComponent={
+            search === undefined ? (
+              <OutboxLane
+                p={p}
+                scope={address}
+                t={t}
+                box={box}
+                busy={busy}
+                run={run}
+                failure="netError"
+                deliver={async (item, active, save, current) => {
+                  dispatch(true)
+                  try {
+                    await send(current, recipient(current, item), item.text, entropy, active, save)
+                  } finally {
+                    if (active()) dispatch(false)
+                  }
+                }}
+              />
+            ) : undefined
+          }
           refreshControl={pull}
           renderItem={({ item, index }) => (
             <Bubble
@@ -956,7 +1038,7 @@ export function Chat({
               account={p.account}
               t={t}
               sending={sending}
-              animate={!preview && opened && index === items.length - 1 && arriving === item.hash}
+              animate={!sending && opened && index === items.length - 1 && arriving === item.hash}
             />
           )}
           ListHeaderComponent={
@@ -1006,7 +1088,7 @@ export function Chat({
           borderColor: c.surface,
         }}
       >
-        {!preparing && (!!error || (busy && !sending)) && (
+        {(!!error || (!preparing && busy && !sending)) && (
           <T size={13} color={error ? toneColor(c, 'danger') : c.accent}>
             {t(error ?? 'wait')}
           </T>
@@ -1028,7 +1110,7 @@ export function Chat({
               </Touch>
             )}
             <Composer
-              text={preview ? '' : text}
+              text={text}
               compose={compose}
               focus={(on) => {
                 focus(on)
@@ -1037,7 +1119,6 @@ export function Chat({
               limit={maxBytes}
               placeholder={t('body')}
               label={t('publish')}
-              busy={busy || !!preview}
               canSend={canSend}
               publish={publish}
             />

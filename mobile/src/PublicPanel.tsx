@@ -79,8 +79,9 @@ export function useContacts(p: Profile, only?: string) {
   )
   return base.map((x) => {
     const pub = people[x.address]
-    const name = pub?.fields?.name || x.name
-    return { ...x, name, publicToken: pub?.token, about: pub?.fields?.bio || x.persona?.bio }
+    const sharedName = pub?.fields?.name || x.persona?.name
+    const name = x.alias || sharedName || x.name
+    return { ...x, name, sharedName, publicToken: pub?.token, about: pub?.fields?.bio || x.persona?.bio }
   })
 }
 type Props = {
@@ -196,7 +197,12 @@ function Selection({
   const next = remove ? cleared : pin?.slice(1)
   const locator = next !== current.locator ? next : undefined
   const waiting = !!(p.trustJob || p.vaultJob || p.pending || p.groupQueue?.length)
-  function field(label: 'displayName' | 'publicBio', text: string, local: string | undefined, set: (s: string) => void) {
+  function field(
+    label: 'displayName' | 'publicBio',
+    text: string,
+    local: string | undefined,
+    set: (s: string) => void
+  ) {
     const previous = (label === 'displayName' ? current.fields?.name : current.fields?.bio) ?? ''
     const state = visibility(previous, text, current.partial)
     return (
@@ -205,7 +211,9 @@ function Selection({
           <View style={{ flex: 1, gap: 4 }}>
             <T w={2}>{t(label)}</T>
             <T>{text || previous || local || t('publicEdit')}</T>
-            <T size={13} color={text || previous ? warning : c.muted}>{t(state)}</T>
+            <T size={13} color={text || previous ? warning : c.muted}>
+              {t(state)}
+            </T>
           </View>
           <Switch
             accessibilityLabel={t(label) + ' · ' + t(state)}
@@ -229,7 +237,9 @@ function Selection({
     <>
       <View style={row}>
         <Icon name="warning" size={18} color={warning} />
-        <T size={14} w={2} style={{ flex: 1 }} color={warning}>{t('publicHelp')}</T>
+        <T size={14} w={2} style={{ flex: 1 }} color={warning}>
+          {t('publicHelp')}
+        </T>
         <Touch
           label={t('privacyInfo')}
           onPress={() => dialog(t('privacyInfo'), t('privacyDetails'), [], 'info')}
@@ -241,7 +251,9 @@ function Selection({
       {field('displayName', name, p.persona?.name, setName)}
       {field('publicBio', bio, p.persona?.bio, setBio)}
       <T w={2}>{t('publicPin')}</T>
-      <T size={13} color={pinned || pin ? warning : c.muted}>{t('pinPrivacy')}</T>
+      <T size={13} color={pinned || pin ? warning : c.muted}>
+        {t('pinPrivacy')}
+      </T>
       {pinned && (
         <>
           {!current.token && <T color={toneColor(c, 'warning')}>{t('publicUnknown')}</T>}

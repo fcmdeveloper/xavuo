@@ -70,9 +70,13 @@ La semilla de 24 palabras y la passphrase de 12 se combinan mediante [BIP39](htt
 
 Al tocar la marca, **Quiénes somos → Conexiones y privacidad** distingue el perfil cifrado en el teléfono de la información publicada en XRPL. XAVUO no opera servidores propios ni guarda una copia central de tus datos. No integra publicidad ni analítica. El panel detalla los nodos públicos, las pasarelas IPFS para NFT, el faucet opcional y las consultas de avisos locales de Testnet. Muestra los destinos y los datos que pueden ver.
 
-## Estado inmediato del mensaje
+## Enviar varios mensajes seguidos
 
-En chats directos y canales, al tocar la flecha se muestra el texto en una burbuja con **Preparando envío…**. Es una vista temporal en memoria. Si cancelas o la preparación falla antes de guardar la operación, el texto sigue disponible en el editor mientras permanezcas en el chat. La vista temporal se retira cuando hay una operación pendiente. Se mantienen las confirmaciones de gasto, el cifrado, el envío único y la validación por XRPL. Una burbuja en preparación no confirma la entrega.
+En chats y canales puedes escribir y enviar otro texto mientras XRPL valida el anterior. **Preparando envío…** indica que se está preparando la operación. **En cola** indica que el texto sigue sin firmar. Se conserva el orden dentro de cada conversación. Hay espacio para hasta 32 textos en espera por billetera, sujeto al tamaño disponible en el almacén. Los borradores que no envías quedan fuera de la cola.
+
+Cada texto en cola se guarda en el perfil cifrado de esa billetera. Tras bloquear o cerrar la aplicación, abre el chat o canal correspondiente para reanudar. Los textos sin firmar se quedan en ese dispositivo y no se incluyen en las copias portátiles. Un aviso de error de guardado significa que el texto sigue solo en memoria. Las operaciones ya firmadas conservan su hash y pasan a **Esperando validación**. La retirada de la cola y el guardado de la transacción firmada se hacen juntos, antes de enviarla a XRPL.
+
+En Testnet se respeta la preferencia de confirmación. Mainnet requiere aceptar cada gasto y muestra el texto correspondiente. Ante una cancelación de la firma o un fallo de preparación la cola de esa conversación se detiene. Desde la burbuja puedes reintentar o descartar el texto pendiente. Las entregas de grupo comprueban los destinatarios, los permisos y el modo de cifrado antes de firmar. Los lotes parcialmente entregados mantienen su flujo de reanudación.
 
 ## Red y billeteras
 
@@ -93,7 +97,7 @@ La pantalla de bienvenida presenta el símbolo aprobado, la marca y el acceso pa
 
 1. Crea una identidad de prueba. Se generan dos secretos independientes de 24 y 12 palabras. Anota y comprueba las 24 palabras de la semilla en orden. En otra hoja anota y comprueba las 12 de la passphrase. La app propone cuatro opciones para cada posición. Un error mantiene la posición hasta corregirla. Al terminar, establece un PIN local de seis dígitos.
 2. Abre el perfil para ver la dirección de transporte y la huella. La recuperación desde una instalación limpia deriva los mismos datos de identidad. Compara la huella con tu copia de confianza antes de crear el perfil.
-3. En Mensajes puedes abrir una conversación cifrada. En Grupos puedes crear un grupo o una comunidad. Notas abre las bóvedas privadas. Contactos muestra las identidades vinculadas. Los borradores y alias locales antiguos quedan fuera de la interfaz.
+3. En Mensajes puedes abrir una conversación cifrada. En Grupos puedes crear un grupo o una comunidad. Notas abre las bóvedas privadas. Contactos muestra las identidades vinculadas. Desde **Contactos → ⋮ → Alias privado** o tocando el nombre en el chat, puedes asignar o quitar un alias por billetera. Los alias anteriores vuelven a mostrarse si siguen guardados. Se incluyen en la copia cifrada, nunca en la tarjeta ni en el perfil enviado. La búsqueda admite alias, nombre compartido y dirección.
 4. Bloquea el cliente, reinicia y comprueba que el contenido local solo reaparezca tras autenticarte con tu PIN o la biometría que hayas activado. Si olvidas el PIN local no puedes restablecerlo desde la pantalla de bloqueo. Desinstalar puede destruir datos que solo estén en este equipo.
 
 ## Acceso, avisos y saldo

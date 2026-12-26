@@ -68,7 +68,13 @@ test('private builds require live consent for each direct payment and never subm
   let prompts = 0
   selectRuntime(sender, async (spend) => {
     prompts++
-    assert.deepEqual(spend, { account: a.account, destination: b.account, fee: '10', kind: 'text' })
+    assert.deepEqual(spend, {
+      account: a.account,
+      destination: b.account,
+      fee: '10',
+      kind: 'text',
+      text: 'example',
+    })
     return false
   })
   networkId = 1

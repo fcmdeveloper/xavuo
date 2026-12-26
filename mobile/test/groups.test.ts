@@ -1,3 +1,4 @@
+import { channelText, editOutbox, head, reconcileQueue, recheckPlan } from '../src/outbox.ts'
 import { distribute, validPlan } from '../src/distribution.ts'
 import { arrival, channelKey, groupCounts, markRead } from '../src/unread.ts'
 import { listed, groupPeer, postPlan, rosterPlan } from '../src/groups.ts'
@@ -887,4 +888,21 @@ test('concurrent MLS texts stay unread until opened, and authenticated history i
       restoreHistory(original, s, backup.slice(0, 18) + (backup[18] === 'a' ? 'b' : 'a') + backup.slice(19))
     )
   }
+})
+
+test('queued posts remain bound to their audience, encryption and channel through signed handoff', async () => {
+  const { a, b, s } = await joined()
+  const { message, plan } = channelText(a, s, 'General', 'Example', randomBytes(16).toString('hex'))
+  const waiting = editOutbox(a, { add: message })
+  assert.deepEqual(recheckPlan(waiting, s, 'General', message), plan)
+  assert.throws(() => recheckPlan(waiting, s, 'News', message))
+  assert.throws(() => recheckPlan({ ...waiting, blocked: [b.account] }, s, 'General', message))
+  assert.throws(() => recheckPlan(waiting, s, 'General', { ...message, audience: 'changed' }))
+  const { q } = await transmit(a, b, plan[0].event, 3)
+  const { message: second } = channelText(a, s, 'General', 'More', randomBytes(16).toString('hex'))
+  const concurrent = editOutbox(waiting, { add: second })
+  const signed = reconcileQueue(concurrent, { ...waiting, pending: q }, message.id)
+  assert.equal(signed.outbox?.length, 1)
+  assert.equal(signed.outbox?.[0].id, second.id)
+  assert.equal(head(signed, message.scope), undefined)
 })

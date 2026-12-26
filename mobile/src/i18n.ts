@@ -1,5 +1,20 @@
 export const languages = ['English', 'Español', 'Deutsch']
 export const strings = {
+  chatAlias: ['Private nickname', 'Alias privado', 'Privater Spitzname'],
+  aliasRemove: ['Remove nickname', 'Quitar alias', 'Spitznamen entfernen'],
+  aliasLocal: [
+    'Only visible to you in this wallet. Included in encrypted backups.',
+    'Solo tú lo ves en esta billetera. Se incluye en las copias cifradas.',
+    'Nur für dich in dieser Wallet sichtbar. In verschlüsselten Sicherungen enthalten.',
+  ],
+  queuePaused: ['Paused', 'En pausa', 'Pausiert'],
+  queueUnsaved: ['Could not save', 'No se pudo guardar', 'Speichern fehlgeschlagen'],
+  inQueue: ['Queued', 'En cola', 'Warteschlange'],
+  queueFull: [
+    'Queue full. Wait or cancel a message.',
+    'Cola llena. Espera o cancela un mensaje.',
+    'Warteschlange voll. Warte oder brich eine Nachricht ab.',
+  ],
   unknownWord: [
     'No matches. Check the letters.',
     'Sin coincidencias. Revisa las letras.',

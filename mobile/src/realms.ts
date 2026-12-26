@@ -44,6 +44,7 @@ export function switchWallet(p: Profile, network: Realm, account?: string, added
 export type Spend = {
   account: string
   destination: string
+  text?: string
   fee: string
   kind: 'text' | 'read' | 'request' | 'edit' | 'profile'
 }

@@ -16,7 +16,15 @@ function split(p: Profile, id: string) {
 }
 export const backupWallet = (p: Profile, id: string) => split(p, id).target
 export function pendingWrites(w: Profile) {
-  return !!(w.paymentJob || w.publicJob || w.trustJob || w.vaultJob || w.pending || w.groupQueue?.length)
+  return !!(
+    w.paymentJob ||
+    w.publicJob ||
+    w.trustJob ||
+    w.vaultJob ||
+    w.pending ||
+    w.outbox?.length ||
+    w.groupQueue?.length
+  )
 }
 export function withoutWallet(p: Profile, id: string): Profile {
   const { others } = split(p, id)

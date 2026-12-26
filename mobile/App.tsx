@@ -1,3 +1,5 @@
+import { OutboxContext } from './src/OutboxLane'
+import { reconcileQueue, editOutbox, type Edit } from './src/outbox'
 import { ResetScreen } from './src/ResetScreen'
 import { PublicPanel, SelfAvatar } from './src/PublicPanel'
 import { cleared } from './src/publicProfile'
@@ -253,6 +255,7 @@ function Client({ restart }: { restart: () => void }) {
           s.account + '\n↓\n' + s.destination,
           '1 drop + ' + s.fee + ' drops (' + t('txFee') + ')',
           t('gCost') + ' · ' + xrp(1n + BigInt(s.fee)),
+          ...(s.text ? [t('body') + '\n«' + s.text + '»'] : []),
         ].join('\n\n'),
         [
           { text: t('cancel'), style: 'cancel', onPress: () => finish(false) },
@@ -377,9 +380,39 @@ function Client({ restart }: { restart: () => void }) {
   }
   // A manual operation supersedes a stale history read. Finish any native
   // atomic write already in progress before writing another snapshot.
-  async function store(next: Profile, session: Session, active: Active) {
+  const editingQueue = useRef(0)
+  async function editQueue(edit: Edit) {
+    const session = key.current
+    if (
+      !session ||
+      !profile ||
+      !latest.current ||
+      walletId(profile) !== walletId(latest.current) ||
+      locking.current
+    )
+      throw Error('Locked')
+    editingQueue.current++
+    try {
+      await store(
+        (current) => editOutbox(current, edit),
+        session,
+        () => key.current === session && !!latest.current && walletId(latest.current) === walletId(profile)
+      )
+    } finally {
+      editingQueue.current--
+    }
+  }
+  async function store(
+    snapshot: Profile | ((current: Profile) => Profile),
+    session: Session,
+    active: Active,
+    claim?: string
+  ) {
     const save = writes.current.then(async () => {
       if (!active() || key.current !== session) throw Error()
+      const last = latest.current
+      if (!last) throw Error('Locked')
+      let next = typeof snapshot === 'function' ? snapshot(last) : reconcileQueue(last, snapshot, claim)
       const tone = arrival(latest.current, next)
       if (reading.current && AppState.currentState === 'active') next = markRead(next, reading.current)
       if (!(await persist(next, session, active))) throw Error('Storage')
@@ -474,7 +507,7 @@ function Client({ restart }: { restart: () => void }) {
   }
   function lock() {
     if (locking.current) return
-    const flush = drain.current
+    const flush = drain.current ?? (editingQueue.current ? () => writes.current : undefined)
     if (!flush) {
       finishLock()
       return
@@ -2203,8 +2236,8 @@ function Client({ restart }: { restart: () => void }) {
                   async (active) =>
                     task(
                       active,
-                      async (next) => {
-                        await store(next, session, active)
+                      async (next, claim) => {
+                        await store(next, session, active, claim)
                         if (haptic && active()) tap(true)
                       },
                       current
@@ -2240,7 +2273,8 @@ function Client({ restart }: { restart: () => void }) {
             run={(task, err) => {
               if (key.current !== session || !latest.current) return Promise.resolve()
               return job(
-                (active) => task(active, (next) => store(next, session, active), latest.current!),
+                (active) =>
+                  task(active, (next, claim) => store(next, session, active, claim), latest.current!),
                 err
               )
             }}
@@ -2516,7 +2550,13 @@ function Client({ restart }: { restart: () => void }) {
                     page === 'chat' ||
                     page === 'vault' ||
                     page === 'circle' ? (
-                      <View style={{ flex: 1 }}>{screen()}</View>
+                      <View style={{ flex: 1 }}>
+                        <OutboxContext.Provider
+                          value={{ enabled: foreground && !shield && !dialog, edit: editQueue }}
+                        >
+                          {screen()}
+                        </OutboxContext.Provider>
+                      </View>
                     ) : (
                       <ScrollView
                         ref={formScroll}

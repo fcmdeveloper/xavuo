@@ -82,6 +82,7 @@ export type Profile = {
   letters?: Letter[]
   unread?: string[]
   groupUnread?: string[]
+  outbox?: import('./outbox.ts').Outgoing[]
   groupQueue?: (import('./groups.ts').Delivery & { hash?: string })[]
   alerts?: { tone?: number; sound?: boolean; badge?: boolean; background?: boolean }
   quickSend?: boolean

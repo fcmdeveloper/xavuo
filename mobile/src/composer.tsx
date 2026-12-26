@@ -11,7 +11,6 @@ export function Composer({
   limit,
   placeholder,
   label,
-  busy,
   canSend,
   publish,
 }: {
@@ -21,7 +20,6 @@ export function Composer({
   limit: number
   placeholder: string
   label: string
-  busy: boolean
   canSend: boolean
   publish: () => void
 }) {
@@ -33,7 +31,6 @@ export function Composer({
         onFocus={() => focus?.(true)}
         onBlur={() => focus?.(false)}
         value={text}
-        editable={!busy}
         placeholder={placeholder}
         accessibilityLabel={placeholder}
         onChangeText={compose}

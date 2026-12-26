@@ -8,7 +8,7 @@ import React, { useContext, useEffect } from 'react'
 import { View, FlatList } from 'react-native'
 import { Colors, Touch, Icon, Reduced } from './motion'
 import { T, row } from './ui'
-import { PreparingBubble, Bubble, type Entry } from './bubble'
+import { Bubble, type Entry } from './bubble'
 import { Composer } from './composer'
 import { useTimeline } from './useTimeline'
 import { canPost, publication, spacePayload, type Link, type Role, type Channel } from './groups'
@@ -31,7 +31,9 @@ type Props = {
   openMLS: (hash: string, failed: () => void) => void
   mls: boolean
   messages: Entry[]
-  preparing?: string
+  preparing: boolean
+  outbox: React.ReactElement
+  canQueue: boolean
   polls: Map<string, Poll>
   ballot: (body: string, v: Ballot) => void
   routes: Route[]
@@ -62,6 +64,8 @@ export function GroupThread({
   openMLS,
   messages,
   preparing,
+  outbox,
+  canQueue,
   polls,
   ballot,
   routes,
@@ -120,7 +124,7 @@ export function GroupThread({
       fits = false
     }
   }
-  const ready = canSend && fits && !!trimmed && routes.length > 0
+  const ready = canQueue && fits && !!trimmed && routes.length > 0
   if (creating && writable && routes.length)
     return (
       <PollForm
@@ -142,7 +146,7 @@ export function GroupThread({
           {...props}
           style={{ flex: 1, opacity: opened ? 1 : 0 }}
           data={items}
-          ListFooterComponent={preparing ? <PreparingBubble text={preparing} t={t} group /> : undefined}
+          ListFooterComponent={outbox}
           keyExtractor={(entry) => entry.hash}
           refreshControl={pull}
           renderItem={({ item, index }) => {
@@ -273,7 +277,6 @@ export function GroupThread({
                   limit={360}
                   placeholder={(mls ? '🔒 MLS' : t('body')) + ' · #' + channel.name}
                   label={t('gSend')}
-                  busy={busy}
                   canSend={ready}
                   focus={(on) => {
                     if (on) end(!reduced)

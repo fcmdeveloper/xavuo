@@ -49,12 +49,23 @@ export function Pulse({ active }: { active: boolean }) {
 
 export type Entry = ThreadEntry | Pending | Trouble
 // No synthetic hash, edit menu or transaction actions before signing.
-type Preparing = { preparing: true; text: string; event?: never }
-export function PreparingBubble({ text, t, group = false }: { text: string; t: Tr; group?: boolean }) {
+type QueueLabel = 'encrypting' | 'inQueue' | 'queuePaused' | 'queueUnsaved'
+type Preparing = { preparing: true; label: QueueLabel; text: string; event?: never }
+export function PreparingBubble({
+  text,
+  t,
+  group = false,
+  label = 'encrypting',
+}: {
+  text: string
+  t: Tr
+  group?: boolean
+  label?: QueueLabel
+}) {
   return (
     <View accessibilityLiveRegion="polite">
       <Bubble
-        item={{ preparing: true, text }}
+        item={{ preparing: true, text, label }}
         read={false}
         concealed={false}
         caption={group ? t('gYou') : undefined}
@@ -141,7 +152,7 @@ export function Bubble({
       (caption ? '' : ' #' + item.ledger)
     : trouble
       ? t(item.state)
-      : t('preparing' in item ? 'encrypting' : sending ? 'sending' : 'pending')
+      : t('preparing' in item ? item.label : sending ? 'sending' : 'pending')
   return (
     <Animated.View
       style={{

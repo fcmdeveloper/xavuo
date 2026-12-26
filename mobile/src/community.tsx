@@ -49,7 +49,8 @@ import { network, send, sync, type Active, type Save } from './transport'
 import { Pulse } from './bubble'
 import { NFTChoice } from './NFTChoice'
 import { Avatar, IconChoice } from './avatar'
-import { previewSlot, previewText, type Preview } from './sendPreview'
+import { useOutbox, OutboxLane } from './OutboxLane'
+import { channelScope, channelText, recheckPlan } from './outbox'
 import { GroupThread } from './groupThread'
 import type { InboxState } from './watch'
 import { conversations, short } from './social'
@@ -220,6 +221,7 @@ export function SpaceShelf({
         const mine = s.owner === p.account
         const links = memberships.filter((l) => sameSpace(l.space, s) && l.status !== 'closed')
         const invitation = !mine && links[0]?.status === 'invited'
+        const waiting = s.channels.find((ch) => p.outbox?.some((x) => x.scope === channelScope(s, ch.name)))
         const last = posts
           .slice()
           .reverse()
@@ -249,9 +251,11 @@ export function SpaceShelf({
                   {s.name}
                 </T>
                 <T color={c.muted} size={13} limit={1}>
-                  {last && !invitation
-                    ? '#' + last.channel + '  ·  ' + (preview ?? last.body)
-                    : t('gChannels') + ' · ' + s.channels.length}
+                  {waiting
+                    ? '# ' + waiting.name + ' · ' + t('inQueue')
+                    : last && !invitation
+                      ? '#' + last.channel + '  ·  ' + (preview ?? last.body)
+                      : t('gChannels') + ' · ' + s.channels.length}
                 </T>
               </View>
               {count > 0 && <UnreadBadge count={count} />}
@@ -334,8 +338,8 @@ export function Community({
   const [area, show] = useState<'channels' | 'people'>('people')
   const [address, pick] = useState(''),
     [role, assign] = useState<Role>('member')
-  const [preview, setPreview] = useState<Preview>()
-  const [stage] = useState(() => previewSlot(setPreview))
+  const box = useOutbox(p)
+  const pressed = useRef(false)
   const [drafts, write] = useState(new Map<string, string>()),
     [notice, report] = useState<Key>()
   const { spaces, memberships, posts } = useMemo(
@@ -352,9 +356,12 @@ export function Community({
   }, [spaces, target, p.peers, p.blocked, p.account])
   React.useEffect(() => {
     if (channel || target === 'new') return
-    const first = spaces.find((x) => sameSpace(x, target))?.channels[0]
+    const channels = spaces.find((x) => sameSpace(x, target))?.channels
+    const first =
+      channels?.find((ch) => p.outbox?.some((m) => m.scope === channelScope(target, ch.name))) ??
+      channels?.[0]
     if (first) select(first.name)
-  }, [channel, target, spaces])
+  }, [channel, target, spaces, p.outbox])
   const mounted = useRef(false)
   React.useEffect(() => {
     mounted.current = true
@@ -520,7 +527,6 @@ export function Community({
   const self = owner ? undefined : links.find((x) => x.member === p.account)
   const counts = groupCounts(p, s)
   const canSend =
-    !preview &&
     !p.paymentJob &&
     !p.publicJob &&
     !busy &&
@@ -559,7 +565,9 @@ export function Community({
   )
   const memberRole = owner ? 'owner' : (self?.role ?? 'reader')
   const body = drafts.get(currentChannel.name) ?? ''
-  const preparing = previewText(preview, currentChannel.name, !!p.pending)
+  const scope = channelScope(s, currentChannel.name)
+  const preparing = box.rows.some((x) => x.scope === scope)
+  const canQueue = box.available && !outdated && !roster.length && (encryption === 'individual' || useMLS)
   const compose = (value: string) =>
     write((prev) => {
       const next = new Map(prev)
@@ -567,61 +575,60 @@ export function Community({
       else next.delete(currentChannel.name)
       return next
     })
-  function confirmPlan(key: Key, plan: Delivery[], quick = false, finish?: () => void) {
+  async function deliverPlan(plan: Delivery[], active: Active, save: Save, current: Profile) {
+    const e = plan[0].event
+    let deliveries = plan
+    if (plan.length > 1 || (useMLS && e.action === 'post' && !e.ballot)) {
+      await network(active, (call, seq) => checkFunds(call, current.account, seq, plan.length))
+      if (!active()) return
+    }
+    if (s?.gate && e.action === 'post') {
+      const gate = s.gate
+      try {
+        await network(active, (call, n) =>
+          requireCollection(call, n, gate, [current.account, ...plan.map((x) => x.to)])
+        )
+      } catch {
+        if (active()) showDialog(t('gateTitle'), t('gateError'))
+        return
+      }
+      if (!active()) return
+    }
+    if (e.action === 'post' && !e.ballot && !e.mls && useMLS && mls.live) {
+      if (!s || !e.batch || room(current, s).live?.state !== mls.live.state)
+        throw Error('MLS session changed')
+      const sealed = await sealPost(current, s, e.channel, e.body, e.batch, runMLS)
+      if (!active()) return
+      if (
+        plan.length !== sealed.plan.length ||
+        plan.some((x, i) => x.to !== sealed.plan[i].to || x.event.prior !== sealed.plan[i].event.prior)
+      )
+        throw Error('Changed')
+      current = sealed.profile
+      deliveries = sealed.plan
+      await save(current)
+      if (!active()) return
+    }
+    try {
+      await distribute(current, deliveries, entropy, active, save, () => {})
+    } catch (err) {
+      if (err instanceof CollectionError) {
+        if (active()) showDialog(t('gateTitle'), t('gateError'))
+        return
+      }
+      throw err
+    }
+  }
+  function confirmPlan(key: Key, plan: Delivery[], quick = false, enqueue?: () => void) {
     const start = () => {
       report(undefined)
+      if (enqueue) return enqueue()
       void run(
-        async (active, save, current) => {
-          const e = plan[0].event
-          let deliveries = plan
-          if (plan.length > 1 || (useMLS && e.action === 'post' && !e.ballot)) {
-            await network(active, (call, seq) => checkFunds(call, current.account, seq, plan.length))
-            if (!active()) return
-          }
-          if (s?.gate && e.action === 'post') {
-            const gate = s.gate
-            try {
-              await network(active, (call, n) =>
-                requireCollection(call, n, gate, [current.account, ...plan.map((x) => x.to)])
-              )
-            } catch {
-              if (active()) showDialog(t('gateTitle'), t('gateError'))
-              return
-            }
-            if (!active()) return
-          }
-          if (e.action === 'post' && !e.ballot && !e.mls && useMLS && mls.live) {
-            if (!s || !e.batch || room(current, s).live?.state !== mls.live.state)
-              throw Error('MLS session changed')
-            const sealed = await sealPost(current, s, e.channel, e.body, e.batch, runMLS)
-            if (!active()) return
-            if (
-              plan.length !== sealed.plan.length ||
-              plan.some((x, i) => x.to !== sealed.plan[i].to || x.event.prior !== sealed.plan[i].event.prior)
-            )
-              throw Error('Changed')
-            current = sealed.profile
-            deliveries = sealed.plan
-            await save(current)
-            if (!active()) return
-          }
-          try {
-            await distribute(current, deliveries, entropy, active, save, () => {
-              finish?.()
-              if (plan[0].event.action === 'post' && !plan[0].event.ballot && !paused) compose('')
-            })
-          } catch (err) {
-            if (err instanceof CollectionError) {
-              if (active()) showDialog(t('gateTitle'), t('gateError'))
-              return
-            }
-            throw err
-          }
-        },
+        (active, save, current) => deliverPlan(plan, active, save, current),
         useMLS && plan[0].event.action === 'post' && !plan[0].event.mls && !plan[0].event.ballot
           ? 'mlsProblem'
           : 'gPaused'
-      ).finally(finish)
+      )
     }
     if (quick) return start()
     const e = plan[0].event
@@ -663,26 +670,37 @@ export function Community({
         },
       ],
       'warning',
-      finish
+      () => {
+        pressed.current = false
+      }
     )
   }
   async function publish(value = body, ballot?: Ballot) {
-    if (!s || !canPublish || !value.trim()) return
-    const finish = ballot ? undefined : stage(currentChannel.name, value.trim())
-    if (!ballot && !finish) return
-    Keyboard.dismiss()
+    if (!s || !(ballot ? canPublish : canQueue) || !value.trim() || pressed.current) return
+    pressed.current = true
     try {
       const batch = await randomId(entropy)
       if (!mounted.current) return
-      const plan = postPlan(p, s, currentChannel.name, value.trim(), batch, ballot)
-      confirmPlan(
-        ballot?.[0] === 'vote' ? 'pollVote' : ballot ? 'pollNew' : 'gSend',
-        plan,
-        !ballot && !!p.quickSend,
-        finish
-      )
+      if (ballot) {
+        pressed.current = false
+        return confirmPlan(
+          ballot[0] === 'vote' ? 'pollVote' : 'pollNew',
+          postPlan(p, s, currentChannel.name, value.trim(), batch, ballot)
+        )
+      }
+      const { plan, message } = channelText(p, s, currentChannel.name, value.trim(), batch)
+      confirmPlan('gSend', plan, !!p.quickSend, () => {
+        box.push(message)
+        write((old) => {
+          if (old.get(currentChannel.name) !== value) return old
+          const next = new Map(old)
+          next.delete(currentChannel.name)
+          return next
+        })
+        pressed.current = false
+      })
     } catch {
-      finish?.()
+      pressed.current = false
       report('gError')
     }
   }
@@ -784,7 +802,7 @@ export function Community({
   const invited = self?.status === 'invited'
   const status = (
     <>
-      {!preparing && (!busy || !p.pending) && (busy || feedback) && info}
+      {((!busy && feedback) || (!preparing && busy && !p.pending)) && info}
       {!configuring && encryption !== 'individual' && !useMLS && (
         <Touch label={t('mlsKeys')} disabled={busy} onPress={openSettings} style={row}>
           <Icon name="shield" color={c.accent} />
@@ -1266,9 +1284,24 @@ export function Community({
         empty={self?.roster && self.roster.parts.length !== self.roster.pages ? undefined : empty}
         configure={openSettings}
         preparing={preparing}
-        text={preview?.scope === currentChannel.name ? '' : body}
+        outbox={
+          <OutboxLane
+            p={p}
+            scope={scope}
+            box={box}
+            t={t}
+            busy={busy}
+            run={run}
+            failure={useMLS ? 'mlsProblem' : 'gPaused'}
+            deliver={(message, active, save, current) =>
+              deliverPlan(recheckPlan(current, s, currentChannel.name, message), active, save, current)
+            }
+          />
+        }
+        canQueue={canQueue}
+        text={body}
         compose={compose}
-        busy={busy || !!preparing}
+        busy={busy}
         canSend={canPublish && !outdated && !roster.length}
         visible={visible}
         pull={pull}
