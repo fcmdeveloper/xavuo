@@ -1,5 +1,7 @@
+import { DialogContext } from './dialog'
+import { ActivityInput } from './ui'
 import React, { useContext, useEffect, useRef, useState } from 'react'
-import { View, ScrollView, TextInput, Alert, Keyboard, Switch } from 'react-native'
+import { View, ScrollView, Keyboard, Switch } from 'react-native'
 import { Colors, Touch, Rise, Icon, font, type Glyph } from './motion'
 import { Button, T, Input, row, spread } from './ui'
 import { entropy } from './device'
@@ -258,6 +260,7 @@ export function NoteEditor({
   history,
   done,
 }: Opened & { book?: Notebook; note: string; drain: Flush; history: () => void; done: () => void }) {
+  const showDialog = useContext(DialogContext)
   const c = useContext(Colors)
   const [content, set] = useState<Content>(book?.heads[0] ?? blankNote)
   const [state, report] = useState<Key>(book ? 'stored' : 'device')
@@ -327,7 +330,7 @@ export function NoteEditor({
           label={t('discardDraft')}
           disabled={busy}
           onPress={() =>
-            Alert.alert(t('discardDraft'), t('writeError'), [
+            showDialog(t('discardDraft'), t('writeError'), [
               { text: t('cancel'), style: 'cancel' },
               {
                 text: t('discardDraft'),
@@ -341,7 +344,7 @@ export function NoteEditor({
           }
         />
       )}
-      <TextInput
+      <ActivityInput
         value={content.title}
         accessibilityLabel={t('title')}
         placeholder={t('title')}
@@ -356,7 +359,7 @@ export function NoteEditor({
         onChangeText={(title) => edit({ title })}
         style={{ fontFamily: font[2], fontSize: 26, color: c.text, padding: 0, minHeight: 48 }}
       />
-      <TextInput
+      <ActivityInput
         multiline
         value={content.body}
         accessibilityLabel={t('body')}
@@ -424,7 +427,7 @@ export function NoteEditor({
         label={t('toTrash')}
         icon="trash"
         onPress={() =>
-          Alert.alert(t('toTrash'), undefined, [
+          showDialog(t('toTrash'), undefined, [
             { text: t('cancel'), style: 'cancel' },
             { text: t('toTrash'), style: 'destructive', onPress: () => finish(done, true) },
           ])

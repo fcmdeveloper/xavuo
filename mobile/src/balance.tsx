@@ -6,9 +6,22 @@ import { Button, T, spread } from './ui'
 import type { Tr } from './workspace'
 import { usage, wallet, xrp } from './wallet'
 
-export function Balance({ p, t }: { p: Profile; t: Tr }) {
+export function Balance({
+  p,
+  t,
+  reload,
+  done,
+  activate,
+  busy,
+}: {
+  activate: () => void
+  busy: boolean
+  p: Profile
+  t: Tr
+  reload: number
+  done: (pulling: false) => void
+}) {
   const c = useContext(Colors)
-  const [reload, refresh] = useState(0)
   const [data, show] = useState<Awaited<ReturnType<typeof wallet>> | 'error'>()
   useEffect(() => {
     let active = true
@@ -20,10 +33,13 @@ export function Balance({ p, t }: { p: Profile; t: Tr }) {
       .catch(() => {
         if (active) show('error')
       })
+      .finally(() => {
+        if (active) done(false)
+      })
     return () => {
       active = false
     }
-  }, [reload, p.account])
+  }, [reload, p.account, done])
   const { sent, fees, missing } = usage(p)
   return (
     <View style={{ backgroundColor: c.surface, borderRadius: 20, padding: 18, gap: 10 }}>
@@ -51,6 +67,7 @@ export function Balance({ p, t }: { p: Profile; t: Tr }) {
       ) : (
         <T>{t(data === undefined ? 'checking' : data === null ? 'unfundedWallet' : 'disconnected')}</T>
       )}
+      {data === null && <Button disabled={busy} label={t('faucet')} onPress={activate} />}
       <T size={14} w={2}>
         {t('chatUsage')}
       </T>
@@ -62,13 +79,6 @@ export function Balance({ p, t }: { p: Profile; t: Tr }) {
           {t('missingFees')} · {missing}
         </T>
       )}
-      <Button
-        alt
-        label={t('refresh')}
-        icon="recover"
-        disabled={data === undefined}
-        onPress={() => refresh((x) => x + 1)}
-      />
     </View>
   )
 }

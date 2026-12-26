@@ -4,7 +4,8 @@ import { hex, utf8 } from '@scure/base'
 import type { Invitation, Letter, Peer, Persona, Profile, SocialEvent } from './core.ts'
 import { open, pair } from './envelope.ts'
 
-export const avatars = ['orbit', 'peaks', 'bloom', 'tide', 'moon', 'kite'] as const
+import { avatars } from './avatars.ts'
+export { avatars }
 const clean = (x: unknown, max: number) =>
   typeof x === 'string' &&
   x.length <= max &&
@@ -96,18 +97,6 @@ export function dismiss(p: Profile, request: Invitation, block = false): Profile
 }
 export const receivesRequests = (p: Profile) => !!p.keys && (p.listening ?? !!p.peers?.length)
 export const short = (s: string) => s.slice(0, 7) + '…' + s.slice(-6)
-export function aliasFor(p: Profile, account: string) {
-  return p.contacts.find((x) => x.body === account)?.title
-}
-export function setAlias(p: Profile, account: string, title: string): Profile {
-  const alias = title.trim()
-  if (!clean(alias, 80)) throw Error('Alias')
-  const contacts = [...p.contacts]
-  const index = contacts.findIndex((x) => x.body === account)
-  if (index >= 0) contacts.splice(index, 1)
-  if (alias) contacts.unshift({ title: alias, body: account })
-  return { ...p, contacts }
-}
 export function samePersona(a: Persona | undefined, b: Persona | undefined) {
   return !!a && !!b && a.name === b.name && a.bio === b.bio && a.avatar === b.avatar
 }
@@ -209,9 +198,7 @@ export function conversations(p: Profile, query = '') {
     .map((peer) => {
       const address = peer.card.account,
         persona = profiles.get(address)
-      const alias = aliasFor(p, address)
-      const name = alias || persona?.name || short(address)
-      const sharedName = alias && alias !== persona?.name ? persona?.name : undefined
+      const name = persona?.name || short(address)
       const published = sent.get(address)
       const state: 'failed' | 'expired' | 'pending' | undefined =
         p.pending?.to === address && p.pending.event?.kind !== 'space'
@@ -223,7 +210,6 @@ export function conversations(p: Profile, query = '') {
         peer,
         address,
         name,
-        sharedName,
         persona,
         state,
         last: last.get(address),
@@ -231,7 +217,7 @@ export function conversations(p: Profile, query = '') {
         sharing: profileStatus(p, address, published),
       }
     })
-    .filter((x) => [x.address, x.name, x.persona?.name].some((s) => s?.toLowerCase().includes(q)))
+    .filter((x) => [x.address, x.name].some((s) => s?.toLowerCase().includes(q)))
     .sort(
       (a, b) =>
         Number(!!b.state) - Number(!!a.state) ||

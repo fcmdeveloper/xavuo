@@ -1,17 +1,17 @@
+import { ChatCanvas } from './chatStyle'
+import { useDelayed } from './useDelayed'
+import { DialogContext, toneColor } from './dialog'
+import { Composer } from './composer'
 import React, { useContext, useState, useMemo, useRef, useEffect } from 'react'
 import {
-  Alert,
   NativeModules,
   PermissionsAndroid,
   Platform,
   View,
   FlatList,
   ScrollView,
-  TextInput,
   Keyboard,
 } from 'react-native'
-import Svg, { Path } from 'react-native-svg'
-import qrcode from 'qrcode-generator'
 import { utf8 } from '@scure/base'
 import type { Profile, Peer, Words, SocialEvent } from './core'
 import { Avatar } from './avatar'
@@ -21,8 +21,6 @@ import {
   link,
   short,
   conversations,
-  aliasFor,
-  setAlias,
   toggleBlock,
   searchHistory,
   timeline,
@@ -30,20 +28,23 @@ import {
   type ThreadEntry,
 } from './social'
 import type { Tr } from './workspace'
-import { Colors, Rise, Icon, Touch, Reduced, font } from './motion'
+import { Colors, Rise, Icon, Touch, Reduced } from './motion'
 import { Button, Input, T, row, spread } from './ui'
 import { entropy } from './device'
-import { activate, maxBytes, mine, parseCode, publicCode } from './envelope'
-import { fund, funded, send, sync, type Active, type Save } from './transport'
+import { activate, maxBytes, parseCode } from './envelope'
+import { send, sync, type Active, type Save } from './transport'
 import type { Key } from './i18n'
 
 import { BackupFields, readyWords } from './backup'
+import { useTimeline } from './useTimeline'
 import { Bubble, Pulse, type Entry } from './bubble'
 import { reconstruct, Mismatch } from './recovery'
 import type { InboxState } from './watch'
 
 type Task = (active: Active, save: Save, current: Profile) => Promise<void>
 type Props = {
+  exit: () => void
+  pull?: React.ReactElement
   destination: Destination
   p: Profile
   t: Tr
@@ -52,25 +53,6 @@ type Props = {
   inbox: InboxState
   error?: Key
   run: (task: Task, error: Key) => void
-}
-function QR({ code }: { code: string }) {
-  const { path, size } = useMemo(() => {
-    const qr = qrcode(0, 'M')
-    qr.addData(code, 'Byte')
-    qr.make()
-    const n = qr.getModuleCount()
-    let path = ''
-    for (let y = 0; y < n; y++)
-      for (let x = 0; x < n; x++) if (qr.isDark(y, x)) path += 'M' + x + ' ' + y + 'h1v1h-1z'
-    return { path, size: n + 8 }
-  }, [code])
-  return (
-    <View style={{ backgroundColor: '#fff', alignSelf: 'center', borderRadius: 12, overflow: 'hidden' }}>
-      <Svg width={240} height={240} viewBox={'-4 -4 ' + size + ' ' + size}>
-        <Path d={path} fill="#101820" />
-      </Svg>
-    </View>
-  )
 }
 async function scan() {
   if (Platform.OS === 'android') {
@@ -84,9 +66,11 @@ const blank = { mnemonic: '', passphrase: '' }
 const contactMessages = (p: Profile, account: string) =>
   (p.letters ?? []).filter((x) => x.from === account || x.to === account)
 const sheet = { padding: 20, gap: 16, flexGrow: 1 }
-export function Chat({ visible, p, t, busy, run, inbox, error, destination }: Props) {
+export function Chat({ exit, pull, visible, p, t, busy, run, inbox, error, destination }: Props) {
+  const showDialog = useContext(DialogContext)
   const c = useContext(Colors),
     reduce = useContext(Reduced)
+  const delayed = useDelayed(p.pending?.hash)
   const [words, change] = useState<Words>(blank)
   const [page, setPage] = useState<'chat' | 'link' | 'details' | 'restore' | 'review'>(
     destination.reviewProfile ? 'review' : destination.pin ? 'chat' : 'link'
@@ -103,14 +87,12 @@ export function Chat({ visible, p, t, busy, run, inbox, error, destination }: Pr
     peer = peers.find((x) => x.pin === selected) ?? peers[0]
   const address = peer?.card.account
   const [expected, expect] = useState(destination.expected)
-  const [alias, editAlias] = useState<string>()
   const contact = useMemo(() => conversations(p).find((x) => x.address === address), [p, address])
-  const list = useRef<FlatList<Entry>>(null)
+  const { props: stream, away, end } = useTimeline<Entry>()
   const [search, find] = useState<string>()
   const [typing, focus] = useState(false)
   const [revision, inspectRevision] = useState<ThreadEntry>()
   const [replacement, revise] = useState('')
-  const [away, scrolling] = useState(false)
   useEffect(() => {
     if (page === 'chat' && address && !away && search === undefined && !revision) {
       visible(address)
@@ -118,20 +100,20 @@ export function Chat({ visible, p, t, busy, run, inbox, error, destination }: Pr
     }
   }, [page, address, away, search, revision, visible])
   const history = useMemo(() => {
-    const saved = timeline(contactMessages(p, address)).reverse()
+    const saved = timeline(contactMessages(p, address))
     if (search !== undefined) return searchHistory(saved, search)
     const entries: Entry[] = saved
-    if (p.trouble && p.trouble.event?.kind !== 'space' && p.trouble.to === address) entries.unshift(p.trouble)
-    if (p.pending && p.pending.event?.kind !== 'space' && p.pending.to === address) entries.unshift(p.pending)
+    if (p.trouble && p.trouble.event?.kind !== 'space' && p.trouble.to === address) entries.push(p.trouble)
+    if (p.pending && p.pending.event?.kind !== 'space' && p.pending.to === address) entries.push(p.pending)
     return entries
   }, [p.letters, p.pending, p.trouble, address, search])
   const keyOf = (x: Entry) => x.hash
   const [unseen, notify] = useState(false)
-  const last = history[0]?.hash
+  const last = history.at(-1)?.hash
   const before = useRef(last)
   const arriving = last !== before.current ? last : undefined
   useEffect(() => {
-    if (last !== before.current && away && history[0]?.to === p.account) notify(true)
+    if (last !== before.current && away && history.at(-1)?.to === p.account) notify(true)
     before.current = last
   }, [history, away, last, p.account])
   const size = useMemo(() => {
@@ -172,7 +154,6 @@ export function Chat({ visible, p, t, busy, run, inbox, error, destination }: Pr
         setPage('chat')
         inspectRevision(undefined)
         revise('')
-        editAlias(undefined)
         change(blank)
         say(undefined)
         review(undefined)
@@ -191,7 +172,7 @@ export function Chat({ visible, p, t, busy, run, inbox, error, destination }: Pr
   function confirm(action: Key, detail: Key, task: Task, destination: string) {
     Keyboard.dismiss()
     const notice = action === 'shareProfile' || action === 'invite' ? t('warn') + '\n\n' : ''
-    Alert.alert(t(action), notice + t(detail) + '\n\n' + destination, [
+    showDialog(t(action), notice + t(detail) + '\n\n' + destination, [
       { text: t('cancel'), style: 'cancel' },
       {
         text: t(action),
@@ -202,28 +183,6 @@ export function Chat({ visible, p, t, busy, run, inbox, error, destination }: Pr
       },
     ])
   }
-  const faucet = (
-    <Button
-      alt
-      disabled={busy}
-      label={t('faucet')}
-      onPress={() =>
-        confirm(
-          'faucet',
-          'fundHelp',
-          async (active) => {
-            if (await funded(p.account, active)) {
-              if (active()) say('funded')
-              return
-            }
-            await fund(p.account, active)
-            if (active()) say('sentRequest')
-          },
-          p.account
-        )
-      }
-    />
-  )
   function inspect(useCamera: boolean) {
     review(undefined)
     run(async (active) => {
@@ -242,9 +201,15 @@ export function Chat({ visible, p, t, busy, run, inbox, error, destination }: Pr
       if (active()) say(result.more && result.outcome === 'synced' ? 'partial' : result.outcome)
     }
   }
+  const close = (
+    <Touch label={t('back')} onPress={exit} disabled={busy} style={{ alignSelf: 'flex-start' }}>
+      <Icon name="back" />
+    </Touch>
+  )
   if (!p.keys)
     return (
       <ScrollView contentContainerStyle={sheet} keyboardShouldPersistTaps="handled">
+        {close}
         {label('enable')}
         {hint('old')}
         {hint('local')}
@@ -263,10 +228,9 @@ export function Chat({ visible, p, t, busy, run, inbox, error, destination }: Pr
       </ScrollView>
     )
   if (!peer || page === 'link') {
-    const self = publicCode(mine(p))
     return (
       <ScrollView key="link" contentContainerStyle={sheet} keyboardShouldPersistTaps="handled">
-        {peer && !!selected && back}
+        {peer && !!selected ? back : close}
         {expected && (
           <View style={panel}>
             {hint('quarantine')}
@@ -309,23 +273,11 @@ export function Chat({ visible, p, t, busy, run, inbox, error, destination }: Pr
           </Rise>
         ) : (
           <>
-            {expected && (
-              <Button label={t('scan')} disabled={busy} onPress={() => inspect(true)} icon="contacts" />
-            )}
-            <T w={2}>{t('myCode')}</T>
-            <QR code={self} />
-            <T color={c.accent} size={14} w={1} style={{ textAlign: 'center' }}>
-              {p.pin.match(/.{4}/g)?.join(' ')}
-            </T>
+            {label('newChat')}
             {hint('linkHelp')}
-            {!expected && (
-              <Button label={t('scan')} disabled={busy} onPress={() => inspect(true)} icon="contacts" />
-            )}
+            <Button label={t('scan')} disabled={busy} onPress={() => inspect(true)} icon="qr" />
             <View style={panel}>
               {hint('manual')}
-              <T size={12} select>
-                {self}
-              </T>
               <Input
                 placeholder={t('manual')}
                 accessibilityLabel={t('manual')}
@@ -338,7 +290,6 @@ export function Chat({ visible, p, t, busy, run, inbox, error, destination }: Pr
           </>
         )}
 
-        {!candidate && faucet}
         {feedback}
       </ScrollView>
     )
@@ -576,11 +527,6 @@ export function Chat({ visible, p, t, busy, run, inbox, error, destination }: Pr
               <T w={2} size={18}>
                 {contact?.name ?? short(address)}
               </T>
-              {contact?.persona && (
-                <T color={c.muted} size={13}>
-                  {t('profileLabel')} · {contact.persona.name}
-                </T>
-              )}
             </View>
           </View>
           {!!contact?.persona?.bio && <T>{contact.persona.bio}</T>}
@@ -593,31 +539,6 @@ export function Chat({ visible, p, t, busy, run, inbox, error, destination }: Pr
             {peer.pin.match(/.{4}/g)?.join(' ')}
           </T>
         </Rise>
-        {alias === undefined ? (
-          <Button alt label={t('editAlias')} onPress={() => editAlias(aliasFor(p, address) ?? '')} />
-        ) : (
-          <Rise style={{ gap: 12 }}>
-            <Input
-              placeholder={t('alias')}
-              accessibilityLabel={t('alias')}
-              value={alias}
-              onChangeText={editAlias}
-              maxLength={80}
-            />
-            {hint('aliasHelp')}
-            <Button
-              label={t('save')}
-              disabled={busy}
-              onPress={() =>
-                run(async (active, save, current) => {
-                  await save(setAlias(current, address, alias))
-                  if (active()) editAlias(undefined)
-                }, 'storage')
-              }
-            />
-            <Button alt label={t('cancel')} onPress={() => editAlias(undefined)} />
-          </Rise>
-        )}
         {p.persona && contact ? (
           <>
             <T color={c.accent} size={14}>
@@ -651,10 +572,11 @@ export function Chat({ visible, p, t, busy, run, inbox, error, destination }: Pr
           label={t(blocked ? 'unblock' : 'block')}
           disabled={busy || p.pending?.to === address}
           onPress={() =>
-            Alert.alert(t(blocked ? 'unblock' : 'block'), t('blockHelp') + '\n\n' + address, [
+            showDialog(t(blocked ? 'unblock' : 'block'), t('blockHelp') + '\n\n' + address, [
               { text: t('cancel'), style: 'cancel' },
               {
                 text: t(blocked ? 'unblock' : 'block'),
+                style: blocked ? undefined : 'destructive',
                 onPress: () =>
                   run(async (active, save, current) => {
                     if (!!current.blocked?.includes(address) !== blocked) return
@@ -666,16 +588,6 @@ export function Chat({ visible, p, t, busy, run, inbox, error, destination }: Pr
           }
         />
         {!history.some((x) => 'ledger' in x) && requestButton}
-        <Button
-          alt
-          label={t('myCode')}
-          icon="contacts"
-          disabled={busy || !!text}
-          onPress={() => {
-            setPage('link')
-            say(undefined)
-          }}
-        />
         <View style={panel}>
           <T w={2}>XRPL Testnet</T>
           {hint('receipt')}
@@ -695,6 +607,14 @@ export function Chat({ visible, p, t, busy, run, inbox, error, destination }: Pr
               <T size={12} select>
                 {p.pending.hash}
               </T>
+              {delayed && p.pending.to === address && p.pending.event?.kind !== 'space' && (
+                <Button
+                  alt
+                  disabled={busy}
+                  label={t('retrySame')}
+                  onPress={() => confirm('retrySame', 'warn', refresh('latest', true), p.pending!.to)}
+                />
+              )}
             </>
           )}
         </View>
@@ -715,13 +635,12 @@ export function Chat({ visible, p, t, busy, run, inbox, error, destination }: Pr
             say(undefined)
           }}
         />
-        {faucet}
         {feedback}
       </ScrollView>
     )
   const goLatest = () => {
     notify(false)
-    list.current?.scrollToOffset({ offset: 0, animated: !reduce })
+    end(!reduce)
   }
   const pending = p.pending
   const trouble = p.trouble?.to === address ? p.trouble : undefined
@@ -753,13 +672,14 @@ export function Chat({ visible, p, t, busy, run, inbox, error, destination }: Pr
       <View
         style={{
           ...row,
-          paddingHorizontal: 18,
-          paddingBottom: 10,
+          paddingHorizontal: 8,
+          paddingVertical: 6,
           borderBottomWidth: 1,
           borderColor: c.surface,
           gap: 8,
         }}
       >
+        {close}
         <View style={{ flex: 1 }}>
           <Touch
             label={t('details')}
@@ -778,11 +698,6 @@ export function Chat({ visible, p, t, busy, run, inbox, error, destination }: Pr
               <T size={16} w={2} limit={1}>
                 {contact?.name ?? short(address)}
               </T>
-              {contact?.sharedName && (
-                <T size={13} limit={1} color={c.muted}>
-                  {t('profileLabel')} · {contact.sharedName}
-                </T>
-              )}
               <View style={{ ...row, gap: 4 }}>
                 <Pulse active={live} />
                 <T size={12} limit={1} color={live ? c.accent : c.muted} style={{ flexShrink: 1 }}>
@@ -793,9 +708,6 @@ export function Chat({ visible, p, t, busy, run, inbox, error, destination }: Pr
             </View>
           </Touch>
         </View>
-        <Touch label={t('sync')} disabled={busy} onPress={() => run(refresh('latest'), 'readFailure')}>
-          <Icon name="recover" color={c.muted} />
-        </Touch>
         <Touch
           label={t('details')}
           disabled={busy}
@@ -805,7 +717,7 @@ export function Chat({ visible, p, t, busy, run, inbox, error, destination }: Pr
             setPage('details')
           }}
         >
-          <Icon name="more" />
+          <Icon name="menu" />
         </Touch>
       </View>
       {search !== undefined ? (
@@ -826,7 +738,7 @@ export function Chat({ visible, p, t, busy, run, inbox, error, destination }: Pr
               Keyboard.dismiss()
               find(undefined)
               notify(false)
-              scrolling(false)
+              end()
             }}
           >
             <Icon name="close" />
@@ -848,73 +760,69 @@ export function Chat({ visible, p, t, busy, run, inbox, error, destination }: Pr
           </Touch>
         </Rise>
       ) : null}
-      <FlatList
-        key={search === undefined ? 'chat' : 'search'}
-        ref={list}
-        data={history}
-        inverted
-        keyExtractor={keyOf}
-        keyboardShouldPersistTaps="handled"
-        keyboardDismissMode="on-drag"
-        maintainVisibleContentPosition={{ minIndexForVisible: 0, autoscrollToTopThreshold: 64 }}
-        contentContainerStyle={{ paddingHorizontal: 18, paddingVertical: 12 }}
-        onScroll={(event) => {
-          const far = event.nativeEvent.contentOffset.y > 90
-          scrolling(far)
-          if (!far) notify(false)
-        }}
-        scrollEventThrottle={100}
-        renderItem={({ item, index }) => (
-          <Bubble
-            item={item}
-            inspect={(entry) => {
-              if (!busy) {
-                Keyboard.dismiss()
-                inspectRevision(entry)
-                revise(entry.text)
-              }
-            }}
-            account={p.account}
-            t={t}
-            sending={sending}
-            animate={index === 0 && arriving === item.hash}
-          />
-        )}
-        ListFooterComponent={
-          search !== undefined ? (
-            <T color={c.muted}>{history.length ? String(history.length) : t('noMatches')}</T>
-          ) : (
-            <View style={{ gap: 12, alignItems: 'center', paddingVertical: 14 }}>
-              <View style={{ ...row, gap: 6 }}>
-                <Icon name="lock" color={c.muted} size={15} />
-                <T color={c.muted} size={13}>
-                  {t('direct')}
-                </T>
-              </View>
-              {readOlder && (
-                <Button
-                  alt
-                  label={t('older')}
-                  icon="recover"
-                  disabled={busy}
-                  onPress={() => run(refresh('older'), 'readFailure')}
-                />
-              )}
-              {coverage?.gap && hint('gap')}
-              {!history.length && (
-                <>
-                  <T w={2} size={18} style={{ textAlign: 'center' }}>
-                    {t('emptyChat')}
+      <ChatCanvas>
+        <FlatList
+          key={search === undefined ? 'chat' : 'search'}
+          {...stream}
+          data={history}
+          keyExtractor={keyOf}
+          refreshControl={pull}
+          onScroll={(event) => {
+            stream.onScroll(event)
+            const { contentSize, layoutMeasurement, contentOffset } = event.nativeEvent
+            if (contentSize.height - layoutMeasurement.height - contentOffset.y <= 90) notify(false)
+          }}
+          renderItem={({ item, index }) => (
+            <Bubble
+              item={item}
+              inspect={(entry) => {
+                if (!busy) {
+                  Keyboard.dismiss()
+                  inspectRevision(entry)
+                  revise(entry.text)
+                }
+              }}
+              account={p.account}
+              t={t}
+              sending={sending}
+              animate={index === history.length - 1 && arriving === item.hash}
+            />
+          )}
+          ListHeaderComponent={
+            search !== undefined ? (
+              <T color={c.muted}>{history.length ? String(history.length) : t('noMatches')}</T>
+            ) : (
+              <View style={{ gap: 12, alignItems: 'center', paddingVertical: 14 }}>
+                <View style={{ ...row, gap: 6 }}>
+                  <Icon name="lock" color={c.muted} size={15} />
+                  <T color={c.muted} size={13}>
+                    {t('direct')}
                   </T>
-                  {hint('inviteHelp')}
-                  {requestButton}
-                  {faucet}
-                </>
-              )}
-            </View>
-          )
-        }
-      />
+                </View>
+                {readOlder && (
+                  <Button
+                    alt
+                    label={t('older')}
+                    icon="recover"
+                    disabled={busy}
+                    onPress={() => run(refresh('older'), 'readFailure')}
+                  />
+                )}
+                {coverage?.gap && hint('gap')}
+                {!history.length && (
+                  <>
+                    <T w={2} size={18} style={{ textAlign: 'center' }}>
+                      {t('emptyChat')}
+                    </T>
+                    {hint('inviteHelp')}
+                    {requestButton}
+                  </>
+                )}
+              </View>
+            )
+          }
+        />
+      </ChatCanvas>
       {search === undefined && away && unseen && (
         <Touch
           label={t('newMessages')}
@@ -936,81 +844,45 @@ export function Chat({ visible, p, t, busy, run, inbox, error, destination }: Pr
         }}
       >
         {(!!error || (sending && !pending) || (busy && !sending)) && (
-          <T size={13} color={c.accent}>
+          <T size={13} color={error ? toneColor(c, 'danger') : c.accent}>
             {t(error ?? (sending ? 'encrypting' : 'wait'))}
           </T>
         )}
         {p.vaultJob && hint('vaultPending')}
         {search !== undefined ? null : blocked ? (
           <T color={c.muted}>{t('contactBlocked')}</T>
-        ) : pending ? (
+        ) : (
           <>
-            {pending.to !== address && (
-              <T>
+            {pending && (pending.to !== address || pending.event?.kind === 'space') && (
+              <T color={c.muted} size={13}>
                 {t('pending')} · {short(pending.to)}
               </T>
             )}
-            <Button
-              alt
-              disabled={busy}
-              label={t('retrySame')}
-              onPress={() => confirm('retrySame', 'warn', refresh('latest', true), pending.to)}
-            />
-          </>
-        ) : (
-          <>
             {trouble?.text && !text && (
               <Touch label={t('retryText')} onPress={() => compose(trouble.text!)}>
                 <T color={c.accent}>{t('retryText')}</T>
               </Touch>
             )}
-            <View style={{ ...row, alignItems: 'flex-end', gap: 10 }}>
-              <TextInput
-                multiline
-                onFocus={() => focus(true)}
-                onBlur={() => focus(false)}
-                value={text}
-                editable={!busy}
-                placeholder={t('body')}
-                accessibilityLabel={t('body')}
-                onChangeText={compose}
-                maxLength={maxBytes}
-                autoCapitalize="sentences"
-                autoCorrect={false}
-                spellCheck={false}
-                autoComplete="off"
-                importantForAutofill="noExcludeDescendants"
-                placeholderTextColor={c.muted}
-                selectionColor={c.accent}
-                style={{
-                  flex: 1,
-                  fontSize: 16,
-                  fontFamily: font[0],
-                  color: c.text,
-                  backgroundColor: c.surface,
-                  borderRadius: 23,
-                  minHeight: 48,
-                  maxHeight: 112,
-                  paddingHorizontal: 16,
-                  paddingVertical: 13,
-                }}
-              />
-              <Touch
-                label={t('publish')}
-                disabled={!canSend}
-                onPress={publish}
-                style={{ borderRadius: 24, backgroundColor: c.accent }}
-              >
-                <Icon name="arrowUp" color={c.onAccent} size={24} />
-              </Touch>
-            </View>
+            <Composer
+              text={text}
+              compose={compose}
+              focus={focus}
+              limit={maxBytes}
+              placeholder={t('body')}
+              label={t('publish')}
+              busy={busy}
+              canSend={canSend}
+              publish={publish}
+            />
             <View style={{ ...row, justifyContent: 'space-between', paddingHorizontal: 6 }}>
               <T color={c.muted} size={12}>
-                Testnet · 1 + ≤100 drops
+                {t('direct')}
               </T>
-              <T size={12} w={size > maxBytes ? 2 : 0} color={size > maxBytes ? c.text : c.muted}>
-                {size} / {maxBytes} B
-              </T>
+              {size >= maxBytes * 0.8 && (
+                <T size={12} w={size > maxBytes ? 2 : 0} color={size > maxBytes ? c.text : c.muted}>
+                  {size} / {maxBytes} B
+                </T>
+              )}
             </View>
           </>
         )}

@@ -12,7 +12,7 @@ import {
   type SocialEvent,
 } from '../src/core.ts'
 import { mine, pair, parseCode, publicCode, fingerprint } from '../src/envelope.ts'
-import { conversations, link, encodeEvent, dismiss, setAlias } from '../src/social.ts'
+import { conversations, link, encodeEvent, dismiss, short } from '../src/social.ts'
 import { prepare, merge } from '../src/transport.ts'
 
 const random = async () => randomBytes(48)
@@ -82,7 +82,9 @@ test('reject ignores earlier sequences and block suppresses new invitations', as
   assert.equal(again.requests?.length, 1)
   assert.equal(link(again, card(a)).letters?.[0].text, 'first message')
 })
-test('private aliases override only the local label and profiles follow ledger order', async () => {
+// Simulate an encrypted profile saved by an earlier client.
+const legacy = (p: Profile, body: string, title: string) => ({ ...p, contacts: [{ title, body }] })
+test('legacy aliases are excluded from display and search and profiles follow ledger order', async () => {
   const a = await user(),
     b = await user(),
     c = await user()
@@ -96,10 +98,10 @@ test('private aliases override only the local label and profiles follow ledger o
   assert.equal(conversations(p)[0].last?.text, text)
   assert.equal(conversations(p)[0].last?.event, undefined)
   assert.equal(conversations(p, 'vega')[0].name, 'Vega')
-  const named = setAlias(p, a.account, 'Mi alias')
-  assert.deepEqual(conversations(named, 'alias')[0].persona, next)
-  assert.equal(conversations(named, 'vega')[0].name, 'Mi alias')
-  assert.equal(conversations(setAlias(named, a.account, ''), 'vega')[0].name, 'Vega')
+  const named = legacy(p, a.account, 'Mi alias')
+  assert.equal(conversations(named, 'alias').length, 0)
+  assert.equal(conversations(named, 'vega')[0].name, 'Vega')
+  assert.equal(conversations(legacy(named, a.account, ''), 'vega')[0].name, 'Vega')
   assert.equal(conversations(merge(pair(a, card(b)), [first.row], 110))[0].persona, undefined)
   assert.ok(!first.q.blob.includes(Buffer.from(persona.name).toString('hex').toUpperCase()))
 })
@@ -185,7 +187,7 @@ test('a full encrypted inbox survives restart, keeps trusted chats and refills a
   assert.equal(reread.letters.find((x) => x.from === senders[32].account)?.text.length, 712)
 })
 
-test('offline alias and avatar survive profile revisions, out-of-order sync and removal of the alias', async () => {
+test('profile avatar and name survive out-of-order sync across a legacy profile restart', async () => {
   const a = await user()
   const b = await user()
   const peer = card(a)
@@ -196,25 +198,26 @@ test('offline alias and avatar survive profile revisions, out-of-order sync and 
   const prior = { ...first.row, ledger_index: 102, meta: { ...first.row.meta, TransactionIndex: 4 } }
   const latest = { ...second.row, meta: { ...second.row.meta, TransactionIndex: 5 } }
   const received = merge(pair(b, peer), [latest], 102)
-  const offline = setAlias({ ...received, persona }, a.account, 'Contacto local')
+  const offline = legacy({ ...received, persona }, a.account, 'Contacto local')
   const session = { key: randomBytes(32), proof: 'mock' }
   const blob = encodeProfile(offline, session, await random())
   assert.ok(!blob.includes('Contacto local'))
   const restored = decodeProfile(blob, session)
   assert.deepEqual(restored.persona, persona)
-  assert.equal(conversations(restored, 'LOCAL')[0].name, 'Contacto local')
+  assert.equal(conversations(restored, 'LOCAL').length, 0)
+  assert.deepEqual(restored.contacts, offline.contacts)
   const replayed = merge(restored, [prior, latest, prior], 102)
   assert.equal(replayed.letters.length, 2)
   assert.deepEqual(conversations(replayed, 'sol')[0].persona, newer)
-  assert.equal(conversations(replayed, a.account)[0].name, 'Contacto local')
-  assert.equal(conversations(setAlias(replayed, a.account, ''))[0].name, 'Sol')
+  assert.equal(conversations(replayed, a.account)[0].name, 'Sol')
+  assert.equal(conversations(legacy(replayed, a.account, ''))[0].name, 'Sol')
 })
 
 test('profile sends enforce Testnet limits, survive an offline restart and reconcile only once', async () => {
   const sender = await user()
   const receiver = await user()
   const peer = card(receiver)
-  const local = setAlias(pair(sender, peer), receiver.account, 'Private label')
+  const local = legacy(pair(sender, peer), receiver.account, 'Private label')
   const session = { key: randomBytes(32), proof: 'mock' }
   await assert.rejects(prepare(local, peer, update, random, 7, 100, '101'))
   const pending = await prepare(local, peer, update, random, 7, 100, '100')
@@ -244,10 +247,10 @@ test('profile sends enforce Testnet limits, survive an offline restart and recon
   const recipient = merge(pair(receiver, card(sender)), [row, row], 101)
   assert.equal(conversations(recipient)[0].name, persona.name)
   assert.equal(conversations(recipient, 'Private label').length, 0)
-  assert.equal(conversations(completed)[0].name, 'Private label')
+  assert.equal(conversations(completed)[0].name, short(receiver.account))
 })
 
-test('local profile differences are tracked per recipient and do not override a private alias', async () => {
+test('local profile differences are tracked per recipient and the latest shared name is visible', async () => {
   const a = await user(),
     b = await user(),
     c = await user()
@@ -271,10 +274,9 @@ test('local profile differences are tracked per recipient and do not override a 
       /already validated/
     )
     assert.equal(status(complete, c.account), 'profilePrivate')
-    const received = merge(setAlias(pair(b, card(a)), a.account, 'Private'), [sent, original.row, sent], 110)
+    const received = merge(legacy(pair(b, card(a)), a.account, 'Private'), [sent, original.row, sent], 110)
     const thread = conversations(received)[0]
-    assert.equal(thread.name, 'Private')
-    assert.equal(thread.sharedName, next.persona.name)
+    assert.equal(thread.name, next.persona.name)
     assert.deepEqual(thread.persona, next.persona)
   }
 })

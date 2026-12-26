@@ -154,6 +154,42 @@ final class XavuoDevice: NSObject {
     } catch { reject("KEY", "Device key unavailable", nil) }
   }
 
+  // Explicit opt-in only. Separate from the PIN derivation and biometry slots.
+  @objc func deviceAccess(_ id: String, action: String, value: String,
+      resolver resolve: RCTPromiseResolveBlock, rejecter reject: RCTPromiseRejectBlock) {
+    guard let uuid = UUID(uuidString: id) else { reject("ACCESS", "Invalid profile", nil); return }
+    var query: [String: Any] = [
+      kSecClass as String: kSecClassGenericPassword,
+      kSecAttrService as String: "com.xavuo.testnet.device-access",
+      kSecAttrAccount as String: uuid.uuidString,
+      kSecAttrSynchronizable as String: false
+    ]
+    switch action {
+    case "clear":
+      let status = SecItemDelete(query as CFDictionary)
+      if status == errSecSuccess || status == errSecItemNotFound { resolve(""); return }
+    case "store":
+      guard var data = Data(base64Encoded: value), data.count == 32 else { break }
+      defer { data.resetBytes(in: 0..<data.count) }
+      query[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+      query[kSecValueData as String] = data
+      if SecItemAdd(query as CFDictionary, nil) == errSecSuccess { resolve(""); return }
+    case "read":
+      query[kSecReturnData as String] = true
+      query[kSecUseAuthenticationUI as String] = kSecUseAuthenticationUIFail
+      var result: CFTypeRef?
+      let status = SecItemCopyMatching(query as CFDictionary, &result)
+      if status == errSecItemNotFound { resolve(""); return }
+      if status == errSecSuccess, var data = result as? Data, data.count == 32 {
+        defer { data.resetBytes(in: 0..<data.count) }
+        resolve(data.base64EncodedString())
+        return
+      }
+    default: break
+    }
+    reject("ACCESS", "Device storage unavailable", nil)
+  }
+
   private let service = "com.xavuo.testnet.biometry"
   private func bioQuery(_ id: String) -> [String: Any] {
     [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,

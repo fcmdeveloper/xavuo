@@ -1,6 +1,7 @@
 import React, { useContext, useEffect, useRef } from 'react'
 import { Animated, View, Easing, Pressable } from 'react-native'
 import { Colors, Reduced, Icon } from './motion'
+import { toneColor } from './dialog'
 import { Avatar } from './avatar'
 import { T, row } from './ui'
 import type { Tr } from './workspace'
@@ -49,6 +50,7 @@ export function Pulse({ active }: { active: boolean }) {
 export type Entry = ThreadEntry | Pending | Trouble
 export function Bubble({
   item,
+  caption,
   account,
   t,
   sending,
@@ -56,10 +58,11 @@ export function Bubble({
   animate,
 }: {
   item: Entry
+  caption?: string
   account: string
   t: Tr
   sending: boolean
-  inspect: (entry: ThreadEntry) => void
+  inspect?: (entry: ThreadEntry) => void
   animate: boolean
 }) {
   const c = useContext(Colors),
@@ -109,7 +112,7 @@ export function Bubble({
     ? [time.getHours(), time.getMinutes()].map((n) => String(n).padStart(2, '0')).join(':') + ' · '
     : ''
   const label = valid
-    ? hhmm + t('valid') + ' #' + item.ledger
+    ? hhmm + t('valid') + (caption ? '' : ' #' + item.ledger)
     : trouble
       ? t(item.state)
       : t(sending ? 'sending' : 'pending')
@@ -124,7 +127,7 @@ export function Bubble({
         borderRadius: 20,
         borderBottomLeftRadius: own ? 20 : 5,
         borderBottomRightRadius: own ? 5 : 20,
-        backgroundColor: own ? c.accent : c.surface,
+        backgroundColor: 'state' in item ? toneColor(c, 'danger') : own ? c.accent : c.surface,
         gap: 6,
         opacity: arrival.interpolate({ inputRange: [0, 1], outputRange: [0, 1], extrapolate: 'clamp' }),
         transform: [
@@ -134,6 +137,16 @@ export function Bubble({
         ],
       }}
     >
+      {caption && (
+        <T color={fg} w={2} size={13} limit={1}>
+          {caption}
+        </T>
+      )}
+      {item.event?.kind === 'space' && item.event.action === 'post' && (
+        <T select color={fg}>
+          {item.event.body}
+        </T>
+      )}
       {item.event?.kind === 'request' && (
         <T color={fg} w={2}>
           {t('requestEvent')}
@@ -168,7 +181,7 @@ export function Bubble({
         </T>
       )}
       <View style={{ ...row, gap: 5, alignSelf: own ? 'flex-end' : 'flex-start' }}>
-        {valid && !item.event && (own || item.versions || item.conflicts) && (
+        {valid && inspect && !item.event && (own || item.versions || item.conflicts) && (
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={t(own ? 'editMessage' : 'revisions')}

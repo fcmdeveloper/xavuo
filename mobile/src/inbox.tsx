@@ -1,5 +1,6 @@
+import { DialogContext } from './dialog'
 import React, { useContext, useMemo, useState } from 'react'
-import { Alert, View } from 'react-native'
+import { View } from 'react-native'
 import type { Profile, Invitation, Letter } from './core'
 import type { Tr } from './workspace'
 import type { InboxState } from './watch'
@@ -39,6 +40,7 @@ export function Inbox({
   busy,
   update,
 }: Actions & { p: Profile; t: Tr; contacts: boolean }) {
+  const showDialog = useContext(DialogContext)
   const c = useContext(Colors)
   const [query, search] = useState(''),
     [requests, toggle] = useState(false)
@@ -50,7 +52,7 @@ export function Inbox({
   const panel = { gap: 12, padding: 16, borderRadius: 20, backgroundColor: c.surface }
   function reject(req: Invitation, block = false) {
     const action = t(block ? 'block' : 'decline')
-    Alert.alert(action, t('localChange') + '\n\n' + req.from, [
+    showDialog(action, t('localChange') + '\n\n' + req.from, [
       { text: t('cancel'), style: 'cancel' },
       {
         text: action,
@@ -129,7 +131,6 @@ export function Inbox({
                 disabled={busy}
                 onPress={() => update((current) => ({ ...current, listening: true, coverage: undefined }))}
               />
-              <Button alt label={t('myCode')} onPress={() => chat({})} />
             </View>
           ) : (
             !count && <T color={c.muted}>{t('closedInbox')}</T>
@@ -201,7 +202,7 @@ export function Inbox({
           <T color={c.muted} size={14}>
             {t('linkHelp')}
           </T>
-          <Button label={t(p.keys ? 'myCode' : 'enable')} icon="go" onPress={() => chat({})} />
+          <Button label={t(p.keys ? 'newChat' : 'enable')} icon="go" onPress={() => chat({})} />
         </Rise>
       ) : (
         <>
@@ -214,7 +215,7 @@ export function Inbox({
           />
           {!threads.length && <T color={c.muted}>{t('noMatches')}</T>}
           <View>
-            {threads.map(({ address, peer, name, sharedName, state, persona, last, sharing }, i) => {
+            {threads.map(({ address, peer, name, state, persona, last, sharing }, i) => {
               const unread = contacts ? 0 : (counts.get(address) ?? 0)
               const note =
                 sharing === 'contactBlocked'
@@ -239,7 +240,6 @@ export function Inbox({
                       <View style={{ ...spread, gap: 6 }}>
                         <T w={2} size={17} limit={1} style={{ flex: 1 }}>
                           {name}
-                          {sharedName ? ' · ' + sharedName : ''}
                         </T>
                         {contacts ? (
                           <Icon name="shield" size={17} color={c.accent} />

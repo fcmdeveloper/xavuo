@@ -9,6 +9,7 @@ const native = NativeModules.XavuoDevice as {
   badge(count: number, label: string, announce: boolean): void
   watchActivity(address: string, high: number, count: number, sound: boolean, label: string): Promise<boolean>
   demoAlert(label: string, count: number, sound: boolean): Promise<boolean>
+  deviceAccess(id: string, action: 'store' | 'clear' | 'read', value: string): Promise<string>
   hasBio(id: string): Promise<boolean>
   clearBio(id: string): Promise<boolean>
   biometric(id: string, value: string, title: string, cancel: string): Promise<string>
@@ -115,6 +116,43 @@ export async function unlockBio(title: string, cancel: string) {
   if (!blob) throw Error()
   const proof = JSON.parse(blob)[1]
   const key = base64.decode(await native.biometric(slot(proof), '', title, cancel))
+  try {
+    if (key.length !== 32) throw Error()
+    const session = { proof, key }
+    return { session, profile: decodeProfile(blob, session) }
+  } catch (error) {
+    key.fill(0)
+    throw error
+  }
+}
+
+export async function requireAppLock(session: Session) {
+  await native.deviceAccess(slot(session.proof), 'clear', '')
+}
+export async function allowDeviceAccess(session: Session, active: () => boolean) {
+  if (!active()) throw Error()
+  const id = slot(session.proof)
+  try {
+    await native.deviceAccess(id, 'store', base64.encode(session.key))
+    if (!active()) throw Error()
+    const check = await readDeviceAccess()
+    if (!check) throw Error()
+    check.session.key.fill(0)
+    if (!active()) throw Error()
+    await native.clearBio(id)
+    if (!active()) throw Error()
+  } catch (error) {
+    await requireAppLock(session)
+    throw error
+  }
+}
+export async function readDeviceAccess() {
+  const blob = await native.load()
+  if (!blob) return
+  const proof = JSON.parse(blob)[1]
+  const value = await native.deviceAccess(slot(proof), 'read', '')
+  if (!value) return
+  const key = base64.decode(value)
   try {
     if (key.length !== 32) throw Error()
     const session = { proof, key }

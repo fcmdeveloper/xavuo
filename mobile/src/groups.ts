@@ -1,6 +1,7 @@
+import { avatars } from './avatars.ts'
 import { utf8 } from '@scure/base'
 import { isValidClassicAddress } from 'ripple-address-codec'
-import type { Profile } from './core.ts'
+import type { Profile, Letter, Pending, Trouble } from './core.ts'
 
 export const roles = ['admin', 'member', 'reader'] as const
 export type Role = (typeof roles)[number]
@@ -12,6 +13,7 @@ export type Space = {
   name: string
   description: string
   channels: Channel[]
+  avatar?: number
 }
 type Base = { kind: 'space'; owner: string; id: string; prior: string }
 export type GroupEvent = Base &
@@ -55,6 +57,7 @@ function metadata(s: Space) {
   check(s.kind === 'group' || s.kind === 'community')
   check(clean(s.name, 48) && s.name && clean(s.description, 96))
   check(Array.isArray(s.channels) && s.channels.length >= 1 && s.channels.length <= 6)
+  if (s.avatar !== undefined) check(Number.isInteger(s.avatar) && s.avatar >= 0 && s.avatar < avatars.length)
   const names = new Set<string>()
   return [
     s.kind,
@@ -65,6 +68,8 @@ function metadata(s: Space) {
       names.add(name.toLowerCase())
       return [name, mode]
     }),
+    // Omit the optional suffix for byte-identical original XV04 grants.
+    ...(s.avatar === undefined ? [] : [s.avatar]),
   ]
 }
 // Only explicit fields are carried by the existing signed, two-party XV04 envelope.
@@ -92,7 +97,7 @@ export function spacePayload(e: GroupEvent) {
   return raw
 }
 export function parseSpace(values: any[]): GroupEvent {
-  const [, owner, id, prior, action, a, b, name, description, channels] = values
+  const [, owner, id, prior, action, a, b, name, description, channels, avatar] = values
   const base = { kind: 'space' as const, owner, id, prior, action }
   if (action === 'invite' || action === 'change')
     return {
@@ -104,6 +109,7 @@ export function parseSpace(values: any[]): GroupEvent {
         kind: b,
         name,
         description,
+        ...(avatar === undefined ? {} : { avatar }),
         channels: channels.map(([name, mode]: string[]) => ({ name, mode })),
       },
     }
@@ -125,10 +131,55 @@ export function addSpace(p: Profile, s: Space): Profile {
   return { ...p, spaces: [s, ...(p.spaces ?? [])] }
 }
 export function addChannel(p: Profile, s: Space, c: Channel): Profile {
+  return replaceSpace(p, s, { ...s, channels: [...s.channels, c] })
+}
+export function setSpaceIcon(p: Profile, s: Space, avatar: number) {
+  return replaceSpace(p, s, { ...s, avatar })
+}
+function replaceSpace(p: Profile, s: Space, next: Space) {
   const current = directory(p).spaces.find((x) => sameSpace(x, s))
   check(current && JSON.stringify(current) === JSON.stringify(s))
-  const next = { ...s, channels: [...s.channels, c] }
   return addSpace({ ...p, spaces: (p.spaces ?? []).filter((x) => !sameSpace(x, s)) }, next)
+}
+export function hasChanges(s: Space, link: Link) {
+  return s.channels.length !== link.space.channels.length || s.avatar !== link.space.avatar
+}
+// The owner sees the channel as one conversation. Delivery still uses one verified route per send.
+export function channelRoutes(p: Profile, space: Space, channel: string, links: Link[]) {
+  const owner = space.owner === p.account
+  return links.flatMap((link) => {
+    const to = owner ? link.member : space.owner
+    if (
+      !sameSpace(link.space, space) ||
+      link.status !== 'active' ||
+      (!owner && link.member !== p.account) ||
+      p.blocked?.includes(to) ||
+      !p.peers?.some((peer) => peer.card.account === to) ||
+      !link.space.channels.some((ch) => ch.name === channel)
+    )
+      return []
+    return [{ to, link }]
+  })
+}
+// Only show posts accepted by the ordered permission replay, plus our own outbox.
+export function channelEntries(p: Profile, space: Space, channel: string, posts: Post[]) {
+  const hashes = new Set(posts.filter((x) => sameSpace(x, space) && x.channel === channel).map((x) => x.hash))
+  const entries: (Letter | Pending | Trouble)[] = (p.letters ?? []).filter((x) => hashes.has(x.hash))
+  for (const entry of [p.trouble, p.pending]) {
+    const e = entry?.event
+    if (
+      entry &&
+      e?.kind === 'space' &&
+      e.action === 'post' &&
+      sameSpace(e, space) &&
+      e.channel === channel &&
+      !hashes.has(entry.hash)
+    ) {
+      hashes.add(entry.hash)
+      entries.push(entry)
+    }
+  }
+  return entries
 }
 export function grant(s: Space, role: Role, link?: Link): GroupEvent {
   return {
@@ -162,7 +213,7 @@ export function publication(link: Link, channel: string, body: string): GroupEve
   }
 }
 const key = (e: GroupEvent, member: string) => [e.owner, e.id, member].join('.')
-type State = { links: Map<string, Link>; posts: Post[] }
+type State = { distributed: Map<string, Space>; links: Map<string, Link>; posts: Post[] }
 // Each invitation concerns one verified route. Only the owner changes access.
 // An authenticated revocation also wins over an acceptance in the same ledger.
 function advance(state: State, e: GroupEvent, from: string, to: string, hash: string) {
@@ -189,6 +240,7 @@ function advance(state: State, e: GroupEvent, from: string, to: string, hash: st
           a.channels.every((c, i) => b.channels[i]?.name === c.name && b.channels[i].mode === c.mode)
       )
     }
+    state.distributed.set(e.owner + '.' + e.id, e.space)
     state.links.set(k, {
       space: e.space,
       member,
@@ -218,7 +270,7 @@ function advance(state: State, e: GroupEvent, from: string, to: string, hash: st
   state.links.set(k, { ...prev, status: e.action === 'accept' ? 'active' : 'closed', revision: hash })
 }
 function replay(p: Profile): State {
-  const state: State = { links: new Map(), posts: [] }
+  const state: State = { distributed: new Map(), links: new Map(), posts: [] }
   const seen = new Set<string>()
   // transport.merge orders validated letters by ledger and transaction index.
   for (const x of p.letters ?? []) {
@@ -234,16 +286,20 @@ function replay(p: Profile): State {
   return state
 }
 export function directory(p: Profile) {
-  const { links, posts } = replay(p)
+  const { links, posts, distributed } = replay(p)
   const memberships = [...links.values()]
   const spaces = [...(p.spaces ?? [])]
+  // Rebuild from the last validated grant, even if another member was invited first.
+  // A local icon change may still be waiting for the owner to share it.
+  for (const s of distributed.values()) {
+    if (s.owner !== p.account) continue
+    const index = spaces.findIndex((x) => sameSpace(x, s))
+    if (index < 0) spaces.push(s)
+    else if (spaces[index].channels.length < s.channels.length) spaces[index] = s
+  }
   for (const link of memberships) {
-    if (link.space.owner === p.account) {
-      // Reconstruct the owner's last distributed channel directory on a clean installation.
-      const index = spaces.findIndex((s) => sameSpace(s, link.space))
-      if (index < 0) spaces.push(link.space)
-      else if (spaces[index].channels.length < link.space.channels.length) spaces[index] = link.space
-    } else if (link.status !== 'closed' && !p.blocked?.includes(link.space.owner)) spaces.push(link.space)
+    if (link.member === p.account && link.status !== 'closed' && !p.blocked?.includes(link.space.owner))
+      spaces.push(link.space)
   }
   return { spaces, memberships, posts }
 }

@@ -1,6 +1,6 @@
+import { DialogContext } from './dialog'
 import React, { useState, useContext } from 'react'
-import { View, Alert } from 'react-native'
-import { isValidClassicAddress } from 'ripple-address-codec'
+import { View } from 'react-native'
 import { type Profile, type Item } from './core'
 import { Colors, Touch, Icon, Rise } from './motion'
 import { UnreadBadge, Button, Input, T, row, spread, center } from './ui'
@@ -80,35 +80,23 @@ type Props = { tab: Tab; profile: Profile; t: Tr; edit: (i: number) => void }
 export function List({ tab, profile, t, edit, ...actions }: Props & Actions) {
   const c = useContext(Colors),
     entries = profile[tab]
-  const people = tab === 'contacts'
-  const [expanded, toggle] = useState(false)
-  if (tab === 'messages') return <Inbox {...actions} contacts={false} p={profile} t={t} />
-  const title = tab === 'contacts' ? t('privateAliases') : t(tab)
+  if (tab === 'messages' || tab === 'contacts')
+    return <Inbox {...actions} contacts={tab === 'contacts'} p={profile} t={t} />
   return (
     <>
-      {people && <Inbox {...actions} contacts={tab === 'contacts'} p={profile} t={t} />}
       <View style={spread}>
-        {people ? (
-          <Touch label={title} onPress={() => toggle(!expanded)} style={row}>
-            <Icon name={expanded ? 'close' : 'contacts'} size={18} color={c.muted} />
-            <T size={14} w={1} color={c.muted}>
-              {title} · {entries.length}
-            </T>
-          </Touch>
-        ) : (
-          <T size={32} w={2} style={{ flexShrink: 1 }}>
-            {title}
-          </T>
-        )}
+        <T size={32} w={2} style={{ flexShrink: 1 }}>
+          {t(tab)}
+        </T>
         <Touch
           label={t(`${tab}New`)}
           onPress={() => edit(-1)}
-          style={{ borderRadius: 24, backgroundColor: people ? c.surface : c.accent }}
+          style={{ borderRadius: 24, backgroundColor: c.accent }}
         >
-          <Icon name="plus" color={people ? c.accent : c.onAccent} />
+          <Icon name="plus" color={c.onAccent} />
         </Touch>
       </View>
-      {people && !expanded ? null : entries.length === 0 ? (
+      {entries.length === 0 ? (
         <View style={center}>
           <View style={{ backgroundColor: c.surface, borderRadius: 32, padding: 22, marginBottom: 20 }}>
             <Icon name={tab} size={42} color={c.accent} />
@@ -159,20 +147,18 @@ export function Editor({
   commit,
   disabled,
 }: Omit<Props, 'edit' | 'tab'> & {
-  tab: Exclude<Tab, 'messages'>
+  tab: 'notes' | 'groups'
   index: number
   commit: (items: Item[]) => void
   disabled: boolean
 }) {
+  const showDialog = useContext(DialogContext)
   const c = useContext(Colors),
     entries = profile[tab]
   const [title, name] = useState(entries[index]?.title ?? ''),
     [body, write] = useState(entries[index]?.body ?? '')
-  const valid =
-    tab !== 'contacts' ||
-    (isValidClassicAddress(body.trim()) && !entries.some((x, i) => i !== index && x.body === body.trim()))
-  const label = t(tab === 'contacts' ? 'alias' : 'title')
-  const detail = t(tab === 'contacts' ? 'address' : 'body')
+  const label = t('title')
+  const detail = t('body')
   return (
     <>
       <T size={24} w={2}>
@@ -196,10 +182,9 @@ export function Editor({
         multiline
         maxLength={5000}
       />
-      {!valid && !!body && <T>{t('invalidAddress')}</T>}
       <Button
         label={t('save')}
-        disabled={disabled || !valid || !title.trim() || !body.trim()}
+        disabled={disabled || !title.trim() || !body.trim()}
         icon="check"
         onPress={() => {
           const item = { title: title.trim(), body: body.trim() }
@@ -213,7 +198,7 @@ export function Editor({
           alt
           icon="trash"
           onPress={() =>
-            Alert.alert(t('confirm'), undefined, [
+            showDialog(t('confirm'), undefined, [
               { text: t('cancel'), style: 'cancel' },
               {
                 text: t('remove'),

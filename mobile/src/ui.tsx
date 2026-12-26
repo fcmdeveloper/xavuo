@@ -115,11 +115,24 @@ export function Button({
     </Touch>
   )
 }
+export const UserActivity = React.createContext<() => void>(() => {})
+export function ActivityInput(props: TextInputProps) {
+  const touch = useContext(UserActivity)
+  return (
+    <TextInput
+      {...props}
+      onChangeText={(value) => {
+        touch()
+        props.onChangeText?.(value)
+      }}
+    />
+  )
+}
 export function Input(props: TextInputProps) {
   const c = useContext(Colors),
     [focus, set] = useState(false)
   return (
-    <TextInput
+    <ActivityInput
       {...props}
       autoCorrect={false}
       autoCapitalize="none"

@@ -208,6 +208,52 @@ class XavuoDevice(private val app: ReactApplicationContext) : ReactContextBaseJa
   private fun slot(id: String) = "XAVUO.Testnet.Biometry." + UUID.fromString(id)
   private fun keyStore() = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
 
+  // Separate, revocable key for profiles explicitly opened without an app prompt.
+  @ReactMethod fun deviceAccess(id: String, action: String, value: String, p: Promise) = runSafe(p) {
+    val alias = "XAVUO.Testnet.DeviceAccess." + UUID.fromString(id)
+    val store = keyStore()
+    when (action) {
+      "clear" -> {
+        if (store.containsAlias(alias)) store.deleteEntry(alias)
+        check(bioStore.edit().remove(alias).commit())
+        ""
+      }
+      "store" -> {
+        check(!store.containsAlias(alias))
+        val secret = Base64.decode(value, Base64.NO_WRAP)
+        try {
+          require(secret.size == 32)
+          val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+          generator.init(KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+            .setKeySize(256).setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+            .setUnlockedDeviceRequired(true).build())
+          val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+          cipher.init(Cipher.ENCRYPT_MODE, generator.generateKey())
+          require(cipher.iv.size == 12)
+          cipher.updateAAD(alias.toByteArray())
+          val box = cipher.iv + cipher.doFinal(secret)
+          check(bioStore.edit().putString(alias, encode(box)).commit())
+          ""
+        } catch (e: Exception) {
+          store.deleteEntry(alias)
+          throw e
+        } finally { secret.fill(0) }
+      }
+      "read" -> {
+        val stored = bioStore.getString(alias, null) ?: return@runSafe ""
+        val box = Base64.decode(stored, Base64.NO_WRAP)
+        require(box.size == 60)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, store.getKey(alias, null), GCMParameterSpec(128, box, 0, 12))
+        cipher.updateAAD(alias.toByteArray())
+        val secret = cipher.doFinal(box, 12, box.size - 12)
+        try { require(secret.size == 32); encode(secret) } finally { secret.fill(0) }
+      }
+      else -> error("Unknown action")
+    }
+  }
+
   @ReactMethod fun hasBio(id: String, p: Promise) = runSafe(p) {
     bioStore.contains(slot(id)) && keyStore().containsAlias(slot(id))
   }

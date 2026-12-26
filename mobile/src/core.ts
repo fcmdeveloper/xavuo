@@ -54,6 +54,8 @@ export type Trouble = {
   state: 'failed' | 'expired'
 }
 export type Profile = {
+  chatStyle?: { color: number; pattern: number }
+  idleMinutes?: import('./inactivity.ts').Delay
   spaces?: import('./groups.ts').Space[]
   vaults?: import('./vault.ts').Vault[]
   vaultJob?: { blob: string; hash: string; last: number; sequence: number; record: string; vault: string }

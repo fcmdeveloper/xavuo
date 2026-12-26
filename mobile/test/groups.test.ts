@@ -8,6 +8,10 @@ import { conversations, encodeEvent, link, timeline } from '../src/social.ts'
 import { merge, prepare } from '../src/transport.ts'
 import {
   addChannel,
+  setSpaceIcon,
+  channelRoutes,
+  channelEntries,
+  hasChanges,
   addSpace,
   authorize,
   canPost,
@@ -203,4 +207,53 @@ test('a private group and a reverse community recover independently after removi
   assert.equal(directory(owner).posts.length, 1)
   assert.throws(() => authorize(member, a.account, stale))
   assert.deepEqual(directory(merge(owner, events, 200)), directory(owner))
+})
+
+test('owner can compose without first picking a member and route only to active verified members', async () => {
+  const { a, b, s, inv } = await joined()
+  const routes = (p: Profile, channel = 'General') => channelRoutes(p, s, channel, directory(p).memberships)
+  assert.equal(routes(inv.a).length, 0)
+  for (const channel of ['General', 'News']) {
+    const [{ link, to }] = routes(a, channel)
+    assert.equal(to, b.account)
+    const event = publication(link, channel, 'Owner post')
+    const post = await transmit(a, b, event, 3)
+    const queued = { ...a, pending: post.q }
+    assert.deepEqual(channelEntries(queued, s, channel, directory(queued).posts), [post.q])
+    for (const p of [post.a, post.b]) {
+      const entries = channelEntries(p, s, channel, directory(p).posts)
+      assert.equal(entries.length, 1)
+      assert.equal(entries[0].hash, post.q.hash)
+    }
+  }
+  assert.equal(routes({ ...a, blocked: [b.account] }).length, 0)
+  assert.equal(routes({ ...a, peers: [] }).length, 0)
+  assert.equal(routes(a, 'Undistributed').length, 0)
+  const removed = await transmit(a, b, respond(get(a), 'remove'), 4)
+  assert.equal(routes(removed.a).length, 0)
+  const other = pair(await user(), card(a))
+  const two = await transmit(pair(a, card(other)), other, grant(s, 'reader'), 5)
+  const accepted = await transmit(two.b, two.a, respond(get(two.b), 'accept'), 6)
+  assert.deepEqual(
+    routes(accepted.b).map((r) => r.to),
+    [b.account, other.account]
+  )
+})
+test('icons preserve legacy grants, travel only with owner access updates and restore in ledger order', async () => {
+  const { a, b, s, inv } = await joined()
+  assert.equal(JSON.parse(encodeEvent(grant(s, 'member'))).length, 10)
+  for (const bad of [-1, 6, 1.2]) assert.throws(() => setSpaceIcon(a, s, bad))
+  assert.throws(() => setSpaceIcon(b, s, 3))
+  const local = setSpaceIcon(a, s, 0)
+  const icon = local.spaces![0]
+  assert.equal(hasChanges(icon, get(a)), true)
+  assert.equal(directory(b).spaces[0].avatar, undefined)
+  const updated = await transmit(local, b, grant(icon, 'member', get(a)), 3)
+  assert.equal(hasChanges(icon, get(updated.a)), false)
+  assert.equal(directory(updated.b).spaces[0].avatar, 0)
+  const newIcon = setSpaceIcon(updated.a, icon, 4)
+  const changed = await transmit(newIcon, updated.b, grant(newIcon.spaces![0], 'member', get(updated.a)), 4)
+  assert.equal(directory({ ...changed.a, spaces: [] }).spaces[0].avatar, 4)
+  assert.equal(directory(merge(changed.b, [updated.row, inv.row], 200)).spaces[0].avatar, 4)
+  assert.equal((changed.row.tx_json.Memos as any)[0].Memo.MemoData.length, 1894)
 })

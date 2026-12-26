@@ -1,5 +1,6 @@
+import { DialogContext } from './dialog'
 import React, { useContext, useEffect, useMemo, useRef, useState } from 'react'
-import { ActivityIndicator, Alert, Keyboard, ScrollView, Switch, View } from 'react-native'
+import { ActivityIndicator, Keyboard, ScrollView, Switch, View } from 'react-native'
 import type { Profile } from './core'
 import { Colors, Touch, Icon, Rise } from './motion'
 import { Button, Input, Mark, T, row, spread } from './ui'
@@ -109,6 +110,7 @@ type Props = {
   backRef: React.MutableRefObject<() => void>
 }
 export function VaultRoom({ p, t, initial, save, active, exit, drain, backRef }: Props) {
+  const showDialog = useContext(DialogContext)
   const c = useContext(Colors)
   const [page, go] = useState<Screen>(initial.kind)
   const [id, select] = useState(initial.kind === 'open' ? initial.id : '')
@@ -235,7 +237,7 @@ export function VaultRoom({ p, t, initial, save, active, exit, drain, backRef }:
   }
   function ask(action: Key, detail: Key, task: () => Promise<void>, target = p.account) {
     Keyboard.dismiss()
-    Alert.alert(t(action), t(detail) + '\n\n' + target, [
+    showDialog(t(action), t(detail) + '\n\n' + target, [
       { text: t('cancel'), style: 'cancel' },
       { text: t(action), onPress: () => run(task, 'netError') },
     ])
@@ -264,7 +266,7 @@ export function VaultRoom({ p, t, initial, save, active, exit, drain, backRef }:
     const vault = v,
       key = secret.current,
       parents = book.heads.map((h) => h.id)
-    Alert.alert(t('noteRestore'), x.title || t('untitled'), [
+    showDialog(t('noteRestore'), x.title || t('untitled'), [
       { text: t('cancel'), style: 'cancel' },
       {
         text: t('newVersion'),
