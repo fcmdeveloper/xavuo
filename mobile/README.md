@@ -39,7 +39,18 @@ La aplicación se suscribe a la cuenta de transporte desde el inicio desbloquead
 - El historial se consulta en intervalos de ledgers. Los registros más recientes aparecen primero al recuperar. Usa **Cargar mensajes anteriores** al inicio del chat para avanzar hacia atrás o **Volver a consultar el historial** para reiniciar el recorrido conservando la caché. La app distingue el inicio de la cuenta, los intervalos pendientes y las lagunas de cobertura. El historial disponible depende del nodo y de los reinicios de Testnet.
 - Cada tramo solicita páginas de 30 operaciones. Los marcadores se usan dentro del mismo nodo y se vuelve a leer un ledger partido entre páginas. Hay límites de 12 páginas y 600 operaciones por tramo y 32 tramos por comprobación independiente. El perfil local cifrado conserva su límite de 1 MiB.
 
-**Resultado de la prueba manual con la versión `d8496b4`.** Se confirmó el envío, la recepción y la visualización de mensajes del chat cifrado entre un iPhone y un dispositivo Android físicos en XRPL Testnet. La validación de esa versión corresponde al flujo manual. La sincronización automática, el cierre durante un envío y la recuperación en equipos físicos requieren una prueba separada.
+### Resultados de la fase 3
+
+**Prueba de concepto completada en XRPL Testnet con la versión `afb1f63`.** La versión anterior `d8496b4` ya había demostrado el intercambio manual entre iOS y Android.
+
+| Entorno | Prueba | Resultado |
+| --- | --- | --- |
+| iPhone y Android físicos | Recepción con el chat abierto, cierre y reapertura durante un envío, y comprobación de recuperación en memoria | La prueba manual confirmó llegada automática, una sola copia al reabrir y cero mensajes faltantes. Se conservaron los perfiles. |
+| Cliente móvil ejecutado en Node con dos cuentas desechables de Testnet | El emisor terminó justo después de transmitir. Se volvió a abrir la cola cifrada y se consultó el historial. | Se validó un solo pago de 1 drop, con una comisión de 10 drops. El Memo de 346 bytes no contenía el marcador de texto sintético. El receptor sincronizó una sola copia. No hizo falta retransmitir. |
+| Dos procesos limpios con el historial real de Testnet | Cada uno reconstruyó una identidad con sus dos frases y la tarjeta pública verificada del otro participante. | Ambos recuperaron el mismo mensaje desde el historial y alcanzaron la creación de la cuenta. El cliente rechazó la frase maestra sola. |
+| Pruebas locales con respuestas de red simuladas | Pérdida de respuesta, reintento, filas repetidas y bloqueo justo después de guardar la transacción | Se reutilizaron los mismos bytes firmados, se descartaron duplicados y el bloqueo impidió transmitir sin perder el mensaje pendiente. |
+
+La comprobación en teléfonos se hizo sin desinstalar la aplicación. El ensayo desde cero se realizó en procesos aislados. Estos resultados cubren el chat individual de prueba con un Memo por mensaje y dependen de la cobertura histórica de los nodos.
 
 ### Interoperabilidad y límites
 

@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 import { decode } from 'ripple-binary-codec'
-import { generate, identify, type Profile } from '../src/core.ts'
+import { decodeProfile, encodeProfile, generate, identify, type Profile } from '../src/core.ts'
 import { mine, pair, parseCode, publicCode } from '../src/envelope.ts'
 import { merge, prepare, send, sync } from '../src/transport.ts'
 
@@ -90,9 +90,17 @@ test('persist before submit, ambiguous response, restart, identical retry, valid
     })
   )
   assert.equal(blobs.length, 0)
+  const session = { key: randomBytes(32), proof: 'mock-device' }
+  const restore = (encrypted: string) => decodeProfile(encrypted, session)
+  let snapshot = ''
   await send(p, peer, 'test', random, active, async (next) => {
-    saved = JSON.parse(JSON.stringify(next))
+    snapshot = encodeProfile(next, session, await random())
+    saved = restore(snapshot)
   })
+  // Discard the submitting client's state before reconciling the lost response.
+  assert.ok(!snapshot.includes(saved.pending!.blob))
+  assert.throws(() => decodeProfile(snapshot, { ...session, key: randomBytes(32) }))
+  saved = restore(snapshot)
   const pending = saved.pending!
   assert.equal(blobs.length, 1)
   assert.equal((await sync(saved, active)).outcome, 'pending')
@@ -123,6 +131,13 @@ test('persist before submit, ambiguous response, restart, identical retry, valid
   assert.equal(result.profile.pending, undefined)
   assert.equal(result.profile.letters?.length, 1)
   assert.equal(result.profile.letters?.[0].text, 'test')
+  const reopened = restore(encodeProfile(result.profile, session, await random()))
+  assert.equal(reopened.pending, undefined)
+  assert.equal(reopened.letters?.[0].id, pending.id)
+  assert.equal(reopened.coverage?.high, seq)
+  const replay = await sync(reopened, active, false, 'rebuild')
+  assert.equal(replay.profile.letters?.length, 1)
+  assert.equal(replay.profile.letters?.[0].hash, pending.hash)
   rows = []
   seq = 415
   sequence = 7
@@ -139,4 +154,52 @@ test('persist before submit, ambiguous response, restart, identical retry, valid
   assert.equal(failed.profile.pending, undefined)
   assert.equal(failed.profile.letters?.length, 0)
   assert.equal(blobs.length, 2)
+})
+
+test('locking after persistence leaves a recoverable signed message and prevents submission', async (t) => {
+  const [a, b] = await Promise.all([identify(generate(await random())), identify(generate(await random()))])
+  const peer = parseCode(publicCode(mine(b)))
+  const session = { key: randomBytes(32), proof: 'mock-device' }
+  const commands: string[] = []
+  let unlocked = true
+  let snapshot = ''
+  const real = globalThis.WebSocket
+  t.after(() => {
+    globalThis.WebSocket = real
+  })
+  globalThis.WebSocket = class {
+    readyState = 1
+    onopen!: () => void
+    onmessage!: (e: any) => void
+    constructor() {
+      queueMicrotask(() => this.onopen())
+    }
+    close() {}
+    send(data: string) {
+      const { command, id, account } = JSON.parse(data)
+      commands.push(command)
+      const result = {
+        info: { network_id: 1, validated_ledger: { seq: 50, age: 1 }, complete_ledgers: '1-50' },
+        validated: true,
+        ledger_index: 50,
+        account_data: { Account: account, Sequence: 4 },
+        drops: { open_ledger_fee: '10' },
+      }
+      this.onmessage({ data: JSON.stringify({ type: 'response', id, status: 'success', result }) })
+    }
+  } as any
+  await assert.rejects(
+    send(pair(a, peer), peer, 'Synthetic interruption', random, () => unlocked, async (next) => {
+      snapshot = encodeProfile(next, session, await random())
+      unlocked = false
+    }),
+    /Locked/
+  )
+  assert.ok(!commands.includes('submit'))
+  assert.ok(!snapshot.includes('Synthetic interruption'))
+  const restored = decodeProfile(snapshot, session)
+  assert.equal(restored.pending?.text, 'Synthetic interruption')
+  assert.equal(restored.pending?.to, b.account)
+  assert.equal(restored.pending?.last, 62)
+  await assert.rejects(prepare(restored, peer, 'Second', random, 4, 50, '10'))
 })
