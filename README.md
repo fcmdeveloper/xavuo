@@ -2,7 +2,7 @@
 
 Privacy is ownership.
 
-Este repositorio contiene el desarrollo de XAVUO. La primera entrega es un laboratorio de transporte para XRPL Testnet. Aún no hay una aplicación para usuarios ni cifrado de extremo a extremo.
+Este repositorio contiene los laboratorios de transporte, identidad y cifrado de XAVUO para XRPL Testnet. Usa exclusivamente datos sintéticos. El prototipo de Node.js está en desarrollo y carece de auditoría de seguridad.
 
 ## Desarrollo local
 
@@ -17,7 +17,42 @@ npm run probe -- --network testnet
 
 Las pruebas unitarias se ejecutan sin red. La sonda consulta el estado, las reservas, la cobertura histórica y las comisiones de nodos públicos de XRPL Testnet. El tiempo medido incluye la conexión y las consultas. Los nodos pueden ver tu IP.
 
-## Prueba opcional en Testnet
+## Identidad y mensajes cifrados
+
+El laboratorio de [identidad](experiments/identity/src/identity.ts) genera dos secretos independientes en memoria. Para el prototipo se eligieron un mnemónico inglés de 24 palabras y una passphrase aleatoria de 12 palabras con suma de comprobación. Ambos se necesitan para reconstruir la identidad. Nunca introduzcas una frase de una billetera existente. Las rutas de XAVUO son experimentales y específicas de Testnet.
+
+El perfil usa [BIP39](https://github.com/bitcoin/bips/blob/master/bip-0039.mediawiki) y [HKDF-SHA256](https://www.rfc-editor.org/rfc/rfc5869) con dominios distintos para las cuentas XRPL financiera y de transporte, firma Ed25519, cifrado X25519 y caché. El cliente de prueba solo financia cuentas de transporte. La huella SHA-256 de cada tarjeta vincula cuenta y claves públicas. Los contactos requieren comparar la huella por un canal de confianza. La prueba simula esa comparación dentro de un proceso.
+
+Cada [mensaje directo](experiments/identity/src/messages.ts) usa [JWE General](https://www.rfc-editor.org/rfc/rfc7516) mediante [jose](https://github.com/panva/jose). Se cifra con AES-256-GCM y una clave aleatoria por mensaje, envuelta por separado para destinatario y emisor con [X25519](https://www.rfc-editor.org/rfc/rfc8037) y ECDH-ES+A256KW. Los datos autenticados vinculan versión, red y participantes en orden. Se firma la versión y el JWE completo con Ed25519 antes de fragmentar. Se comprueban ruta, firma y autenticación antes de mostrar contenido. Conservar acceso histórico implica que comprometer una de las claves de descifrado puede exponer mensajes antiguos.
+
+La [caché](experiments/identity/src/vault.ts) guarda perfil, contactos e historial en un único registro JWE cifrado por archivo SQLite, con sal aleatoria de 16 bytes y [Argon2id](https://www.rfc-editor.org/rfc/rfc9106#section-4) de 64 MiB, tres pasadas y cuatro vías. El límite del registro es 1 MiB. Quedan visibles el esquema, la sal, el tamaño y los tiempos de escritura. Se rechazan duplicados por emisor e ID lógico y actualizaciones concurrentes obsoletas. La sesión se bloquea al cerrarla o a los cinco minutos. Los secretos de recuperación permanecen fuera de SQLite. JavaScript no garantiza borrar todas las copias en memoria.
+
+La protección nativa de claves en dispositivos, la rotación, la resistencia a restaurar una copia antigua de la caché y el descubrimiento de contactos desde cero siguen pendientes. Los experimentos de transporte anteriores son independientes y conservan su formato original.
+
+### Medir sin conexión
+
+```sh
+npm run encrypted-costs -- --network testnet
+```
+
+El comando cifra textos sintéticos y cuenta fragmentos. Con la versión experimental XV02 caben 246 bytes UTF-8 en un Memo. Con 1.000 usuarios, 30 mensajes diarios, 30 días, 10 drops de comisión y 1 drop transferido por pago, las proyecciones son las siguientes.
+
+| Bytes de texto | Pagos por mensaje | Comisiones mensuales en XRP | XRP transferidos al mes |
+| ---: | ---: | ---: | ---: |
+| 64 a 246 | 1 | 9 | 0,9 |
+| 256 | 2 | 18 | 1,8 |
+| 1.934 | 4 | 36 | 3,6 |
+| 5.000 | 8 | 72 | 7,2 |
+
+### Prueba cifrada opcional con escritura en Testnet
+
+Cada ejecución requiere autorización independiente. Genera dos identidades efímeras, usa el faucet dos veces y permite un único Payment de 1 drop con comisión máxima de 100 drops. El texto sintético de 64 bytes se cifra localmente. Direcciones, importes, momento y Memo cifrado son públicos. El cliente comprueba el hash y el historial validado del receptor, reabre su caché y reconstruye ambas identidades en el mismo proceso. Las claves se descartan al terminar. Si aparece un hash y falla la verificación, consultar el hash en Testnet sin repetir el comando. El comando antiguo de recuperación de 64 bytes solo sirve para su formato original.
+
+```sh
+npm run e2ee -- --network testnet --send-one-drop
+```
+
+## Prueba de transporte opcional en Testnet
 
 Cada ejecución del siguiente comando crea dos cuentas efímeras, solicita XRP de prueba al faucet de Testnet y simula varios tamaños de Memo. Intenta enviar una sola transacción Payment de 1 drop con 64 bytes aleatorios. La comisión se limita a 100 drops. La transacción, sus metadatos y el Memo son públicos. Las claves se generan en memoria y no se guardan. No introduzcas secretos ni datos personales.
 
